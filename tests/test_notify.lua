@@ -119,6 +119,7 @@ T['setup()']['creates side effects'] = function()
 
   has_highlight('MiniNotifyBorder', 'links to FloatBorder')
   has_highlight('MiniNotifyLspProgress', 'links to MiniNotifyNormal')
+  has_highlight('MiniNotifyNvimProgress', 'links to MiniNotifyNormal')
   has_highlight('MiniNotifyNormal', 'links to NormalFloat')
   has_highlight('MiniNotifyTitle', 'links to FloatTitle')
 
@@ -139,6 +140,10 @@ T['setup()']['creates `config` field'] = function()
   expect_config('lsp_progress.enable', true)
   expect_config('lsp_progress.level', 'INFO')
   expect_config('lsp_progress.duration_last', 1000)
+
+  expect_config('nvim_progress.enable', true)
+  expect_config('nvim_progress.level', 'INFO')
+  expect_config('nvim_progress.duration_last', 1000)
 
   expect_config('window.config', {})
   expect_config('window.max_width_share', 0.382)
@@ -166,6 +171,11 @@ T['setup()']['validates `config` argument'] = function()
   expect_config_error({ lsp_progress = { enable = 'a' } }, 'lsp_progress.enable', 'boolean')
   expect_config_error({ lsp_progress = { level = 'a' } }, 'lsp_progress.level', 'key of `vim.log.levels`')
   expect_config_error({ lsp_progress = { duration_last = 'a' } }, 'lsp_progress.duration_last', 'number')
+
+  expect_config_error({ nvim_progress = 'a' }, 'nvim_progress', 'table')
+  expect_config_error({ nvim_progress = { enable = 'a' } }, 'nvim_progress.enable', 'boolean')
+  expect_config_error({ nvim_progress = { level = 'a' } }, 'nvim_progress.level', 'key of `vim.log.levels`')
+  expect_config_error({ nvim_progress = { duration_last = 'a' } }, 'nvim_progress.duration_last', 'number')
 
   expect_config_error({ window = 'a' }, 'window', 'table')
   expect_config_error({ window = { config = 'a' } }, 'window.config', 'table or callable')
@@ -1520,6 +1530,260 @@ T['LSP progress']['handles two different servers with the same name'] = function
   eq(#all, 2)
   eq({ name = all[1].data.client_name, msg = all[1].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp: Client 1' })
   eq({ name = all[2].data.client_name, msg = all[2].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp: Client 2' })
+end
+
+T['Nvim progress'] = new_set({
+  hooks = {
+    pre_case = function()
+      if child.fn.has('nvim-0.12') == 0 then MiniTest.skip('Progress messages were added in Neovim=0.12') end
+      child.set_size(10, 50)
+      mock_gettimeofday()
+      child.lua('MiniNotify.config.window.max_width_share = 1')
+    end,
+  },
+})
+
+local emit_progress = function(msg, opts)
+  msg = type(msg) == 'string' and { { msg } } or msg
+  return child.api.nvim_echo(msg, false, opts)
+end
+
+T['Nvim progress']['works'] = function()
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
+  opts.id = emit_progress('Msg', opts)
+  child.expect_screenshot()
+
+  -- Should properly align percent and update an existing notification (based
+  -- on `opts.id`) on any possible metadata change
+  opts.source = 'Src2'
+  opts.title = 'Title2'
+  opts.percent = 9
+  emit_progress('Msg2', opts)
+  child.expect_screenshot()
+
+  -- Should properly align percent and not show title if same as source
+  opts.title = opts.source
+  opts.percent = 10
+  emit_progress('Msg3', opts)
+  child.expect_screenshot()
+
+  -- Should properly align percent
+  opts.percent = 100
+  emit_progress('Msg4', opts)
+  child.expect_screenshot()
+
+  -- Should immediately show `done` instead of percent on `status='success'`
+  opts.status = 'success'
+  emit_progress('Msg5', opts)
+  child.expect_screenshot()
+
+  -- Should hide after progress is done
+  sleep(default_duration_last + small_time)
+  eq(is_notif_window_shown(), false)
+
+  -- Should update single notification (and not remove/add new ones)
+  local history = get_all()
+  eq(#history, 1)
+  -- - Should use correct content based on latest `nvim_echo`
+  eq(history[1].level, 'INFO')
+  eq(history[1].hl_group, 'MiniNotifyNvimProgress')
+  local event_data = { data = {}, id = 1, percent = 100, source = 'Src2', status = 'success', title = 'Src2' }
+  event_data.text = { 'Msg5' }
+  eq(history[1].data, { event_data = event_data, source = 'nvim_progress' })
+end
+
+T['Nvim progress']['handles several concurrent progress updates'] = function()
+  local duration_last = 4 * small_time
+  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+
+  -- Should create one notification per one "true" progress `id`, even if the
+  -- other data is the same
+  local opts_1 = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
+  opts_1.id = emit_progress('Msg', opts_1)
+  local opts_2 = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
+  opts_2.id = emit_progress('Msg', opts_2)
+  child.expect_screenshot()
+
+  opts_1.status = 'success'
+  emit_progress('Msg2', opts_1)
+  emit_progress('Msg2', opts_2)
+  child.expect_screenshot()
+
+  sleep(duration_last + small_time)
+  child.expect_screenshot()
+end
+
+T['Nvim progress']['hides when needed'] = function()
+  local duration_last = 4 * small_time
+  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+
+  local validate_hide = function(final_status, final_percent)
+    local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'It will be', percent = 99 }
+    opts.id = emit_progress(final_status, opts)
+
+    -- Should still be visible
+    sleep(duration_last + small_time)
+    child.expect_screenshot()
+
+    -- Should hide after exactly `duration_last`
+    opts.status = final_status or opts.status
+    opts.percent = final_percent or opts.percent
+    emit_progress(final_status, opts)
+    sleep(duration_last - small_time)
+    child.expect_screenshot()
+    sleep(small_time + small_time)
+    eq(is_notif_window_shown(), false)
+  end
+
+  -- Should hide if `status` is not 'running' even if percent<100
+  validate_hide('success', 99)
+  validate_hide('failed', 99)
+  validate_hide('cancel', 99)
+
+  -- Should hide if `percent` is 100 (to not have "dangling" progress)
+  validate_hide('running', 100)
+
+  -- Should not hide if at exact moment of hiding it doesn't match conditions
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 99 }
+  opts.id = emit_progress('Msg', opts)
+  opts.status = 'success'
+  emit_progress('Msg', opts)
+  sleep(duration_last - small_time)
+  opts.status = 'running'
+  emit_progress('Msg', opts)
+  -- - Should still be visible
+  sleep(small_time + small_time)
+  child.expect_screenshot()
+
+  -- Should still hide if condition is met immediately
+  clear()
+  emit_progress('Msg', { kind = 'progress', source = 'Src', status = 'success', title = 'Title', percent = 99 })
+  emit_progress('Msg', { kind = 'progress', source = 'Src', status = 'failed', title = 'Title', percent = 99 })
+  emit_progress('Msg', { kind = 'progress', source = 'Src', status = 'cancel', title = 'Title', percent = 99 })
+  emit_progress('Msg', { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 100 })
+  child.expect_screenshot()
+  sleep(duration_last + small_time)
+  eq(is_notif_window_shown(), false)
+end
+
+T['Nvim progress']['can re-show after hiding'] = function()
+  local duration_last = 4 * small_time
+  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 99 }
+  opts.id = emit_progress('Msg', opts)
+  opts.percent = 100
+  emit_progress('Msg', opts)
+  child.expect_screenshot()
+
+  eq(is_notif_window_shown(), true)
+  sleep(duration_last - small_time)
+  eq(is_notif_window_shown(), true)
+  sleep(small_time + small_time)
+  eq(is_notif_window_shown(), false)
+
+  opts.status = 'success'
+  emit_progress('Msg', opts)
+  child.expect_screenshot()
+  sleep(duration_last + small_time)
+  eq(is_notif_window_shown(), false)
+end
+
+T['Nvim progress']['handles not present data'] = function()
+  -- Neovim<0.13 reports 0 in case of missing `percent`
+  local ignore_lines = child.fn.has('nvim-0.13') == 0 and { 2 } or {}
+  local screen_opts = { ignore_text = ignore_lines, ignore_attr = ignore_lines }
+
+  local opts = { kind = 'progress', source = 'Src', status = 'running' }
+  opts.id = emit_progress('', opts)
+  child.expect_screenshot(screen_opts)
+
+  -- Should reuse latest percent
+  emit_progress('new msg', opts)
+  child.expect_screenshot(screen_opts)
+
+  opts.percent = 1
+  emit_progress('add percent', opts)
+  child.expect_screenshot()
+
+  opts.percent = child.fn.has('nvim-0.13') == 0 and 1 or nil
+  emit_progress('no percent', opts)
+  child.expect_screenshot(screen_opts)
+
+  -- Ideally should reuse supplied earlier title, but `Progress` event data
+  -- still reports `title = ''` even if it is missing in `nvim_echo`
+  opts.title = 'Title'
+  emit_progress('add title', opts)
+  child.expect_screenshot()
+  opts.title = nil
+  emit_progress('no title', opts)
+  child.expect_screenshot()
+end
+
+T['Nvim progress']['handles manual `id`'] = function()
+  local opts = { id = 'id1', kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
+  emit_progress('Msg', opts)
+  child.expect_screenshot()
+  opts.percent = 99
+  emit_progress('Msg2', opts)
+  child.expect_screenshot()
+  eq(#get_all(), 1)
+end
+
+T['Nvim progress']['handles complicated messages'] = function()
+  -- Multiline
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
+  opts.id = emit_progress('Multi\nline\nmessage', opts)
+  child.expect_screenshot()
+
+  -- Multicolor
+  opts.percent = 1
+  emit_progress({ { 'Multi', 'String' }, { ' ' }, { 'color', 'Special' } }, opts)
+  -- NOTE: Currently `Progress` event doesn't report highlighting information.
+  -- Otherwise, text should be highlighted according to chunks
+  -- See: https://github.com/neovim/neovim/issues/43014
+  append_swatch(get_notif_win_id(), { { 'String' }, { 'Special' } })
+  child.expect_screenshot()
+
+  -- Multicolor and multiline
+  opts.percent = 2
+  emit_progress({ { 'Multi\ncolor\n', 'String' }, { 'and\n' }, { '\nMultiline', 'Special' } }, opts)
+  append_swatch(get_notif_win_id(), { { 'String' }, { 'Special' } })
+  child.expect_screenshot()
+end
+
+T['Nvim progress']['respects `nvim_progress.enable`'] = function()
+  child.lua('MiniNotify.config.nvim_progress.enable = false')
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
+  opts.id = emit_progress('disabled', opts)
+  eq(is_notif_window_shown(), false)
+
+  child.lua('MiniNotify.config.nvim_progress.enable = true')
+  emit_progress('enabled', opts)
+  eq(is_notif_window_shown(), true)
+end
+
+T['Nvim progress']['respects `nvim_progress.level`'] = function()
+  child.lua('MiniNotify.config.nvim_progress.level = "ERROR"')
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
+  emit_progress('disabled', opts)
+  eq(get_all()[1].level, 'ERROR')
+end
+
+T['Nvim progress']['respects `nvim_progress.duration_last`'] = function()
+  local duration_last = 4 * small_time
+  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 99 }
+  opts.id = emit_progress('Msg', opts)
+  opts.percent = 100
+  emit_progress('Msg', opts)
+
+  eq(is_notif_window_shown(), true)
+  sleep(duration_last - small_time)
+  eq(is_notif_window_shown(), true)
+  sleep(small_time + small_time)
+  eq(is_notif_window_shown(), false)
 end
 
 return T
