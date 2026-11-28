@@ -12,7 +12,7 @@
 --- - Custom |vim.notify()| implementation. To adjust, use |MiniNotify.make_notify()|
 ---   or save-restore `vim.notify` manually after calling |MiniNotify.setup()|.
 ---
---- - Automated show of LSP progress report.
+--- - Automated show of LSP progress report and |progress-message|.
 ---
 --- - Track history which can be accessed with |MiniNotify.get_all()|
 ---   and shown with |MiniNotify.show_history()|.
@@ -45,6 +45,7 @@
 --- - `MiniNotifyBorder` - window border.
 --- - `MiniNotifyLspProgress` - notifications from built-in LSP progress report.
 --- - `MiniNotifyNormal` - basic foreground/background highlighting.
+--- - `MiniNotifyNvimProgress` - notifications from built-in Neovim progress report.
 --- - `MiniNotifyTitle` - window title.
 ---
 --- To change any highlight group, set it directly with |nvim_set_hl()|.
@@ -207,11 +208,26 @@ end
 --- Notes:
 --- - This respects previously set handler by saving and calling it.
 --- - Overriding "$/progress" method of `vim.lsp.handlers` disables notifications.
---- - All LSP progress notifications set the following fields in `data`:
+--- - All progress notifications set the following fields in `data`:
 ---     - <source> is `"lsp_progress"`.
 ---     - <client_name> is set to client's name (provided by client or inferred).
 ---     - <context> is the latest LSP request context (`ctx` arg of |lsp-handler|).
 ---     - <response> is the latest LSP response (`result` arg of |lsp-handler|).
+---
+--- # Native Neovim progress ~
+---
+--- `config.nvim_progress` defines automated notifications for native Neovim
+--- progress reports, like |progress-message| via |Progress| event autocommand.
+---
+--- The config structure is the same as in `config.lsp_progress`.
+---
+--- Notes:
+--- - Modifies |'messagesopt'| to not show native progress messages in the command
+---   line. Make sure that this option is overridden after |MiniNotify.setup()|.
+--- - All progress notifications set the following fields in `data`:
+---     - <source> is `"nvim_progress"`.
+---     - <event_data> is |event-data| of the latest |Progress| event for this
+---       particular progress.
 ---
 --- # Window ~
 ---
@@ -264,6 +280,18 @@ MiniNotify.config = {
 
   -- Notifications about LSP progress
   lsp_progress = {
+    -- Whether to enable showing
+    enable = true,
+
+    -- Notification level
+    level = 'INFO',
+
+    -- Duration (in ms) of how long last message should be shown
+    duration_last = 1000,
+  },
+
+  -- Notifications about Neovim controlled progress
+  nvim_progress = {
     -- Whether to enable showing
     enable = true,
 
@@ -622,8 +650,9 @@ H.active = {}
 -- History of all notifications in order they are created
 H.history = {}
 
--- Map of LSP progress process id to notification content
+-- Maps of progress process id to notification content
 H.lsp_progress = {}
+H.nvim_progress = {}
 
 -- Priorities of levels
 H.level_priority = { ERROR = 6, WARN = 5, INFO = 4, DEBUG = 3, TRACE = 2, OFF = 1 }
@@ -659,6 +688,11 @@ H.setup_config = function(config)
   H.validate_level(config.lsp_progress.level, 'config.lsp_progress.level')
   H.check_type('lsp_progress.duration_last', config.lsp_progress.duration_last, 'number')
 
+  H.check_type('nvim_progress', config.nvim_progress, 'table')
+  H.check_type('nvim_progress.enable', config.nvim_progress.enable, 'boolean')
+  H.validate_level(config.nvim_progress.level, 'config.nvim_progress.level')
+  H.check_type('nvim_progress.duration_last', config.nvim_progress.duration_last, 'number')
+
   H.check_type('window', config.window, 'table')
   if not (type(config.window.config) == 'table' or vim.is_callable(config.window.config)) then
     H.error('`window.config` should table or callable, not ' .. type(config.window.config))
@@ -681,6 +715,14 @@ H.apply_config = function(config)
 
       vim.lsp.handlers['$/progress'] = H.lsp_progress_handler
     end)
+  end
+
+  if config.nvim_progress.enable and vim.fn.has('nvim-0.12') == 1 then
+    vim.cmd('set messagesopt+=progress:')
+
+    local gr = vim.api.nvim_create_augroup('MiniNotifyNvimProgress', {})
+    local au_opts = { group = gr, callback = H.nvim_progress_handler, desc = 'Handle Neovim progress' }
+    vim.api.nvim_create_autocmd('Progress', au_opts)
   end
 
   -- Clean history
@@ -723,6 +765,7 @@ H.create_default_hl = function()
   hi('MiniNotifyBorder', { link = 'FloatBorder' })
   hi('MiniNotifyLspProgress', { link = 'MiniNotifyNormal' })
   hi('MiniNotifyNormal', { link = 'NormalFloat' })
+  hi('MiniNotifyNvimProgress', { link = 'MiniNotifyNormal' })
   hi('MiniNotifyTitle',  { link = 'FloatTitle'  })
 end
 
@@ -732,7 +775,7 @@ H.get_config = function(config)
   return vim.tbl_deep_extend('force', MiniNotify.config, vim.b.mininotify_config or {}, config or {})
 end
 
--- LSP progress ---------------------------------------------------------------
+-- Progress handlers ----------------------------------------------------------
 H.lsp_progress_handler = function(err, result, ctx, config)
   -- Make basic response processing. First call original LSP handler.
   -- It is crucial to not override `LspProgress` event.
@@ -784,6 +827,52 @@ H.lsp_progress_handler = function(err, result, ctx, config)
     vim.defer_fn(function() MiniNotify.remove(progress_info.notif_id) end, delay)
   end
 end
+
+H.nvim_progress_handler = function(ev)
+  local nvim_progress_config = H.get_config().nvim_progress
+  if not nvim_progress_config.enable then return end
+
+  -- Store important data that might be missing to reuse later
+  local info = H.nvim_progress[ev.data.id] or {}
+  -- - Do not fall back to 0 to distinguish "indeterminate" with 0%
+  info.percent = ev.data.percent or info.percent
+  -- - Do not fallback to `''` because it is required at least in first call
+  info.title = ev.data.title or info.title
+
+  -- Make message
+  local status = H.nvim_status_to_notify_status[ev.data.status]
+  local prefix = status ~= 'busy' and status or (info.percent == nil and '    ' or string.format('%3d%%', info.percent))
+  local source = ev.data.source
+  -- - Skip showing title if it doesn't add new info
+  local title = info.title == source and '' or info.title
+  local text = table.concat(ev.data.text):gsub('\n', '\n' .. string.rep(' ', prefix:len() + 1))
+  local sep_1 = (title == '' and text == '') and '' or ' '
+  local sep_2 = (title == '' or text == '') and '' or ' '
+  local msg = string.format('%s %s%s%s%s%s', prefix, source, sep_1, title, sep_2, text)
+
+  -- Check for valid history entry as `setup()` might have removed the id
+  local data = { source = 'nvim_progress', event_data = ev.data }
+  if H.history[info.notif_id] == nil then
+    info.notif_id = MiniNotify.add(msg, nvim_progress_config.level, 'MiniNotifyNvimProgress', data)
+  else
+    MiniNotify.update(info.notif_id, { msg = msg, data = data })
+  end
+
+  -- Cache progress info
+  info.is_finished = false
+  H.nvim_progress[ev.data.id] = info
+
+  -- Hide after last update or reaching 100% (avoids "dangling" progress)
+  if info.is_finished or (status == 'busy' and (info.percent or 0) < 100) then return end
+  info.is_finished = true
+  vim.defer_fn(function()
+    if not info.is_finished then return end
+    H.nvim_progress[ev.data.id] = nil
+    MiniNotify.remove(info.notif_id)
+  end, math.max(nvim_progress_config.duration_last, 0))
+end
+
+H.nvim_status_to_notify_status = { cancel = 'stop', failed = 'fail', running = 'busy', success = 'done' }
 
 -- Buffer ---------------------------------------------------------------------
 H.buffer_create = function(prev_buf_id)

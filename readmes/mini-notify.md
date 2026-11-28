@@ -31,7 +31,7 @@ https://github.com/nvim-mini/mini.nvim/assets/24854248/81014300-3380-4b8c-9ab5-b
 
 - Custom `vim.notify()` implementation. To adjust, use `MiniNotify.make_notify()` after calling `setup()`.
 
-- Automated show of LSP progress report.
+- Automated show of LSP progress report and `:h progress-message`.
 
 - Track history which can be accessed with `MiniNotify.get_all()` and shown with `MiniNotify.show_history()`.
 
@@ -142,6 +142,18 @@ Stable branch:
 
   -- Notifications about LSP progress
   lsp_progress = {
+    -- Whether to enable showing
+    enable = true,
+
+    -- Notification level
+    level = 'INFO',
+
+    -- Duration (in ms) of how long last message should be shown
+    duration_last = 1000,
+  },
+
+  -- Notifications about Neovim controlled progress
+  nvim_progress = {
     -- Whether to enable showing
     enable = true,
 
