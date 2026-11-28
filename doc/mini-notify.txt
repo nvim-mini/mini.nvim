@@ -14,7 +14,7 @@ Features:
 - Custom |vim.notify()| implementation. To adjust, use |MiniNotify.make_notify()|
   or save-restore `vim.notify` manually after calling |MiniNotify.setup()|.
 
-- Automated show of LSP progress report.
+- Automated show of LSP progress report and |progress-message|.
 
 - Track history which can be accessed with |MiniNotify.get_all()|
   and shown with |MiniNotify.show_history()|.
@@ -47,6 +47,7 @@ You can override runtime config settings locally to buffer inside
 - `MiniNotifyBorder` - window border.
 - `MiniNotifyLspProgress` - notifications from built-in LSP progress report.
 - `MiniNotifyNormal` - basic foreground/background highlighting.
+- `MiniNotifyNvimProgress` - notifications from built-in Neovim progress report.
 - `MiniNotifyTitle` - window title.
 
 To change any highlight group, set it directly with |nvim_set_hl()|.
@@ -152,6 +153,18 @@ Defaults ~
       duration_last = 1000,
     },
 
+    -- Notifications about Neovim controlled progress
+    nvim_progress = {
+      -- Whether to enable showing
+      enable = true,
+
+      -- Notification level
+      level = 'INFO',
+
+      -- Duration (in ms) of how long last message should be shown
+      duration_last = 1000,
+    },
+
     -- Window options
     window = {
       -- Floating window config
@@ -220,11 +233,26 @@ Default: 1000.
 Notes:
 - This respects previously set handler by saving and calling it.
 - Overriding "$/progress" method of `vim.lsp.handlers` disables notifications.
-- All LSP progress notifications set the following fields in `data`:
+- All progress notifications set the following fields in `data`:
     - <source> is `"lsp_progress"`.
     - <client_name> is set to client's name (provided by client or inferred).
     - <context> is the latest LSP request context (`ctx` arg of |lsp-handler|).
     - <response> is the latest LSP response (`result` arg of |lsp-handler|).
+
+# Native Neovim progress ~
+
+`config.nvim_progress` defines automated notifications for native Neovim
+progress reports, like |progress-message| via |Progress| event autocommand.
+
+The config structure is the same as in `config.lsp_progress`.
+
+Notes:
+- Modifies |'messagesopt'| to not show native progress messages in the command
+  line. Make sure that this option is overridden after |MiniNotify.setup()|.
+- All progress notifications set the following fields in `data`:
+    - <source> is `"nvim_progress"`.
+    - <event_data> is |event-data| of the latest |Progress| event for this
+      particular progress.
 
 # Window ~
 
