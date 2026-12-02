@@ -48,6 +48,12 @@ You can override runtime config settings locally to buffer inside
 - `MiniNotifyLspProgress` - notifications from built-in LSP progress report.
 - `MiniNotifyNormal` - basic foreground/background highlighting.
 - `MiniNotifyNvimProgress` - notifications from built-in Neovim progress report.
+- `MiniNotifyProgressBusy` - prefix of an ongoing progress.
+- `MiniNotifyProgressDone` - prefix of a finished progress.
+- `MiniNotifyProgressFail` - prefix of a failed progress.
+- `MiniNotifyProgressSource` - progress source.
+- `MiniNotifyProgressStop` - prefix of a canceled progress.
+- `MiniNotifyProgressTitle` - progress title.
 - `MiniNotifyTitle` - window title.
 
 To change any highlight group, set it directly with |nvim_set_hl()|.
@@ -214,7 +220,8 @@ Example: >lua
 
 `config.lsp_progress` defines automated notifications for LSP progress.
 It is implemented as a single updating notification per progress with all
-information about it.
+information about it. Shows multicolored messages using `MiniNotifyProgressXxx`
+groups listed in |MiniNotify-hl-groups|.
 Setting up is done inside |MiniNotify.setup()| via scheduled (|vim.schedule()|)
 setting of |lsp-handler| for "$/progress" method.
 
@@ -244,7 +251,7 @@ Notes:
 `config.nvim_progress` defines automated notifications for native Neovim
 progress reports, like |progress-message| via |Progress| event autocommand.
 
-The config structure is the same as in `config.lsp_progress`.
+The config structure and highlight groups are the same as for LSP progress.
 
 Notes:
 - Modifies |'messagesopt'| to not show native progress messages in the command
