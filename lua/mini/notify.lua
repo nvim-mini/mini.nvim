@@ -46,6 +46,12 @@
 --- - `MiniNotifyLspProgress` - notifications from built-in LSP progress report.
 --- - `MiniNotifyNormal` - basic foreground/background highlighting.
 --- - `MiniNotifyNvimProgress` - notifications from built-in Neovim progress report.
+--- - `MiniNotifyProgressBusy` - prefix of an ongoing progress.
+--- - `MiniNotifyProgressDone` - prefix of a finished progress.
+--- - `MiniNotifyProgressFail` - prefix of a failed progress.
+--- - `MiniNotifyProgressSource` - progress source.
+--- - `MiniNotifyProgressStop` - prefix of a canceled progress.
+--- - `MiniNotifyProgressTitle` - progress title.
 --- - `MiniNotifyTitle` - window title.
 ---
 --- To change any highlight group, set it directly with |nvim_set_hl()|.
@@ -189,7 +195,8 @@ end
 ---
 --- `config.lsp_progress` defines automated notifications for LSP progress.
 --- It is implemented as a single updating notification per progress with all
---- information about it.
+--- information about it. Shows multicolored messages using `MiniNotifyProgressXxx`
+--- groups listed in |MiniNotify-hl-groups|.
 --- Setting up is done inside |MiniNotify.setup()| via scheduled (|vim.schedule()|)
 --- setting of |lsp-handler| for "$/progress" method.
 ---
@@ -219,7 +226,7 @@ end
 --- `config.nvim_progress` defines automated notifications for native Neovim
 --- progress reports, like |progress-message| via |Progress| event autocommand.
 ---
---- The config structure is the same as in `config.lsp_progress`.
+--- The config structure and highlight groups are the same as for LSP progress.
 ---
 --- Notes:
 --- - Modifies |'messagesopt'| to not show native progress messages in the command
@@ -759,18 +766,24 @@ H.create_autocommands = function()
   end
 end
 
---stylua: ignore
 H.create_default_hl = function()
   local hi = function(name, opts)
     opts.default = true
     vim.api.nvim_set_hl(0, name, opts)
   end
 
+  -- NOTE: do not have extra highlighting for frequently changed parts
   hi('MiniNotifyBorder', { link = 'FloatBorder' })
   hi('MiniNotifyLspProgress', { link = 'MiniNotifyNormal' })
   hi('MiniNotifyNormal', { link = 'NormalFloat' })
   hi('MiniNotifyNvimProgress', { link = 'MiniNotifyNormal' })
-  hi('MiniNotifyTitle',  { link = 'FloatTitle'  })
+  hi('MiniNotifyProgressBusy', { link = 'MiniNotifyNormal' })
+  hi('MiniNotifyProgressDone', { link = 'DiagnosticOk' })
+  hi('MiniNotifyProgressFail', { link = 'DiagnosticError' })
+  hi('MiniNotifyProgressSource', { link = 'Identifier' })
+  hi('MiniNotifyProgressStop', { link = 'DiagnosticWarn' })
+  hi('MiniNotifyProgressTitle', { link = 'Special' })
+  hi('MiniNotifyTitle', { link = 'FloatTitle' })
 end
 
 H.is_disabled = function() return vim.g.mininotify_disable == true or vim.b.mininotify_disable == true end
@@ -837,16 +850,26 @@ H.progress_handler = function(progress_type, info)
   -- - Do not fallback to `''` because it is required at least in first call
   cached.title = info.title or cached.title
 
-  -- Make message
+  -- Make multicolor message
   local prefix = info.status ~= 'busy' and info.status
     or (cached.percent == nil and '    ' or string.format('%3d%%', cached.percent))
+  local prefix_hl = 'MiniNotifyProgress' .. info.status:sub(1, 1):upper() .. info.status:sub(2)
   local source = info.source
   -- - Skip showing title if it doesn't add new info
   local title = cached.title == source and '' or cached.title
   local text = table.concat(info.text):gsub('\n', '\n' .. string.rep(' ', prefix:len() + 1))
-  local sep_1 = (title == '' and text == '') and '' or ' '
-  local sep_2 = (title == '' or text == '') and '' or ' '
-  local msg = string.format('%s %s%s%s%s%s', prefix, source, sep_1, title, sep_2, text)
+  local msg = vim.tbl_map(function(l) return { { l } } end, vim.split(text, '\n'))
+  local sep_1 = (title == '' and msg[1][1][1] == '') and '' or ' '
+  local sep_2 = (title == '' or msg[1][1][1] == '') and '' or ' '
+  msg[1] = {
+    { prefix, prefix_hl },
+    { ' ' },
+    { source, 'MiniNotifyProgressSource' },
+    { sep_1 },
+    { title, 'MiniNotifyProgressTitle' },
+    { sep_2 },
+    msg[1][1],
+  }
 
   -- Check for valid history entry as `setup()` might have removed the id
   if H.history[cached.notif_id] == nil then

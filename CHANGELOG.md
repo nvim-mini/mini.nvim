@@ -38,6 +38,12 @@ There are following change types:
 
 - Adjust how LSP progress messages are formatted to be more compact and aligned with the newly added Neovim's native progress report.
 
+- Add support for multicolor messages supplied as "array of text-hl chunk lines" (as `virt_lines` in `:h nvim_buf_set_extmark()`).
+
+    This also implies that custom `config.content` functions should account for notification messages being not only a single string.
+
+- Use multicolor messages for it for LSP and Neovim's native progress reports that use `MiniNotifyProgressXxx` highlight groups. See `:h MiniNotify-hl-groups` for a full list.
+
 ### Refine
 
 - Soft deprecate `config.window.winblend` in favor of using using dedicated `:h MiniNotify-events`. This config setting works for now, but will be fully removed after the next release. Sorry for the inconvenience.
@@ -45,8 +51,6 @@ There are following change types:
 ### Expand
 
 - Start triggering relevant events on every notification window open and update.
-
-- Add support for multicolor messages supplied as "array of text-hl chunk lines" (as `virt_lines` in `:h nvim_buf_set_extmark()`).
 
 - Add support for showing Neovim's native progress report (`:h progress-message`).
 
