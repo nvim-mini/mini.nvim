@@ -36,6 +36,8 @@ There are following change types:
 
 - Adjust default format to use a tighter prefix and indentation for multiline messages. This makes big notifications look more consistent, which was not quite possible before due to text wrapping by default.
 
+- Adjust how LSP progress messages are formatted to be more compact and aligned with the newly added Neovim's native progress report.
+
 ### Refine
 
 - Soft deprecate `config.window.winblend` in favor of using using dedicated `:h MiniNotify-events`. This config setting works for now, but will be fully removed after the next release. Sorry for the inconvenience.
