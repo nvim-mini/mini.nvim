@@ -650,12 +650,14 @@ H.active = {}
 -- History of all notifications in order they are created
 H.history = {}
 
--- Maps of progress process id to notification content
-H.lsp_progress = {}
-H.nvim_progress = {}
-
 -- Priorities of levels
 H.level_priority = { ERROR = 6, WARN = 5, INFO = 4, DEBUG = 3, TRACE = 2, OFF = 1 }
+
+-- Conversion of progress stage to unified progress status
+H.progress_status_map = {
+  lsp = { begin = 'busy', report = 'busy', ['end'] = 'done' },
+  nvim = { cancel = 'stop', failed = 'fail', running = 'busy', success = 'done' },
+}
 
 -- Namespaces
 H.ns_id = {
@@ -671,6 +673,8 @@ H.cache = {
   textlock_buf_id = nil,
   -- Autocommand identifier when delaying until `SafeState`
   safestate_au_id = nil,
+  -- Maps of progress process id to notification content
+  progress = { lsp = {}, nvim = {} },
 }
 
 -- Helper functionality =======================================================
@@ -788,91 +792,82 @@ H.lsp_progress_handler = function(err, result, ctx, config)
 
   if err ~= nil then return vim.notify(vim.inspect(err), vim.log.levels.ERROR) end
   if not (type(result) == 'table' and type(result.value) == 'table') then return end
-  local value = result.value
 
   local client = vim.lsp.get_client_by_id(ctx.client_id)
   if client == nil then return end
 
-  -- Construct LSP progress id
-  local buf_id = ctx.bufnr or 'nil'
-  local lsp_progress_id = buf_id .. client.id .. (result.token or '')
-  local progress_info = H.lsp_progress[lsp_progress_id] or {}
-  local data = { source = 'lsp_progress', client_name = client.name, response = result, context = ctx }
-
-  -- Store percentage to be used if no new one was sent
-  progress_info.percentage = (value.kind == 'end' and 100 or value.percentage) or progress_info.percentage or 0
-
-  -- Cache title because it is only supplied on 'begin'
-  if value.kind == 'begin' then progress_info.title = value.title end
-
-  -- Make message
-  local title, message = progress_info.title or '', value.message or ''
-  local mid = (title == '' or message == '') and '' or ' '
-  local msg = string.format('%3d%% %s: %s%s%s', progress_info.percentage, client.name, title, mid, message)
-
-  -- Check for valid history entry as `setup()` might have removed the id
-  if H.history[progress_info.notif_id] == nil then
-    progress_info.notif_id = MiniNotify.add(msg, lsp_progress_config.level, 'MiniNotifyLspProgress', data)
-  else
-    MiniNotify.update(progress_info.notif_id, { msg = msg, data = data })
-  end
-
-  -- Cache progress info
-  H.lsp_progress[lsp_progress_id] = progress_info
-
-  -- Hide notification after last update to reduce flicker
-  if value.kind == 'end' then
-    H.lsp_progress[lsp_progress_id] = nil
-    local delay = math.max(lsp_progress_config.duration_last, 0)
-    vim.defer_fn(function() MiniNotify.remove(progress_info.notif_id) end, delay)
-  end
+  local value = result.value
+  H.progress_handler('lsp', {
+    id = (ctx.bufnr or '') .. client.id .. (result.token or ''),
+    source = client.name,
+    status = H.progress_status_map.lsp[value.kind],
+    -- NOTE: `title` is reported once at `'begin'` stage, so don't fall back
+    title = value.title,
+    percent = value.percentage,
+    text = { value.message or '' },
+    data = { source = 'lsp_progress', client_name = client.name, response = result, context = ctx },
+    config = lsp_progress_config,
+    hl_group = 'MiniNotifyLspProgress',
+  })
 end
 
 H.nvim_progress_handler = function(ev)
   local nvim_progress_config = H.get_config().nvim_progress
   if not nvim_progress_config.enable then return end
 
+  local data = ev.data
+  H.progress_handler('nvim', {
+    id = data.id,
+    source = data.source,
+    status = H.progress_status_map.nvim[data.status],
+    title = data.title,
+    percent = data.percent,
+    text = data.text,
+    data = { source = 'nvim_progress', event_data = data },
+    config = nvim_progress_config,
+    hl_group = 'MiniNotifyNvimProgress',
+  })
+end
+
+H.progress_handler = function(progress_type, info)
   -- Store important data that might be missing to reuse later
-  local info = H.nvim_progress[ev.data.id] or {}
+  local cached = H.cache.progress[progress_type][info.id] or {}
   -- - Do not fall back to 0 to distinguish "indeterminate" with 0%
-  info.percent = ev.data.percent or info.percent
+  cached.percent = info.percent or cached.percent
   -- - Do not fallback to `''` because it is required at least in first call
-  info.title = ev.data.title or info.title
+  cached.title = info.title or cached.title
 
   -- Make message
-  local status = H.nvim_status_to_notify_status[ev.data.status]
-  local prefix = status ~= 'busy' and status or (info.percent == nil and '    ' or string.format('%3d%%', info.percent))
-  local source = ev.data.source
+  local prefix = info.status ~= 'busy' and info.status
+    or (cached.percent == nil and '    ' or string.format('%3d%%', cached.percent))
+  local source = info.source
   -- - Skip showing title if it doesn't add new info
-  local title = info.title == source and '' or info.title
-  local text = table.concat(ev.data.text):gsub('\n', '\n' .. string.rep(' ', prefix:len() + 1))
+  local title = cached.title == source and '' or cached.title
+  local text = table.concat(info.text):gsub('\n', '\n' .. string.rep(' ', prefix:len() + 1))
   local sep_1 = (title == '' and text == '') and '' or ' '
   local sep_2 = (title == '' or text == '') and '' or ' '
   local msg = string.format('%s %s%s%s%s%s', prefix, source, sep_1, title, sep_2, text)
 
   -- Check for valid history entry as `setup()` might have removed the id
-  local data = { source = 'nvim_progress', event_data = ev.data }
-  if H.history[info.notif_id] == nil then
-    info.notif_id = MiniNotify.add(msg, nvim_progress_config.level, 'MiniNotifyNvimProgress', data)
+  if H.history[cached.notif_id] == nil then
+    cached.notif_id = MiniNotify.add(msg, info.config.level, info.hl_group, info.data)
   else
-    MiniNotify.update(info.notif_id, { msg = msg, data = data })
+    MiniNotify.update(cached.notif_id, { msg = msg, data = info.data })
   end
 
   -- Cache progress info
-  info.is_finished = false
-  H.nvim_progress[ev.data.id] = info
+  cached.is_finished = false
+  H.cache.progress[progress_type][info.id] = cached
 
-  -- Hide after last update or reaching 100% (avoids "dangling" progress)
-  if info.is_finished or (status == 'busy' and (info.percent or 0) < 100) then return end
-  info.is_finished = true
+  -- Hide after "finished" or reaching 100% (avoids "dangling" progress)
+  if cached.is_finished or (info.status == 'busy' and (cached.percent or 0) < 100) then return end
+  cached.is_finished = true
   vim.defer_fn(function()
-    if not info.is_finished then return end
-    H.nvim_progress[ev.data.id] = nil
-    MiniNotify.remove(info.notif_id)
-  end, math.max(nvim_progress_config.duration_last, 0))
+    if not cached.is_finished then return end
+    H.cache.progress[progress_type][info.id] = nil
+    MiniNotify.remove(cached.notif_id)
+  end, math.max(info.config.duration_last, 0))
 end
-
-H.nvim_status_to_notify_status = { cancel = 'stop', failed = 'fail', running = 'busy', success = 'done' }
 
 -- Buffer ---------------------------------------------------------------------
 H.buffer_create = function(prev_buf_id)
