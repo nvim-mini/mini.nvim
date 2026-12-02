@@ -56,6 +56,23 @@ local append_swatch = function(win_id, hl_arrs)
   end
 end
 
+local set_unique_progress_hl = function()
+  child.api.nvim_set_hl(0, 'MiniNotifyProgressBusy', { fg = '#000011' })
+  child.api.nvim_set_hl(0, 'MiniNotifyProgressDone', { fg = '#000012' })
+  child.api.nvim_set_hl(0, 'MiniNotifyProgressFail', { fg = '#000013' })
+  child.api.nvim_set_hl(0, 'MiniNotifyProgressSource', { fg = '#000014' })
+  child.api.nvim_set_hl(0, 'MiniNotifyProgressStop', { fg = '#000015' })
+  child.api.nvim_set_hl(0, 'MiniNotifyProgressTitle', { fg = '#000016' })
+end
+
+local get_chunks_text = function(chunks)
+  local lines = {}
+  for i, ch_line in ipairs(chunks) do
+    lines[i] = table.concat(vim.tbl_map(function(ch) return ch[1] end, ch_line), '')
+  end
+  return table.concat(lines, '\n')
+end
+
 -- Common test wrappers
 local get = forward_lua('MiniNotify.get')
 local get_all = forward_lua('MiniNotify.get_all')
@@ -120,6 +137,12 @@ T['setup()']['creates side effects'] = function()
   has_highlight('MiniNotifyBorder', 'links to FloatBorder')
   has_highlight('MiniNotifyLspProgress', 'links to MiniNotifyNormal')
   has_highlight('MiniNotifyNvimProgress', 'links to MiniNotifyNormal')
+  has_highlight('MiniNotifyProgressBusy', 'links to MiniNotifyNormal')
+  has_highlight('MiniNotifyProgressDone', 'links to DiagnosticOk')
+  has_highlight('MiniNotifyProgressFail', 'links to DiagnosticError')
+  has_highlight('MiniNotifyProgressSource', 'links to Identifier')
+  has_highlight('MiniNotifyProgressStop', 'links to DiagnosticWarn')
+  has_highlight('MiniNotifyProgressTitle', 'links to Special')
   has_highlight('MiniNotifyNormal', 'links to NormalFloat')
   has_highlight('MiniNotifyTitle', 'links to FloatTitle')
 
@@ -1376,6 +1399,8 @@ T['LSP progress'] = new_set({
       mock_gettimeofday()
       child.lua('MiniNotify.config.window.config = { width = 45, height = 1 }')
 
+      set_unique_progress_hl()
+
       -- Mock LSP just to have its client id
       child.cmd('luafile tests/mock-lsp/fruits.lua')
     end,
@@ -1419,6 +1444,42 @@ T['LSP progress']['works'] = function()
   eq(history[1].data, { source = 'lsp_progress', client_name = 'fruits-lsp', response = result, context = ctx })
 end
 
+T['LSP progress']['uses correct highlight groups'] = function()
+  local ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua_get('_G.fruits_lsp_client_id') }
+  local result = { token = 'test', value = { kind = 'begin', title = 'Testing', message = '0/1', percentage = nil } }
+  call_handler(result, ctx)
+  local validate_msg = function(ref_msg)
+    call_handler(result, ctx)
+    eq(get_all()[1].msg, { ref_msg })
+  end
+
+  result.value.kind = 'report'
+  --stylua: ignore
+  local ref_msg = {
+    { '    ', 'MiniNotifyProgressBusy' },   { ' ' },
+    { 'fruits-lsp', 'MiniNotifyProgressSource' },  { ' ' },
+    { 'Testing', 'MiniNotifyProgressTitle' }, { ' ' },
+    { '0/1' },
+  }
+  validate_msg(ref_msg)
+
+  result.value.percentage = 0
+  ref_msg[1][1] = '  0%'
+  validate_msg(ref_msg)
+
+  result.value.percentage = 10
+  ref_msg[1][1] = ' 10%'
+  validate_msg(ref_msg)
+
+  result.value.percentage = 100
+  ref_msg[1][1] = '100%'
+  validate_msg(ref_msg)
+
+  result.value.kind = 'end'
+  ref_msg[1] = { 'done', 'MiniNotifyProgressDone' }
+  validate_msg(ref_msg)
+end
+
 T['LSP progress']['handles not present data'] = function()
   -- NOTE: client's name is always present
   local ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua_get('_G.fruits_lsp_client_id') }
@@ -1426,7 +1487,7 @@ T['LSP progress']['handles not present data'] = function()
   -- All data which is allowed to be absent (as per LSP spec) is absent
   local result = { token = 'test', value = { kind = 'begin', title = 'Testing' } }
   call_handler(result, ctx)
-  eq(get_all()[1].msg, '     fruits-lsp Testing')
+  eq(get_chunks_text(get_all()[1].msg), '     fruits-lsp Testing')
   child.expect_screenshot()
 
   result.value.kind, result.value.title = 'report', nil
@@ -1593,8 +1654,10 @@ T['LSP progress']['handles two different servers with the same name'] = function
 
   local all = get_all()
   eq(#all, 2)
-  eq({ name = all[1].data.client_name, msg = all[1].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 1' })
-  eq({ name = all[2].data.client_name, msg = all[2].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 2' })
+  local ref_1 = { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 1' }
+  eq({ name = all[1].data.client_name, msg = get_chunks_text(all[1].msg) }, ref_1)
+  local ref_2 = { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 2' }
+  eq({ name = all[2].data.client_name, msg = get_chunks_text(all[2].msg) }, ref_2)
 end
 
 T['Nvim progress'] = new_set({
@@ -1604,6 +1667,7 @@ T['Nvim progress'] = new_set({
       child.set_size(10, 50)
       mock_gettimeofday()
       child.lua('MiniNotify.config.window.max_width_share = 1')
+      set_unique_progress_hl()
     end,
   },
 })
@@ -1655,6 +1719,48 @@ T['Nvim progress']['works'] = function()
   local event_data = { data = {}, id = 1, percent = 100, source = 'Src2', status = 'success', title = 'Src2' }
   event_data.text = { 'Msg5' }
   eq(history[1].data, { event_data = event_data, source = 'nvim_progress' })
+end
+
+T['Nvim progress']['uses correct highlight groups'] = function()
+  local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = nil }
+  local validate_msg = function(ref_msg)
+    opts.id = emit_progress('Msg', opts)
+    eq(get_all()[1].msg, { ref_msg })
+  end
+
+  --stylua: ignore
+  local ref_msg = {
+    { '    ', 'MiniNotifyProgressBusy' },   { ' ' },
+    { 'Src', 'MiniNotifyProgressSource' },  { ' ' },
+    { 'Title', 'MiniNotifyProgressTitle' }, { ' ' },
+    { 'Msg' },
+  }
+  if child.fn.has('nvim-0.13') == 0 then ref_msg[1][1] = '  0%' end
+  validate_msg(ref_msg)
+
+  opts.percent = 0
+  ref_msg[1][1] = '  0%'
+  validate_msg(ref_msg)
+
+  opts.percent = 10
+  ref_msg[1][1] = ' 10%'
+  validate_msg(ref_msg)
+
+  opts.percent = 100
+  ref_msg[1][1] = '100%'
+  validate_msg(ref_msg)
+
+  opts.status = 'success'
+  ref_msg[1] = { 'done', 'MiniNotifyProgressDone' }
+  validate_msg(ref_msg)
+
+  opts.status = 'cancel'
+  ref_msg[1] = { 'stop', 'MiniNotifyProgressStop' }
+  validate_msg(ref_msg)
+
+  opts.status = 'failed'
+  ref_msg[1] = { 'fail', 'MiniNotifyProgressFail' }
+  validate_msg(ref_msg)
 end
 
 T['Nvim progress']['handles several concurrent progress updates'] = function()
