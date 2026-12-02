@@ -1426,7 +1426,7 @@ T['LSP progress']['handles not present data'] = function()
   -- All data which is allowed to be absent (as per LSP spec) is absent
   local result = { token = 'test', value = { kind = 'begin', title = 'Testing' } }
   call_handler(result, ctx)
-  eq(get_all()[1].msg, '  0% fruits-lsp: Testing')
+  eq(get_all()[1].msg, '     fruits-lsp Testing')
   child.expect_screenshot()
 
   result.value.kind, result.value.title = 'report', nil
@@ -1436,6 +1436,71 @@ T['LSP progress']['handles not present data'] = function()
   result.value.kind = 'end'
   call_handler(result, ctx)
   child.expect_screenshot()
+end
+
+T['LSP progress']['hides when needed'] = function()
+  local duration_last = 4 * small_time
+  child.lua('MiniNotify.config.lsp_progress.duration_last = ' .. duration_last)
+  local n_token = 0
+  local new_result = function(value)
+    n_token = n_token + 1
+    return { token = 'test' .. n_token, value = value }
+  end
+
+  local ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua_get('_G.fruits_lsp_client_id') }
+  local validate_hide = function(final_kind, final_percent)
+    local result = new_result({ kind = 'begin', title = 'Testing', message = '0/1', percentage = 0 })
+    call_handler(result, ctx)
+
+    -- Should still be visible
+    sleep(duration_last + small_time)
+    child.expect_screenshot()
+
+    -- Should hide after exactly `duration_last`
+    result.value.kind = final_kind
+    result.value.message = 'done'
+    result.value.percentage = final_percent
+    call_handler(result, ctx)
+    sleep(duration_last - small_time)
+    child.expect_screenshot()
+    sleep(small_time + small_time)
+    eq(is_notif_window_shown(), false)
+  end
+
+  -- Should hide if `kind` is `'end'` even if percent<100
+  validate_hide('end', 99)
+
+  -- Should hide if `percent` is 100 (to not have "dangling" progress)
+  validate_hide('report', 100)
+
+  -- Should not hide if at exact moment of hiding it doesn't match conditions
+  n_token = n_token + 1
+  local result = new_result({ kind = 'begin', title = 'Testing', message = '0/1', percentage = 99 })
+  call_handler(result, ctx)
+
+  result.value.kind = 'end'
+  call_handler(result, ctx)
+  sleep(duration_last - small_time)
+  result.value.kind = 'report'
+  call_handler(result, ctx)
+  -- - Should still be visible
+  sleep(small_time + small_time)
+  child.expect_screenshot()
+
+  -- Should still hide if condition is met immediately
+  clear()
+  result = new_result({ kind = 'begin', title = 'Testing', message = '0/1', percentage = nil })
+  call_handler(result, ctx)
+  result.value.kind = 'end'
+  call_handler(result, ctx)
+
+  result = new_result({ kind = 'begin', title = 'Testing', message = '0/1', percentage = 0 })
+  call_handler(result, ctx)
+  result.value.kind, result.value.percentage = 'report', 100
+  call_handler(result, ctx)
+
+  sleep(duration_last + small_time)
+  eq(is_notif_window_shown(), false)
 end
 
 T['LSP progress']['handles sent error'] = function()
@@ -1528,8 +1593,8 @@ T['LSP progress']['handles two different servers with the same name'] = function
 
   local all = get_all()
   eq(#all, 2)
-  eq({ name = all[1].data.client_name, msg = all[1].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp: Client 1' })
-  eq({ name = all[2].data.client_name, msg = all[2].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp: Client 2' })
+  eq({ name = all[1].data.client_name, msg = all[1].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 1' })
+  eq({ name = all[2].data.client_name, msg = all[2].msg }, { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 2' })
 end
 
 T['Nvim progress'] = new_set({
