@@ -1313,10 +1313,19 @@ H.make_buffer_autocmd = function(buf_id)
   au('CursorMoved', function() H.position_cursor_on_current_item(buf_id) end, 'Position cursor')
 
   local cache_showtabline = vim.o.showtabline
+  local au_tabline
   au('BufLeave', function()
+    pcall(vim.api.nvim_del_autocmd, au_tabline)
     if vim.o.cmdheight > 0 then vim.cmd("echo ''") end
-    if vim.o.showtabline == 1 then vim.o.showtabline = cache_showtabline end
+    if vim.o.showtabline == 1 and cache_showtabline == 2 then vim.o.showtabline = 2 end
   end, 'On BufLeave')
+  au('BufEnter', function()
+    cache_showtabline = vim.o.showtabline
+    H.hide_tabline()
+
+    local au_opts = { callback = vim.schedule_wrap(H.hide_tabline), desc = 'Hide tabline' }
+    au_tabline = vim.api.nvim_create_autocmd('WinClosed', au_opts)
+  end, 'On BufEnter')
 end
 
 H.apply_buffer_options = function(buf_id)
@@ -1359,9 +1368,9 @@ H.apply_buffer_options = function(buf_id)
   -- Vim's `setlocal` is currently more robust compared to `opt_local`
   vim.cmd(('silent! noautocmd setlocal %s'):format(table.concat(options, ' ')))
 
-  -- Hide tabline on single tab by setting `showtabline` to default value (but
-  -- not statusline as it weirdly feels 'naked' without it).
-  vim.o.showtabline = 1
+  -- Hide tabline on single tab (but not statusline as it weirdly feels 'naked'
+  -- without it).
+  H.hide_tabline()
 
   -- Make it a better user experience with other modules
   vim.b.minicursorword_disable = true
@@ -1392,6 +1401,20 @@ H.apply_buffer_mappings = function(buf_id)
   buf_keymap('<Esc>', [[MiniStarter.set_query('')]])
   buf_keymap('<BS>', 'MiniStarter.add_to_query()')
   buf_keymap('<C-c>', 'MiniStarter.close()')
+end
+
+H.hide_tabline = function()
+  -- Hide tabline on single tab by setting `showtabline` to default value
+  if vim.o.showtabline ~= 2 then return end
+
+  local n_regular_wins = 0
+  for _, win_id in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local win = vim.api.nvim_win_get_config(win_id)
+    n_regular_wins = win.relative == '' and n_regular_wins + 1 or n_regular_wins
+    if n_regular_wins > 1 then return end
+  end
+
+  vim.o.showtabline = 1
 end
 
 H.add_hl_activity = function(buf_id, query)

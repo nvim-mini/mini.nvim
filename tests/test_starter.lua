@@ -29,7 +29,7 @@ local validate_equal_starter = function(strconfig_1, strconfig_2)
   child.lua('MiniStarter.open()')
   local lines_1 = get_lines()
 
-  -- Reload with first config
+  -- Reload with second config
   reload_from_strconfig(strconfig_2)
   child.lua('MiniStarter.open()')
   local lines_2 = get_lines()
@@ -196,10 +196,53 @@ T['open()']['sets local options'] = function()
   -- Should hide tabline but not touch statusline
   eq(child.o.showtabline, 1)
   eq(child.o.laststatus, init_laststatus)
+end
 
-  -- Verify that tabline resets to its initial value
-  child.cmd('bwipeout')
-  eq(child.o.showtabline, 2)
+T['open()']['hides tabline'] = function()
+  local assert_value = function(val, can_demote)
+    eq(child.bo.filetype, 'ministarter')
+    eq(child.o.showtabline, can_demote and val == 2 and 1 or val)
+  end
+
+  local test_scenario = function(initial, override)
+    child.o.showtabline = initial
+    child.lua('MiniStarter.open()')
+
+    -- Only one regular window: showtabline can be 'demoted'
+    eq(child.fn.winnr('$'), 1)
+    assert_value(initial, true)
+
+    -- Navigate to a new buffer in a split and simulate an override
+    child.cmd('vsplit | enew')
+    child.o.showtabline = override
+
+    -- Regaining focus, there are splits
+    child.cmd('wincmd p')
+    assert_value(override)
+
+    -- Regaining focus, with only one regular window
+    child.cmd('wincmd p | wincmd c')
+    eq(child.bo.filetype, 'ministarter')
+    assert_value(override, true)
+
+    -- Staying focussed, when closing the last other window
+    child.cmd('vsplit | enew | wincmd p | wincmd o')
+    assert_value(override, true)
+
+    -- Verify that tabline resets to its last known value
+    child.cmd('bwipeout')
+    eq(child.o.showtabline, override)
+  end
+
+  test_scenario(0, 0)
+  test_scenario(0, 1)
+  test_scenario(0, 2)
+  test_scenario(1, 1)
+  test_scenario(1, 0)
+  test_scenario(1, 2)
+  test_scenario(2, 2)
+  test_scenario(2, 0)
+  test_scenario(2, 1)
 end
 
 T['open()']['ends up in Normal mode'] = new_set(
