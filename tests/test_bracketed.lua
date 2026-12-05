@@ -2,6 +2,7 @@ local helpers = dofile('tests/helpers.lua')
 
 local child = helpers.new_child_neovim()
 local expect, eq = helpers.expect, helpers.expect.equality
+local eq_path = helpers.expect.equality_path
 local new_set = MiniTest.new_set
 
 local path_sep = package.config:sub(1, 1)
@@ -16,14 +17,14 @@ local set_cursor = function(...) return child.set_cursor(...) end
 local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
-local make_path = function(...) return table.concat({ ... }, path_sep):gsub(path_sep .. path_sep, path_sep) end
+local make_path = function(...) return (table.concat({ ... }, path_sep):gsub(path_sep .. path_sep, path_sep)) end
 local make_testpath = function(...) return make_path(dir_bracketed_path, ...) end
 local type_keys = function(...) return child.type_keys(...) end
 local validate_edit = function(...) return child.validate_edit(...) end
 
 local edit_test_file = function(rel_path) child.cmd('edit ' .. make_testpath(rel_path)) end
 local get_bufname = function(buf_id) return child.api.nvim_buf_get_name(buf_id or 0) end
-local validate_test_file = function(rel_path) eq(get_bufname(), make_testpath(rel_path)) end
+local validate_test_file = function(rel_path) eq_path(get_bufname(), make_testpath(rel_path)) end
 
 local get_n_visible_floats = function()
   local n = 0
@@ -1237,8 +1238,6 @@ local validate_file = function(id_start, direction, id_ref, opts)
 end
 
 T['file()']['works'] = function()
-  eq(child.fn.getcwd() .. path_sep, project_root)
-
   -- Should traverse files alphabetically in directory of currently opened file
   validate_works(validate_file, #test_files)
 end

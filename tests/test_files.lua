@@ -4076,25 +4076,34 @@ end
 
 T['File manipulation']['rename directory renames opened buffers'] = function()
   local temp_dir = make_temp_dir('temp', { 'dir/', 'dir/file', 'dir/nested/', 'dir/nested/file-2' })
+  -- There are problems on Windows and Neovim>=0.13 when renaming a grandparent
+  -- of a loaded buffer. See: https://github.com/neovim/neovim/issues/43106
+  -- TODO: Remove this condition (or adjust code) after the issue is resolved
+  local can_rename_grandparent = not (helpers.is_windows() and child.fn.has('nvim-0.13') == 1)
 
   local file_path_prev = join_path(temp_dir, 'dir', 'file')
   child.cmd('edit ' .. file_path_prev)
   local file_buf_id = child.api.nvim_get_current_buf()
 
-  local descendant_path_prev = join_path(temp_dir, 'dir', 'nested', 'file-2')
-  child.cmd('edit ' .. descendant_path_prev)
-  local descendant_buf_id = child.api.nvim_get_current_buf()
+  local descendant_path_prev, descendant_buf_id
+  if can_rename_grandparent then
+    descendant_path_prev = join_path(temp_dir, 'dir', 'nested', 'file-2')
+    child.cmd('edit ' .. descendant_path_prev)
+    descendant_buf_id = child.api.nvim_get_current_buf()
+  end
 
   open(temp_dir)
   type_keys('C', 'new-dir', '<Esc>')
 
   eq(is_file_in_buffer(file_buf_id, file_path_prev), true)
-  eq(is_file_in_buffer(descendant_buf_id, descendant_path_prev), true)
+  if can_rename_grandparent then eq(is_file_in_buffer(descendant_buf_id, descendant_path_prev), true) end
 
   mock_confirm(1)
   synchronize()
   eq(is_file_in_buffer(file_buf_id, join_path(temp_dir, 'new-dir', 'file')), true)
-  eq(is_file_in_buffer(descendant_buf_id, join_path(temp_dir, 'new-dir', 'nested', 'file-2')), true)
+  if can_rename_grandparent then
+    eq(is_file_in_buffer(descendant_buf_id, join_path(temp_dir, 'new-dir', 'nested', 'file-2')), true)
+  end
 end
 
 T['File manipulation']['renames even if lines are rearranged'] = function()

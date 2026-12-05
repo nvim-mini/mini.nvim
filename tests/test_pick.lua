@@ -2,6 +2,7 @@ local helpers = dofile('tests/helpers.lua')
 
 local child = helpers.new_child_neovim()
 local expect, eq = helpers.expect, helpers.expect.equality
+local eq_path = helpers.expect.equality_path
 local new_set = MiniTest.new_set
 
 -- Helpers with child processes
@@ -97,6 +98,8 @@ local validate_picker_option = function(string_index, ref)
   local value = child.lua_get('MiniPick.get_picker_opts().' .. string_index)
   eq(value, ref)
 end
+
+local validate_picker_source_cwd = function(ref) eq_path(child.lua_get('MiniPick.get_picker_opts().source.cwd'), ref) end
 
 local validate_picker_view = function(view_name)
   eq(child.api.nvim_get_current_buf(), get_picker_state().buffers[view_name])
@@ -679,7 +682,7 @@ T['start()']['respects `source.items`'] = function()
     return { 'u', 'v' }
   end]])
   child.lua_notify('MiniPick.start({ source = { items = _G.items_callable_cwd, cwd = _G.cwd } })')
-  eq(child.lua_get('_G.cur_cwd'), test_dir_absolute)
+  eq_path(child.lua_get('_G.cur_cwd'), test_dir_absolute)
   stop()
 
   -- Problematic items
@@ -916,7 +919,7 @@ T['start()']['allows custom mappings'] = function()
   })]])
 
   type_keys('<C-d>')
-  eq(child.lua_get('_G.cur_cwd'), test_dir_absolute)
+  eq_path(child.lua_get('_G.cur_cwd'), test_dir_absolute)
   eq(child.lua_get('_G.args_global'), {})
   eq(is_picker_active(), true)
 
@@ -1807,7 +1810,7 @@ T['default_preview()']['works for relative file path'] = function()
   child.lua_notify('MiniPick.start({ source = { items = { { path = "file" } }, cwd = _G.cwd } })')
   type_keys('<Tab>')
   child.expect_screenshot()
-  eq(child.fn.getcwd(target_win_id), test_dir_absolute)
+  eq_path(child.fn.getcwd(target_win_id), test_dir_absolute)
 end
 
 T['default_preview()']['works for file path with tilde'] = function()
@@ -2919,7 +2922,7 @@ end
 T['builtin.files()']['has fallback tool'] = function()
   local cwd = join_path(test_dir, 'builtin-tests')
   builtin_files({ tool = 'fallback' }, { source = { cwd = cwd } })
-  validate_picker_option('source.cwd', full_path(cwd))
+  validate_picker_source_cwd(full_path(cwd))
 
   -- Sleep because fallback is async
   sleep(small_time)
@@ -2949,7 +2952,7 @@ T['builtin.files()']['respects `opts.source.cwd` for cli spawn'] = function()
   mock_cli_return({})
   builtin_files({}, { source = { cwd = test_dir } })
 
-  validate_picker_option('source.cwd', test_dir_absolute)
+  validate_picker_source_cwd(test_dir_absolute)
   eq(get_spawn_log()[1].options.cwd, test_dir_absolute)
 end
 
@@ -3107,7 +3110,7 @@ T['builtin.grep()']['has fallback tool'] = new_set({ parametrize = { { 'default'
     local cwd = join_path(test_dir, 'builtin-tests')
     builtin_grep({ tool = 'fallback', pattern = pattern }, { source = { cwd = cwd } })
     type_keys(keys)
-    validate_picker_option('source.cwd', full_path(cwd))
+    validate_picker_source_cwd(full_path(cwd))
 
     -- Sleep because fallback is async
     sleep(small_time)
@@ -3179,7 +3182,7 @@ T['builtin.grep()']['respects `opts.source.cwd` for cli spawn'] = function()
   mock_cli_return({})
   builtin_grep({ pattern = 'b' }, { source = { cwd = test_dir } })
 
-  validate_picker_option('source.cwd', test_dir_absolute)
+  validate_picker_source_cwd(test_dir_absolute)
   eq(get_spawn_log()[1].options.cwd, test_dir_absolute)
 end
 
@@ -3572,7 +3575,7 @@ T['builtin.grep_live()']['respects `opts.source.cwd` for cli spawn'] = function(
   mock_cli_return({ real_file('b.txt') .. '\0001\0001' })
   type_keys('b')
 
-  validate_picker_option('source.cwd', test_dir_absolute)
+  validate_picker_source_cwd(test_dir_absolute)
   eq(get_spawn_log()[1].options.cwd, test_dir_absolute)
 end
 
@@ -3839,7 +3842,9 @@ end
 
 T['builtin.cli()']['respects `local_opts.spawn_opts`'] = function()
   builtin_cli({ command = { 'echo', 'aa\nbb' }, spawn_opts = { env = { AAA = 'xxx' } } })
-  eq(get_spawn_log()[1].options, { args = { 'aa\nbb' }, cwd = child.fn.getcwd(), env = { AAA = 'xxx' } })
+  local ref_options = { args = { 'aa\nbb' }, cwd = child.fn.getcwd(), env = { AAA = 'xxx' } }
+  if child.fn.has('nvim-0.13') == 1 then ref_options.cwd = ref_options.cwd:gsub('\\', '/') end
+  eq(get_spawn_log()[1].options, ref_options)
 end
 
 T['builtin.cli()']['respects `opts.source.cwd` for cli spawn'] = function()
@@ -3847,7 +3852,7 @@ T['builtin.cli()']['respects `opts.source.cwd` for cli spawn'] = function()
 
   local validate = function(local_opts, opts, ref_cwd, source_cwd)
     builtin_cli(local_opts, opts)
-    validate_picker_option('source.cwd', source_cwd or ref_cwd)
+    validate_picker_source_cwd(source_cwd or ref_cwd)
     eq(get_spawn_log()[1].options.cwd, ref_cwd)
 
     -- Cleanup
@@ -3940,13 +3945,13 @@ T['builtin.resume()']['preserves current working directory'] = function()
   local dir_1, dir_2 = full_path(test_dir), full_path(real_files_dir)
   child.fn.chdir(dir_1)
   start_with_items({ 'a' })
-  validate_picker_option('source.cwd', full_path(dir_1))
+  validate_picker_source_cwd(full_path(dir_1))
   type_keys('<C-c>')
 
   child.fn.chdir(dir_2)
   builtin_resume()
-  validate_picker_option('source.cwd', full_path(dir_1))
-  eq(child.fn.getcwd(0), dir_1)
+  validate_picker_source_cwd(full_path(dir_1))
+  eq_path(child.fn.getcwd(0), dir_1)
 end
 
 T['builtin.resume()']['preserves query cache'] = function()
@@ -4275,7 +4280,7 @@ T['get_picker_opts()']['works'] = function()
   -- - Not supplied `source` callables should be inferred
   eq(child.lua_get('_G.res.source.items'), { 'a', 'b' })
   eq(child.lua_get('_G.res.source.name'), 'My name')
-  eq(child.lua_get('_G.res.source.cwd'), full_path(child.fn.getcwd()))
+  eq_path(child.lua_get('_G.res.source.cwd'), full_path(child.fn.getcwd()))
 
   eq(child.lua_get('_G.res.source.match == MiniPick.default_match'), true)
   eq(child.lua_get('_G.res.source.show == MiniPick.default_show'), true)
@@ -4923,8 +4928,8 @@ T['set_picker_opts()']['works'] = function()
   child.lua('_G.cwd = ' .. vim.inspect(test_dir))
   child.lua('MiniPick.set_picker_opts({ source = { items = { { path = "file" } }, cwd = _G.cwd } })')
   eq(child.lua_get('MiniPick.get_picker_opts().source.cwd'), test_dir)
-  eq(child.fn.getcwd(0), full_path(test_dir))
-  eq(child.fn.getcwd(target_win_id), init_cwd)
+  eq_path(child.fn.getcwd(0), full_path(test_dir))
+  eq_path(child.fn.getcwd(target_win_id), init_cwd)
 
   -- Should rerun match, but only if necessary
   type_keys('<C-n>')
@@ -5725,8 +5730,8 @@ T['Main view']['has correct local cwd'] = function()
   child.lua_notify('MiniPick.start({ source = { cwd = _G.cwd } })')
 
   -- Should set local cwd per window and not affect other windows
-  eq(child.fn.getcwd(0):gsub('\\', '/'), full_path(test_dir_absolute .. '/builtin-tests'):gsub('\\', '/'))
-  eq(child.fn.getcwd(target_win_id), test_dir_absolute)
+  eq_path(child.fn.getcwd(0), full_path(test_dir_absolute .. '/builtin-tests'))
+  eq_path(child.fn.getcwd(target_win_id), test_dir_absolute)
 end
 
 T['Info view'] = new_set()

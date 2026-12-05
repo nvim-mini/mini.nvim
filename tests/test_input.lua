@@ -3244,8 +3244,9 @@ T['default_complete()']['works with method="cmdline"'] = function()
   validate('let g:test_inpu', nil, 'g:test_inpu', { 'g:test_input_var' })
 
   child.fn.chdir('tests')
-  validate('edit dir-inp', nil, 'dir-inp', { 'dir-input' .. slash })
-  validate('edit dir-input' .. slash .. 'f', nil, 'dir-input' .. slash .. 'f', { 'dir-input' .. slash .. 'file' })
+  local sl = child.fn.has('nvim-0.13') == 1 and '/' or slash
+  validate('edit dir-inp', nil, 'dir-inp', { 'dir-input' .. sl })
+  validate('edit dir-input' .. sl .. 'f', nil, 'dir-input' .. sl .. 'f', { 'dir-input' .. sl .. 'file' })
 
   child.o.wildoptions = 'pum,fuzzy'
   validate('set no', nil, '', nil)
@@ -3308,7 +3309,7 @@ end
 T['default_complete()']['works with file system methods'] = function()
   child.fn.chdir('tests')
 
-  local sl = slash
+  local sl = child.fn.has('nvim-0.13') == 1 and '/' or slash
   local file_items = { 'dir-input' .. sl .. 'file', 'dir-input' .. sl .. 'subdir' .. sl }
   local ref_files = { base = 'dir-input' .. sl, items = file_items }
   validate_complete({ input = 'dir-input' .. sl }, 'file', { complete = ref_files })

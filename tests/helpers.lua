@@ -35,6 +35,21 @@ Helpers.expect.equality_approx = MiniTest.new_expectation(
   function(x, y, tol) return string.format('Left: %s\nRight: %s\nTolerance: %s', vim.inspect(x), vim.inspect(y), tol) end
 )
 
+Helpers.expect.equality_path = Helpers.expect.equality
+if vim.fn.has('win32') == 1 then
+  local norm_path
+  norm_path = function(x)
+    if type(x) == 'string' then return (x:gsub('\\', '/')) end
+    if type(x) ~= 'table' then return x end
+    for k, v in pairs(x) do
+      x[k] = norm_path(v)
+    end
+    return x
+  end
+
+  Helpers.expect.equality_path = function(x, y) Helpers.expect.equality(norm_path(x), norm_path(y)) end
+end
+
 Helpers.make_partial_tbl = function(tbl, ref)
   local res = {}
   for k, v in pairs(ref) do

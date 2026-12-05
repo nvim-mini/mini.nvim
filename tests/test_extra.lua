@@ -2,6 +2,7 @@ local helpers = dofile('tests/helpers.lua')
 
 local child = helpers.new_child_neovim()
 local expect, eq = helpers.expect, helpers.expect.equality
+local eq_path = helpers.expect.equality_path
 local new_set = MiniTest.new_set
 
 -- Helpers with child processes
@@ -1236,7 +1237,11 @@ T['pickers']['diagnostic()']['respects `local_opts.sort_by`'] = function()
   local path_1 = make_testpath('mocks', 'diagnostic-file-1')
   local path_2 = make_testpath('mocks', 'diagnostic-file-2')
   if path_sep == '\\' then
-    path_1, path_2 = (path_1:gsub('/', '\\')), (path_2:gsub('/', '\\'))
+    -- Neovim>=0.13 has more built-in Windows slash normalization
+    local is_forward_slash = child.fn.has('nvim-0.13') == 1
+    local from_sep = is_forward_slash and '\\' or '/'
+    local to_sep = is_forward_slash and '/' or '\\'
+    path_1, path_2 = (path_1:gsub(from_sep, to_sep)), (path_2:gsub(from_sep, to_sep))
   end
 
   pick_diagnostic({ sort_by = 'severity' })
@@ -1403,8 +1408,8 @@ T['pickers']['explorer()']['respects `local_opts.cwd`'] = function()
     validate_picker_cwd(ref_picker_cwd)
 
     -- Picker window's directory should change, but other should stay the same
-    eq(child.fn.getcwd(0), cwd_absolute)
-    eq(child.fn.getcwd(init_win_id), init_cwd)
+    eq_path(child.fn.getcwd(0), cwd_absolute)
+    eq_path(child.fn.getcwd(init_win_id), init_cwd)
 
     -- Cleanup
     stop_picker()
@@ -1645,6 +1650,7 @@ T['pickers']['git_branches()']['validates git'] = function()
 
   -- Repo
   mock_no_git_repo()
+  mock_slash_path_sep()
   expect.error(
     function() child.lua('MiniExtra.pickers.git_branches()') end,
     '`pickers%.git_branches` could not find Git repo for ' .. vim.pesc(child.fn.getcwd())
@@ -1765,7 +1771,9 @@ T['pickers']['git_commits()']['respects `local_opts.path`'] = function()
   validate(dir_path_full, repo_dir)
 
   -- - File path
-  validate(join_path(dir_path_full, 'git-file-1'), repo_dir)
+  local file_path = join_path(dir_path_full, 'git-file-1')
+  if path_sep == '\\' and child.fn.has('nvim-0.13') == 1 then file_path = file_path:gsub('\\', '/') end
+  validate(file_path, repo_dir)
 
   -- - Default with different current directory should use repo dir as path
   child.fn.chdir(dir_path_full)
@@ -1794,6 +1802,7 @@ T['pickers']['git_commits()']['validates git'] = function()
 
   -- Repo
   mock_no_git_repo()
+  mock_slash_path_sep()
   expect.error(
     function() child.lua('MiniExtra.pickers.git_commits()') end,
     '`pickers%.git_commits` could not find Git repo for ' .. vim.pesc(child.fn.getcwd())
@@ -1838,7 +1847,7 @@ T['pickers']['git_files()']['works'] = function()
   -- Should properly choose
   type_keys('<CR>')
   validate_buf_name(0, join_path('git-file-1'))
-  eq(child.fn.getcwd():gsub('\\', '/'), repo_dir:gsub('\\', '/') .. '/git-files')
+  eq_path(child.fn.getcwd(), repo_dir .. '/git-files')
 
   -- Should return chosen value
   eq(child.lua_get('_G.return_item'), 'git-files/git-file-1')
@@ -1941,6 +1950,7 @@ T['pickers']['git_files()']['validates git'] = function()
 
   -- Repo
   mock_no_git_repo()
+  mock_slash_path_sep()
   expect.error(
     function() child.lua('MiniExtra.pickers.git_files()') end,
     '`pickers%.git_files` could not find Git repo for ' .. vim.pesc(child.fn.getcwd())
@@ -2108,7 +2118,9 @@ T['pickers']['git_hunks()']['respects `local_opts.path`'] = function()
   validate(dir_path_full, repo_dir)
 
   -- - File path
-  validate(join_path(dir_path_full, 'git-file-1'), repo_dir)
+  local file_path = join_path(dir_path_full, 'git-file-1')
+  if path_sep == '\\' and child.fn.has('nvim-0.13') == 1 then file_path = file_path:gsub('\\', '/') end
+  validate(file_path, repo_dir)
 
   -- - Default with different current directory should use repo dir as path
   child.fn.chdir(dir_path_full)
@@ -2170,6 +2182,7 @@ T['pickers']['git_hunks()']['validates git'] = function()
 
   -- Repo
   mock_no_git_repo()
+  mock_slash_path_sep()
   expect.error(
     function() child.lua('MiniExtra.pickers.git_hunks()') end,
     '`pickers%.git_hunks` could not find Git repo for ' .. vim.pesc(child.fn.getcwd())
@@ -3256,6 +3269,7 @@ T['pickers']['manpages()']['works'] = function()
   validate_picker_name('Manpages')
   child.expect_screenshot()
 
+  if child.fn.has('nvim-0.13') == 1 then mock_slash_path_sep() end
   local cwd = child.fn.getcwd()
   local spawn_env = { 'MANWIDTH=999', 'PATH=/home,/home/user', 'MANPATH=/home,/home/manpage', 'HOME=/home/user' }
   eq(get_spawn_log(), { { executable = 'man', options = { args = { '-k', '.' }, cwd = cwd, env = spawn_env } } })
@@ -3480,8 +3494,7 @@ T['pickers']['oldfiles()']['works'] = function()
   unmock_slash_path_sep()
 
   -- Should have proper items (only readable files with short paths)
-  local path_1_slash, path_2_slash = (path_1:gsub('\\', '/')), (path_2:gsub('\\', '/'))
-  eq(get_picker_items(), { path_1_slash, path_2_slash })
+  eq_path(get_picker_items(), { path_1, path_2 })
 
   -- Should properly choose
   type_keys('<CR>')
@@ -3490,7 +3503,7 @@ T['pickers']['oldfiles()']['works'] = function()
 
   --stylua: ignore
   -- Should return chosen value with proper structure
-  eq(child.lua_get('_G.return_item'), path_1_slash)
+  eq_path(child.lua_get('_G.return_item'), path_1)
 
   -- Should work without set up 'mini.pick'
   child.mini_unload('pick')

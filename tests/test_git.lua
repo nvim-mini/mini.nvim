@@ -2,6 +2,7 @@ local helpers = dofile('tests/helpers.lua')
 
 local child = helpers.new_child_neovim()
 local expect, eq = helpers.expect, helpers.expect.equality
+local eq_path = helpers.expect.equality_path
 local new_set = MiniTest.new_set
 
 -- Helpers with child processes
@@ -118,6 +119,10 @@ local validate_git_spawn_log = function(ref_log)
     elseif vim.islist(ref) then
       eq(real, { executable = git_exec, options = { args = ref, cwd = real.options.cwd } })
     else
+      if type(real) == 'table' and type(real.options) == 'table' and type(real.options.cwd) == 'string' then
+        real.options.cwd = real.options.cwd:gsub('\\', '/')
+      end
+      if type(ref.cwd) == 'string' then ref.cwd = ref.cwd:gsub('\\', '/') end
       eq(real, { executable = git_exec, options = ref })
     end
   end
@@ -1948,6 +1953,7 @@ T['Tracking']['reacts to buffer rename'] = function()
   -- Rely on manual `:edit` otherwise.
   local new_root, new_repo = child.fn.getcwd(), test_dir_absolute
   local file_rel = 'tests' .. path_sep .. 'dir-git' .. path_sep .. 'file'
+  if child.fn.has('nvim-0.13') == 1 then file_rel = file_rel:gsub('\\', '/') end
   child.lua('_G.file_rel = ' .. vim.inspect(file_rel))
   local new_rev_parse_track = new_repo .. '\n' .. new_root
   child.lua('_G.new_rev_parse_track = ' .. vim.inspect(new_rev_parse_track))
@@ -2336,6 +2342,12 @@ local validate_command_init_setup = function(log_index, executable, cwd)
   cwd = cwd or child.fn.getcwd()
 
   local spawn_log = get_spawn_log()
+  if child.fn.has('nvim-0.13') == 1 then
+    for _, t in ipairs(spawn_log) do
+      t.options.cwd = t.options.cwd:gsub('\\', '/')
+    end
+    cwd = cwd:gsub('\\', '/')
+  end
 
   -- Get supported subcommands
   local supported_lists = table.concat({
@@ -2386,7 +2398,7 @@ local validate_command_call = function(log_index, args, executable, cwd)
 
   eq(log_entry.executable, executable)
   eq(log_entry.options.args, args)
-  eq(log_entry.options.cwd, cwd)
+  eq_path(log_entry.options.cwd, cwd)
 
   local ref_env = { GIT_EDITOR = true, GIT_SEQUENCE_EDITOR = true, GIT_PAGER = '', NO_COLOR = '1' }
   validate_spawn_env(log_index, ref_env)
@@ -2674,6 +2686,7 @@ T[':Git']['opens Git editor in current instance'] = new_set(
 
       -- Set up content of edit message file
       local editmsg_path = git_repo_dir .. path_sep .. 'COMMIT_EDITMSG'
+      if child.fn.has('nvim-0.13') == 1 then editmsg_path = editmsg_path:gsub('\\', '/') end
       child.lua('_G.editmsg_path = ' .. vim.inspect(editmsg_path))
       local cur_lines = vim.fn.readfile(editmsg_path)
       MiniTest.finally(function() vim.fn.writefile(cur_lines, editmsg_path) end)
@@ -2788,7 +2801,7 @@ T[':Git']['uses correct working directory'] = function()
 
   -- Should recognize `<cwd>` as current working directory
   child.cmd('Git -C <cwd> log')
-  validate_command_call(8, { '-C', cwd, 'log' }, 'git', cwd)
+  validate_command_call(8, { '-C', child.fn.getcwd(), 'log' }, 'git', cwd)
 end
 
 T[':Git']['caches subcommand data'] = function()
