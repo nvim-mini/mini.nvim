@@ -1162,6 +1162,8 @@ end
 
 T['add()']['Install']['respects `config.job.timeout`'] = new_set({ n_retry = helpers.get_n_retry(5) }, {
   test = function()
+    helpers.skip_if_slow()
+
     child.lua('_G.duration = ' .. (20 * small_time))
     child.lua([[
       _G.stdio_queue = {
