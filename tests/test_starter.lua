@@ -29,7 +29,7 @@ local validate_equal_starter = function(strconfig_1, strconfig_2)
   child.lua('MiniStarter.open()')
   local lines_1 = get_lines()
 
-  -- Reload with first config
+  -- Reload with second config
   reload_from_strconfig(strconfig_2)
   child.lua('MiniStarter.open()')
   local lines_2 = get_lines()
@@ -196,10 +196,6 @@ T['open()']['sets local options'] = function()
   -- Should hide tabline but not touch statusline
   eq(child.o.showtabline, 1)
   eq(child.o.laststatus, init_laststatus)
-
-  -- Verify that tabline resets to its initial value
-  child.cmd('bwipeout')
-  eq(child.o.showtabline, 2)
 end
 
 T['open()']['ends up in Normal mode'] = new_set(
@@ -1452,6 +1448,72 @@ T['Multiple buffers']['are allowed'] = function()
   -- State of first Starter buffer should not be affected by second one
   child.cmd('tabc')
   eq(get_active_items_names(), { 'aaab', 'aaba' })
+end
+
+T['Showtabline option'] = new_set()
+
+T['Showtabline option']['can be demoted when starter has focus'] = new_set({
+  --stylua: ignore
+  parametrize = {
+    { 0, 0 }, { 0, 1 }, { 0, 2 },
+    { 1, 1 }, { 1, 0 }, { 1, 2 },
+    { 2, 2 }, { 2, 0 }, { 2, 1 },
+  },
+}, {
+  test = function(initial, override)
+    child.o.showtabline = initial
+    child.lua('MiniStarter.open()')
+
+    -- Only one regular window: showtabline can be 'demoted'
+    eq(child.bo.filetype, 'ministarter')
+    eq(child.fn.winnr('$'), 1)
+    eq(child.o.showtabline, initial == 2 and 1 or initial)
+
+    -- Navigate to an unnamed buffer in a split
+    child.cmd('vsplit | enew')
+
+    -- The option can be overridden elsewhere
+    child.o.showtabline = override
+
+    -- Regaining focus, showtabline is not changed if there are splits
+    child.cmd('wincmd p')
+    eq(child.bo.filetype, 'ministarter')
+    eq(child.o.showtabline, override)
+
+    -- Regaining focus, with only one regular window
+    child.cmd('wincmd p | wincmd c')
+    eq(child.bo.filetype, 'ministarter')
+    eq(child.o.showtabline, override == 2 and 1 or override)
+
+    -- Verify that tabline resets to its last known value
+    child.cmd('bwipeout')
+    eq(child.o.showtabline, override)
+  end,
+})
+
+T['Showtabline option']['can be incorrect when overridden elsewhere'] = function()
+  -- This is acceptable as the behavior tested here is rare
+
+  child.o.showtabline = 2
+  child.lua('MiniStarter.open()')
+
+  -- The "cached" value becomes stale if override happens when starter has focus
+  child.o.showtabline = 1
+  child.cmd('ene')
+  eq(child.o.showtabline, 2)
+end
+
+T['Showtabline option']['can be incorrect when focus stays the same'] = function()
+  -- This is acceptable as the behavior tested here is rare
+
+  child.o.showtabline = 2
+  child.lua('MiniStarter.open()')
+
+  -- Remains 2 although there is only a single window
+  child.cmd('vsp | ene | wincmd p | wincmd o')
+  eq(child.fn.winnr('$'), 1)
+  eq(child.bo.filetype, 'ministarter')
+  eq(child.o.showtabline, 2)
 end
 
 return T

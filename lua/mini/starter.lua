@@ -1318,8 +1318,12 @@ H.make_buffer_autocmd = function(buf_id)
   local cache_showtabline = vim.o.showtabline
   au('BufLeave', function()
     if vim.o.cmdheight > 0 then vim.cmd("echo ''") end
-    if vim.o.showtabline == 1 then vim.o.showtabline = cache_showtabline end
+    if vim.o.showtabline == 1 and cache_showtabline == 2 then vim.o.showtabline = 2 end
   end, 'On BufLeave')
+  au('BufEnter', function()
+    cache_showtabline = vim.o.showtabline
+    H.override_showtabline()
+  end, 'On BufEnter')
 end
 
 H.apply_buffer_options = function(buf_id)
@@ -1364,7 +1368,7 @@ H.apply_buffer_options = function(buf_id)
 
   -- Hide tabline on single tab by setting `showtabline` to default value (but
   -- not statusline as it weirdly feels 'naked' without it).
-  vim.o.showtabline = 1
+  H.override_showtabline()
 
   -- Make it a better user experience with other modules
   vim.b.minicursorword_disable = true
@@ -1395,6 +1399,19 @@ H.apply_buffer_mappings = function(buf_id)
   buf_keymap('<Esc>', [[MiniStarter.set_query('')]])
   buf_keymap('<BS>', 'MiniStarter.add_to_query()')
   buf_keymap('<C-c>', 'MiniStarter.close()')
+end
+
+H.override_showtabline = function()
+  if vim.o.showtabline ~= 2 then return end
+
+  local n_regular_wins = 0
+  for _, win_id in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local win = vim.api.nvim_win_get_config(win_id)
+    n_regular_wins = win.relative == '' and n_regular_wins + 1 or n_regular_wins
+    if n_regular_wins > 1 then return end
+  end
+
+  vim.o.showtabline = 1
 end
 
 H.add_hl_activity = function(buf_id, query)
