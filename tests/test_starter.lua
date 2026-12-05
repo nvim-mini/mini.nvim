@@ -915,13 +915,24 @@ end
 
 T['sections']['recent_files()'] = new_set()
 
+local mock_oldfiles = function(value)
+  value = vim.tbl_map(function(x) return child.fn.fnamemodify(x, ':p') end, value)
+  if helpers.is_windows() then
+    local is_forward_slash = child.fn.has('nvim-0.13') == 1
+    local from_sep = is_forward_slash and '\\' or '/'
+    local to_sep = is_forward_slash and '/' or '\\'
+    value = vim.tbl_map(function(x) return (x:gsub(from_sep, to_sep)) end, value)
+  end
+  child.v.oldfiles = value
+end
+
 T['sections']['recent_files()']['correctly identifies files from current directory'] = function()
   local dir, dir_similar = 'tests/dir-starter/dir', 'tests/dir-starter/directory'
   local file = dir_similar .. '/file'
 
   -- Make recent file with absolute path having current directory as substring
   -- but not inside current directory
-  child.v.oldfiles = { child.fn.fnamemodify(file, ':p') }
+  mock_oldfiles({ file })
   child.cmd('cd ' .. dir)
 
   -- Set up to show files only in current directory
@@ -932,8 +943,7 @@ T['sections']['recent_files()']['correctly identifies files from current directo
 end
 
 T['sections']['recent_files()']['opens path in relative form'] = function()
-  local file = 'tests/dir-starter/dir/file1'
-  child.v.oldfiles = { child.fn.fnamemodify(file, ':p') }
+  mock_oldfiles({ 'tests/dir-starter/dir/file1' })
   child.lua('MiniStarter.open()')
   local n_bufs = #child.api.nvim_list_bufs()
   type_keys('<CR>')
@@ -947,14 +957,8 @@ T['sections']['recent_files()']['respects files in subdirectories'] = function()
   local dir_nested = dir .. '/subdir'
   local file, file_nested = dir .. '/file1', dir_nested .. '/file2'
 
-  child.v.oldfiles = { child.fn.fnamemodify(file, ':p'), child.fn.fnamemodify(file_nested, ':p') }
+  mock_oldfiles({ file, file_nested })
   child.cmd('cd ' .. dir)
-
-  -- Mock forward slash for more robust screenshot testing
-  child.lua([[
-    local fnamemodify_orig = vim.fn.fnamemodify
-    vim.fn.fnamemodify = function(...) return (fnamemodify_orig(...):gsub('\\', '/')) end
-  ]])
 
   -- Set up to show files only in current directory
   child.lua('MiniStarter.config.items = { MiniStarter.sections.recent_files(5, true, true) }')
@@ -966,16 +970,12 @@ end
 T['sections']['recent_files()']['respects `n`'] = function()
   local dir = 'tests/dir-starter/dir'
   local test_file1, test_file3 = dir .. '/file1', dir .. '/file3'
-
-  child.v.oldfiles = { child.fn.fnamemodify(test_file1, ':p'), child.fn.fnamemodify(test_file3, ':p') }
+  mock_oldfiles({ test_file1, test_file3 })
   eq(child.lua_get('#MiniStarter.sections.recent_files(1, false)()'), 1)
 end
 
 T['sections']['recent_files()']['respects `show_path`'] = function()
-  local test_file = 'tests/dir-starter/dir/file1'
-
-  child.v.oldfiles = { child.fn.fnamemodify(test_file, ':p') }
-
+  mock_oldfiles({ 'tests/dir-starter/dir/file1' })
   child.lua([[MiniStarter.config.items = {
     MiniStarter.sections.recent_files(5, false, function() return '__hello__' end ),
   }]])

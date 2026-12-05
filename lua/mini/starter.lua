@@ -498,20 +498,23 @@ MiniStarter.sections.recent_files = function(n, current_dir, show_path)
   n = n or 5
   if current_dir == nil then current_dir = false end
 
+  local norm_path = function(x) return x end
+  if vim.uv.os_uname().sysname == 'Windows_NT' then norm_path = function(path) return path:gsub('\\', '/') end end
+
   if show_path == nil then show_path = true end
   if show_path == false then show_path = function() return '' end end
   if show_path == true then
-    show_path = function(path) return string.format(' (%s)', vim.fn.fnamemodify(path, ':~:.')) end
+    show_path = function(path) return string.format(' (%s)', norm_path(vim.fn.fnamemodify(path, ':~:.'))) end
   end
   if not vim.is_callable(show_path) then H.error('`show_path` should be boolean or callable.') end
 
   return function()
     local section = string.format('Recent files%s', current_dir and ' (current directory)' or '')
-    local sep = vim.uv.os_uname().sysname == 'Windows_NT' and '\\' or '/'
-    local cwd = vim.fn.getcwd() .. sep
+    local cwd = norm_path(vim.fn.getcwd()) .. '/'
 
     local files = {}
     for _, f in ipairs(vim.v.oldfiles) do
+      f = norm_path(f)
       -- Use only actually readable files possibly respecting current directory
       if vim.fn.filereadable(f) == 1 and (not current_dir or vim.startswith(f, cwd)) then
         table.insert(files, f)
