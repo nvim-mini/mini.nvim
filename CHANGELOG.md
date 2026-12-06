@@ -40,7 +40,7 @@ There are following change types:
 
 - Add support for multicolor messages supplied as "array of text-hl chunk lines" (as `virt_lines` in `:h nvim_buf_set_extmark()`).
 
-    This also implies that custom `config.content` functions should account for notification messages being not only a single string.
+    This also implies that custom `config.content` functions should account for notification messages being not only a single string. Use new `MiniNotify.get_text(notif)` function to get message text.
 
 - Use multicolor messages for it for LSP and Neovim's native progress reports that use `MiniNotifyProgressXxx` highlight groups. See `:h MiniNotify-hl-groups` for a full list.
 

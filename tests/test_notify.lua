@@ -65,17 +65,10 @@ local set_unique_progress_hl = function()
   child.api.nvim_set_hl(0, 'MiniNotifyProgressTitle', { fg = '#000016' })
 end
 
-local get_chunks_text = function(chunks)
-  local lines = {}
-  for i, ch_line in ipairs(chunks) do
-    lines[i] = table.concat(vim.tbl_map(function(ch) return ch[1] end, ch_line), '')
-  end
-  return table.concat(lines, '\n')
-end
-
 -- Common test wrappers
 local get = forward_lua('MiniNotify.get')
 local get_all = forward_lua('MiniNotify.get_all')
+local get_text = forward_lua('MiniNotify.get_text')
 
 -- Common mocks
 local ref_seconds, ref_microseconds = 1703680496, 0.123456
@@ -951,6 +944,15 @@ T['default_sort()']['does not affect input'] = function()
   eq(child.lua(lua_cmd), true)
 end
 
+T['get_text()'] = new_set()
+
+T['get_text()']['works'] = function()
+  local id_1 = add('Hello')
+  eq(get_text(get(id_1)), 'Hello')
+  local id_2 = add({ { { 'Line' }, { 'one', 'Bold' } }, {}, { { 'Line three' } } })
+  eq(get_text(get(id_2)), 'Lineone\n\nLine three')
+end
+
 -- Integration tests ----------------------------------------------------------
 T['Window'] = new_set({ hooks = {
   pre_case = function()
@@ -1487,7 +1489,7 @@ T['LSP progress']['handles not present data'] = function()
   -- All data which is allowed to be absent (as per LSP spec) is absent
   local result = { token = 'test', value = { kind = 'begin', title = 'Testing' } }
   call_handler(result, ctx)
-  eq(get_chunks_text(get_all()[1].msg), '     fruits-lsp Testing')
+  eq(get_text(get_all()[1]), '     fruits-lsp Testing')
   child.expect_screenshot()
 
   result.value.kind, result.value.title = 'report', nil
@@ -1655,9 +1657,9 @@ T['LSP progress']['handles two different servers with the same name'] = function
   local all = get_all()
   eq(#all, 2)
   local ref_1 = { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 1' }
-  eq({ name = all[1].data.client_name, msg = get_chunks_text(all[1].msg) }, ref_1)
+  eq({ name = all[1].data.client_name, msg = get_text(all[1]) }, ref_1)
   local ref_2 = { name = 'fruits-lsp', msg = '  0% fruits-lsp Client 2' }
-  eq({ name = all[2].data.client_name, msg = get_chunks_text(all[2].msg) }, ref_2)
+  eq({ name = all[2].data.client_name, msg = get_text(all[2]) }, ref_2)
 end
 
 T['Nvim progress'] = new_set({
