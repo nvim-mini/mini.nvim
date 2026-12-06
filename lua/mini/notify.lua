@@ -72,7 +72,7 @@
 ---
 --- Notification is a table with the following keys:
 ---
---- - <msg> `(string)` - notification message in one of the forms:
+--- - <msg> `(string|table)` - notification message in one of the forms:
 ---   - Single string with `\n` delimiting several lines. Use for simple messages.
 ---   - Array of "text-hl chunk" lines, as `virt_lines` in |nvim_buf_set_extmark()|.
 ---     Text in chunk is required, highlight group is optional. Chunk with
@@ -174,7 +174,12 @@ end
 ---
 --- Example: >lua
 ---
+---   local predicate = function(notif)
+---     if notif.data.source ~= 'lsp_progress' then return true end
+---     return MiniNotify.get_text(notif):find('semantic tokens') == nil
+---   end
 ---   local compare_update = function(a, b) return a.ts_update > b.ts_update end
+---
 ---   require('mini.notify').setup({
 ---     content = {
 ---       -- Use notification message as is for LSP progress
@@ -183,10 +188,12 @@ end
 ---         return MiniNotify.default_format(notif)
 ---       end,
 ---
----       -- Show more recently updates notifications first
+---       -- Show more recently updated notifications first while filtering
+---       -- out progress of LSP semantic tokens computation
 ---       sort = function(notif_arr)
----         table.sort(notif_arr, compare_update)
----         return notif_arr
+---         local res = vim.tbl_filter(predicate, notif_arr)
+---         table.sort(res, compare_update)
+---         return res
 ---       end,
 ---     },
 ---   })
@@ -645,6 +652,20 @@ MiniNotify.default_sort = function(notif_arr)
   local res = vim.deepcopy(notif_arr)
   table.sort(res, H.notif_compare)
   return res
+end
+
+--- Get notification message as a string
+---
+---@param notif table Notification object (see |MiniNotify-specification|).
+---
+---@return string Notification message as a single string.
+MiniNotify.get_text = function(notif)
+  if type(notif.msg) == 'string' then return notif.msg end
+  local lines = {}
+  for i, ch_line in ipairs(notif.msg) do
+    lines[i] = table.concat(vim.tbl_map(function(ch) return ch[1] end, ch_line), '')
+  end
+  return table.concat(lines, '\n')
 end
 
 -- Helper data ================================================================
