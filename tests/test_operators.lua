@@ -1795,7 +1795,31 @@ T['Multiply']['respects `vim.b.minioperators_config`'] = function()
   validate_edit({ 'aa', 'bb', '', 'cc' }, { 1, 0 }, { 'gmip' }, { 'aa', 'bb', '  aa', '  bb', '', 'cc' }, { 3, 2 })
 end
 
-T['Replace'] = new_set()
+T['Replace'] = new_set({
+  hooks = {
+    pre_case = function()
+      -- Mock constant clipboard for better reproducibility of system registers
+      -- (mostly on CI). As `setreg('+', 'clip')` is not guaranteed to be working
+      -- for system clipboard, use `g:clipboard` which copies/pastes directly.
+      child.lua([[
+       local plus = function()
+         local content = vim.o.clipboard:find('unnamedplus') ~= nil and vim.fn.getreg('"') or '+++'
+         return { { content }, 'v' }
+       end
+       local star = function()
+         local is_star = vim.o.clipboard:find('unnamed,') or vim.o.clipboard:find('unnamed$')
+         local content = is_star ~= nil and vim.fn.getreg('"') or '***'
+         return { { content }, 'v' }
+       end
+       vim.g.clipboard = {
+         name  = 'myClipboard',
+         copy  = { ['+'] = plus, ['*'] = star },
+         paste = { ['+'] = plus, ['*'] = star },
+       }
+     ]])
+    end,
+  },
+})
 
 T['Replace']['works charwise in Normal mode'] = function()
   validate_edit1d('aa bb cc', 0, { 'yiw', 'w', 'graW' }, 'aa aacc', 3)
@@ -1938,6 +1962,29 @@ T['Replace']['works with `cmdheight=0`'] = function()
   child.expect_screenshot({ redraw = false })
 end
 
+T['Replace']["works with non-default 'clipboard'"] = function()
+  local setup = function(clipboard)
+    child.o.clipboard = clipboard
+    child.fn.setreg('+', '+++')
+    child.fn.setreg('*', '***')
+  end
+
+  setup('unnamed')
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', 'griw', 'w', '.' }, 'aa aa aa', 6)
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', '"+griw', 'w', '.' }, 'aa +++ +++', 7)
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', '"*griw', 'w', '.' }, 'aa aa aa', 6)
+
+  setup('unnamedplus')
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', 'griw', 'w', '.' }, 'aa aa aa', 6)
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', '"+griw', 'w', '.' }, 'aa aa aa', 6)
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', '"*griw', 'w', '.' }, 'aa *** ***', 7)
+
+  setup('unnamed,unnamedplus')
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', 'griw', 'w', '.' }, 'aa aa aa', 6)
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', '"+griw', 'w', '.' }, 'aa aa aa', 6)
+  validate_edit1d('aa bb cc', 0, { 'yiw', 'w', '"*griw', 'w', '.' }, 'aa aa aa', 6)
+end
+
 T['Replace']['works in Normal mode for line'] = function()
   validate_edit({ 'aa', 'bb' }, { 1, 1 }, { 'yy', 'j', 'grr' }, { 'aa', 'aa' }, { 2, 0 })
 
@@ -2003,6 +2050,43 @@ T['Replace']['works with multicursor'] = function()
   lines_after = { 'aa aaaaaa', 'ddd ddddddddd' }
   keys = { 'Qjq=', 'yiw', 'w', '3gr2aw' }
   child.validate_mc_edit(lines_before, { 1, 0 }, keys, lines_after, { 2, 4 }, { { 1, 3 } })
+
+  -- Should work with registers
+  child.fn.setreg('a', 'XXX')
+  lines_before = { 'aa bbb', 'ccc dddd' }
+  lines_after = { 'aa XXX', 'ccc XXX' }
+  keys = { 'Qjq=', 'yiw', 'w', '"agriw' }
+  child.validate_mc_edit(lines_before, { 1, 0 }, keys, lines_after, { 2, 4 }, { { 1, 3 } })
+
+  -- Should work with non-default 'clipboard' and paste as if replace is done
+  -- as `v` - ... - `P`:
+  -- - Without explicitly mentioned register should use per-cursor content.
+  -- - With explicit register should use the same content.
+  child.fn.setreg('+', '+++')
+  child.fn.setreg('*', '***')
+  lines_before = { 'aa bbb', 'ccc dddd' }
+
+  local validate_with_clipboard = function(clipboard, clipboard_char)
+    child.o.clipboard = clipboard
+    lines_after = { 'aa aa', 'ccc ccc' }
+    keys = { 'Qjq=', 'yiw', 'w', 'griw' }
+    child.validate_mc_edit(lines_before, { 1, 0 }, keys, lines_after, { 2, 4 }, { { 1, 3 } })
+
+    -- It would be good to also work with explicit use of clipboard register,
+    -- but it seems impossible currently.
+    -- See: https://github.com/neovim/neovim/issues/43117
+    -- TODO: resolve if/when the upstream issue is resolved
+    --
+    -- lines_after = clipboard_char == '+' and { 'aa +++', 'ccc +++' } or { 'aa ***', 'ccc ***' }
+    -- keys = { 'Qjq=', 'w', '"' .. clipboard_char .. 'griw' }
+    -- child.validate_mc_edit(lines_before, { 1, 0 }, keys, lines_after, { 2, 4 }, { { 1, 3 } })
+
+    child.o.clipboard = ''
+  end
+
+  validate_with_clipboard('unnamed', '*')
+  validate_with_clipboard('unnamedplus', '+')
+  validate_with_clipboard('unnamed,unnamedplus', '+')
 end
 
 T['Replace']['works with newline in region'] = function()

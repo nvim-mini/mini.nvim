@@ -1046,6 +1046,12 @@ H.replace_do = function(data)
   local reg_is_invalid = string.find(register, '^[0-9a-z"%-:.%%#=*+_/]$') == nil
   if reg_is_invalid then H.error('Register ' .. vim.inspect(register) .. ' is invalid.') end
 
+  -- Use correct default register with non-default 'clipboard' and multicursor.
+  -- This makes it not work with explicit use of clipboard register (`"+griw`)
+  -- and active multicursor, but this seems like the best trade-off.
+  -- See: https://github.com/neovim/neovim/issues/43117
+  if vim.v.cascading and H.get_default_register() == register then register = '"' end
+
   -- Get reginfo and infer missing data (can be empty for special registers)
   local reg_info = vim.fn.getreginfo(register)
   if reg_info.regcontents == nil then H.error('Register ' .. vim.inspect(register) .. ' is empty.') end
@@ -1377,6 +1383,13 @@ H.force_mc_cascade = function()
   local modified = vim.bo.modified
   vim.api.nvim_buf_set_text(0, cur[1] - 1, cur[2], cur[1] - 1, cur[2], { '' })
   vim.bo.modified = modified
+end
+
+H.get_default_register = function()
+  local clipboard = vim.o.clipboard
+  if clipboard:find('unnamedplus') ~= nil then return '+' end
+  if clipboard:find('unnamed') ~= nil then return '*' end
+  return '"'
 end
 
 -- TODO: Remove after compatibility with Neovim=0.10 is dropped
