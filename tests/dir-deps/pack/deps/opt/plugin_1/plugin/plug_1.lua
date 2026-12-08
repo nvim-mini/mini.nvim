@@ -1,2 +1,2 @@
-_G.plugin_log = _G.plugin_log or {}
-table.insert(_G.plugin_log, 'plugin/plug_1.lua')
+-- `_G.log` is defined in `scripts/minimal_init.lua`
+log('plugin', 'plugin/plug_1.lua')

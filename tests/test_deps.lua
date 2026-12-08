@@ -7,6 +7,7 @@ local new_set = MiniTest.new_set
 -- Helpers with child processes
 local load_module = function(config) child.mini_load('deps', config) end
 local unload_module = function() child.mini_unload('deps') end
+local validate_log = function(...) return child.validate_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
@@ -94,10 +95,8 @@ local mock_spawn = function()
   child.lua(lua_cmd)
 end
 
-local get_spawn_log = function() return child.lua_get('_G.spawn_log') end
-
 local validate_git_spawn_log = function(ref_log)
-  local spawn_log = get_spawn_log()
+  local spawn_log = child.get_log('spawn')
 
   local env_map = child.fn.environ()
   -- Should never include environment variables that can affect Git operations
@@ -141,20 +140,11 @@ local validate_git_spawn_log = function(ref_log)
   end
 end
 
-local get_process_log = function() return child.lua_get('_G.process_log') end
-
 -- Work with notifications
-local mock_notify = function()
-  child.lua([[
-    _G.notify_log = {}
-    vim.notify = function(...) table.insert(_G.notify_log, { ... }) end
-  ]])
-end
-
-local get_notify_log = function() return child.lua_get('_G.notify_log') end
+local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
 
 local validate_notifications = function(ref_log, msg_pattern)
-  local notify_log = get_notify_log()
+  local notify_log = child.get_log('notify')
   local n = math.max(#notify_log, #ref_log)
   for i = 1, n do
     local real, ref = notify_log[i], ref_log[i]
@@ -169,8 +159,6 @@ local validate_notifications = function(ref_log, msg_pattern)
     end
   end
 end
-
-local clear_notify_log = function() return child.lua('_G.notify_log = {}') end
 
 -- Common validators
 local is_in_rtp = function(path)
@@ -324,10 +312,10 @@ T['add()']['works for present plugins'] = new_set({ parametrize = { { 'plugin_1'
     eq(get_session(), { { name = 'plugin_1', path = ref_path, hooks = {}, depends = {} } })
 
     -- No CLI process should be run as plugin is already present
-    eq(get_spawn_log(), {})
+    validate_log('spawn', {})
 
     -- Should load 'plugin/', 'after/plugin/', etc.
-    eq(child.lua_get('type(_G.plugin_log)'), 'table')
+    eq(child.get_n_log('plugin') > 0, true)
   end,
 })
 
@@ -366,17 +354,32 @@ T['add()']["properly sources 'plugin/' and 'after/plugin/'"] = function()
     'after/plugin/plug_2.lua',
     'after/plugin/plug_1.lua', 'after/plugin/plug_1.vim', 'after/plugin/subdir/plug_1_sub.lua',
   }
-  eq(child.lua_get('_G.plugin_log'), ref_plugin_log)
+  validate_log('plugin', ref_plugin_log)
 end
 
 T['add()']["does not source 'after/plugin/' when not needed"] = function()
   -- During startup
-  local setup_cmd =
+  local setup_deps_cmd =
     string.format("lua require('mini.deps').setup({ path = { package = %s } })", vim.inspect(test_dir_absolute))
-  child.restart({ '-u', 'NONE', '--cmd', 'set rtp+=.', '--cmd', setup_cmd, '--cmd', "lua MiniDeps.add('plugin_1')" })
+  local setup_log_cmd = 'lua '
+    .. table.concat({
+      '_G._logs = { plugin = {} }',
+      '_G.log = function(log_name, x) table.insert(_G._logs[log_name], x) end',
+      '_G.get_log = function(log_name) return _G._logs[log_name] end',
+      '_G.clear_log = function(log_name) _G._logs[log_name] = {} end',
+    }, '; ')
 
   --stylua: ignore
-  eq(child.lua_get('_G.plugin_log'), {
+  child.restart({
+    '-u', 'NONE',
+    '--cmd', 'set rtp+=.',
+    '--cmd', setup_log_cmd,
+    '--cmd', setup_deps_cmd,
+    '--cmd', "lua MiniDeps.add('plugin_1')",
+  })
+
+  --stylua: ignore
+  validate_log('plugin', {
     -- 'plugin/' directory gets sourced both as part of startup and `:packadd`
           'plugin/plug_1.vim',       'plugin/plug_1.lua',       'plugin/subdir/plug_1_sub.lua',
           'plugin/plug_1.vim',       'plugin/plug_1.lua',       'plugin/subdir/plug_1_sub.lua',
@@ -385,13 +388,13 @@ T['add()']["does not source 'after/plugin/' when not needed"] = function()
   })
 
   -- When 'loadplugins = false'
-  child.restart({ '-u', 'NONE', '--cmd', 'set rtp+=.', '--cmd', setup_cmd })
+  child.restart({ '-u', 'NONE', '--cmd', 'set rtp+=.', '--cmd', setup_log_cmd, '--cmd', setup_deps_cmd })
   child.o.loadplugins = false
   add('plugin_1')
 
   -- - `:packadd` does not recognize 'loadplugins' and thus sources them
   --   But 'after/plugin/' should not be sourced
-  eq(child.lua_get('_G.plugin_log'), { 'plugin/plug_1.vim', 'plugin/plug_1.lua', 'plugin/subdir/plug_1_sub.lua' })
+  validate_log('plugin', { 'plugin/plug_1.vim', 'plugin/plug_1.lua', 'plugin/subdir/plug_1_sub.lua' })
 end
 
 T['add()']['can update session data'] = function()
@@ -429,7 +432,7 @@ T['add()']['respects plugins from "start" directory'] = function()
   })
 
   -- No CLI process should be run as plugin is already present
-  eq(get_spawn_log(), {})
+  validate_log('spawn', {})
 end
 
 T['add()']['allows nested dependencies'] = function()
@@ -521,7 +524,7 @@ end
 
 T['add()']['respects `opts.bang`'] = function()
   add('plugin_1', { bang = true })
-  eq(child.lua_get('_G.plugin_log'), vim.NIL)
+  validate_log('plugin', {})
 end
 
 T['add()']['does not modify input'] = function()
@@ -591,8 +594,8 @@ T['add()']['Install']['works'] = function()
 
   -- All processes and streams should be properly closed
   --stylua: ignore
-  eq(
-    get_process_log(),
+  validate_log(
+    'process',
     {
       'Stream out for process 1 was closed.', 'Stream err for process 1 was closed.', 'Process 1 was closed.',
       'Stream out for process 2 was closed.', 'Stream err for process 2 was closed.', 'Process 2 was closed.',
@@ -1380,8 +1383,8 @@ T['update()']['Confirm buffer'] = new_set({
       child.go.modifiable = false
 
       update()
-      eq(#get_spawn_log(), 15)
-      eq(#get_notify_log(), 3)
+      eq(child.get_n_log('spawn'), 15)
+      eq(child.get_n_log('notify'), 3)
       validate_confirm_buf('confirm-update')
       eq(child.lua_get('_G.minideps_ft_win_id') == child.api.nvim_get_current_win(), true)
 
@@ -1755,7 +1758,7 @@ T['update()']['respects `names` argument'] = function()
   add('plugin_2')
 
   local validate = function(names)
-    clear_notify_log()
+    child.clear_log('notify')
     update(names)
     validate_notifications({
       { '(mini.deps) Downloading 1 update', 'INFO' },
@@ -1769,7 +1772,7 @@ T['update()']['respects `names` argument'] = function()
   validate({ 'plugin_1', 'plugin_3', 'not_present_even_on_disk' })
 
   -- Should allow empty array
-  clear_notify_log()
+  child.clear_log('notify')
   update({})
   validate_notifications({ { '(mini.deps) Nothing to update', 'INFO' } })
 end
@@ -2489,45 +2492,42 @@ T['now()'] = new_set()
 T['now()']['works'] = function()
   -- Should execute input right now
   child.lua([[
-    _G.log = {}
-    MiniDeps.now(function() log[#log + 1] = 'now' end)
-    log[#log + 1] = 'after now'
+    MiniDeps.now(function() log('test', 'now') end)
+    log('test', 'after now')
   ]])
-  eq(child.lua_get('_G.log'), { 'now', 'after now' })
+  validate_log('test', { 'now', 'after now' })
 end
 
 T['now()']['can be called inside other `now()`/`later()` call'] = function()
   child.lua([[
-    _G.log = {}
     MiniDeps.now(function()
-      log[#log + 1] = 'now'
-      MiniDeps.now(function() log[#log + 1] = 'now_now' end)
+      log('test', 'now')
+      MiniDeps.now(function() log('test', 'now_now') end)
     end)
     MiniDeps.later(function()
-      log[#log + 1] = 'later'
-      MiniDeps.now(function() log[#log + 1] = 'later_now' end)
+      log('test', 'later')
+      MiniDeps.now(function() log('test', 'later_now') end)
     end)
-    _G.immediate_log = vim.deepcopy(_G.log)
+    _G.immediate_log = get_log('test')
   ]])
   eq(child.lua_get('_G.immediate_log'), { 'now', 'now_now' })
 
   sleep(small_time)
-  eq(child.lua_get('_G.log'), { 'now', 'now_now', 'later', 'later_now' })
+  validate_log('test', { 'now', 'now_now', 'later', 'later_now' })
 end
 
 T['now()']['clears queue between different event loops'] = function()
   child.lua([[
-    _G.log = {}
-    _G.f = function() log[#log + 1] = 'now' end
+    _G.f = function() log('test', 'now') end
     MiniDeps.now(_G.f)
-    _G.immediate_log = vim.deepcopy(_G.log)
+    _G.immediate_log = get_log('test')
   ]])
   eq(child.lua_get('_G.immediate_log'), { 'now' })
 
   sleep(small_time)
   child.lua('MiniDeps.now(_G.f)')
   -- If it did not clear the queue, it would have been 3 elements
-  eq(child.lua_get('_G.log'), { 'now', 'now' })
+  validate_log('test', { 'now', 'now' })
 end
 
 T['now()']['notifies about errors after everything is executed'] = function()
@@ -2564,51 +2564,48 @@ T['later()'] = new_set()
 T['later()']['works'] = function()
   -- Should execute input later without blocking
   child.lua([[
-    _G.log = {}
-    MiniDeps.later(function() log[#log + 1] = 'later' end)
-    log[#log + 1] = 'after later'
-    _G.log_in_this_loop = vim.deepcopy(_G.log)
+    MiniDeps.later(function() log('test', 'later') end)
+    log('test', 'after later')
+    _G.immediate_log = get_log('test')
   ]])
-  eq(child.lua_get('_G.log_in_this_loop'), { 'after later' })
+  eq(child.lua_get('_G.immediate_log'), { 'after later' })
 
   sleep(small_time)
-  eq(child.lua_get('_G.log'), { 'after later', 'later' })
+  validate_log('test', { 'after later', 'later' })
 end
 
 T['later()']['can be called inside other `now()`/`later()` call'] = function()
   child.lua([[
-    _G.log = {}
     MiniDeps.later(function()
-      log[#log + 1] = 'later'
-      MiniDeps.later(function() log[#log + 1] = 'later_later' end)
+      log('test', 'later')
+      MiniDeps.later(function() log('test', 'later_later') end)
     end)
     MiniDeps.now(function()
-      log[#log + 1] = 'now'
-      MiniDeps.later(function() log[#log + 1] = 'now_later' end)
+      log('test', 'now')
+      MiniDeps.later(function() log('test', 'now_later') end)
     end)
-    _G.immediate_log = vim.deepcopy(_G.log)
+    _G.immediate_log = get_log('test')
   ]])
   eq(child.lua_get('_G.immediate_log'), { 'now' })
 
   sleep(2 * small_time)
-  eq(child.lua_get('_G.log'), { 'now', 'later', 'now_later', 'later_later' })
+  validate_log('test', { 'now', 'later', 'now_later', 'later_later' })
 end
 
 T['later()']['clears queue between different event loops'] = function()
   child.lua([[
-    _G.log = {}
-    _G.f = function() log[#log + 1] = 'later' end
+    _G.f = function() log('test', 'later') end
     MiniDeps.later(_G.f)
-    _G.immediate_log = vim.deepcopy(_G.log)
+    _G.immediate_log = get_log('test')
   ]])
   eq(child.lua_get('_G.immediate_log'), {})
   sleep(micro_time)
-  eq(child.lua_get('_G.log'), { 'later' })
+  validate_log('test', { 'later' })
 
   child.lua('MiniDeps.later(_G.f)')
-  -- If it did not clear the queue, it would have been 3 elements
+  -- If it did not clear the queue, it would have been 2 new elements
   sleep(2 * micro_time)
-  eq(child.lua_get('_G.log'), { 'later', 'later' })
+  validate_log('test', { 'later' })
 end
 
 T['later()']['notifies about errors after everything is executed'] = function()

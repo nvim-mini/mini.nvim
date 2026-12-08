@@ -2,14 +2,12 @@ local new_set = MiniTest.new_set
 
 local T = new_set()
 
-_G.log = {}
-local log = function(msg) table.insert(_G.log, msg) end
 local logging = function(msg)
-  return function() log(msg) end
+  return function() _G.log('n_retry', msg) end
 end
 local erroring = function(msg)
   return function()
-    log(msg)
+    _G.log('n_retry', msg)
     error('Error: ' .. msg, 0)
   end
 end
@@ -28,7 +26,7 @@ local n1 = 0
 T['retries until first success'] = new_set({ n_retry = 10 }, {
   test = function()
     n1 = n1 + 1
-    log('first success #' .. n1)
+    _G.log('n_retry', 'first success #' .. n1)
     if n1 < 3 then error() end
   end,
 })
@@ -37,7 +35,7 @@ local n2 = 0
 T['reports latest error'] = new_set({ n_retry = 3 }, {
   test = function()
     n2 = n2 + 1
-    log('latest error #' .. n2)
+    _G.log('n_retry', 'latest error #' .. n2)
     error('Error #' .. n2, 0)
   end,
 })
@@ -85,7 +83,7 @@ T['screenshot number'] = new_set({ n_retry = 2 }, {
     child.start()
     child.o.lines, child.o.columns = 10, 15
 
-    log('screenshot')
+    _G.log('n_retry', 'screenshot')
     MiniTest.expect.reference_screenshot(child.get_screenshot())
     error('Expected error')
   end,
@@ -93,7 +91,7 @@ T['screenshot number'] = new_set({ n_retry = 2 }, {
 
 T['does not retry skipping'] = new_set({ n_retry = 2 }, {
   test = function()
-    log('skip')
+    _G.log('n_retry', 'skip')
     MiniTest.skip()
   end,
 })
@@ -103,7 +101,7 @@ T['works for every parametrize entry'] = new_set({
   n_retry = 2,
 }, {
   test = function(arg)
-    log('parameter ' .. arg)
+    _G.log('n_retry', 'parameter ' .. arg)
     error()
   end,
 })

@@ -12,6 +12,9 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local get_log = function(...) return child.get_log(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 local new_buf = function() return child.api.nvim_create_buf(true, false) end
@@ -48,14 +51,11 @@ local log_calls = function(fun_name)
   --stylua: ignore
   local lua_cmd = string.format(
     [[local orig = %s
-      _G.call_log = _G.call_log or {}
-      %s = function(...) table.insert(_G.call_log, { %s, ... }); return orig(...) end]],
+      %s = function(...) log('call', { %s, ... }); return orig(...) end]],
     fun_name, fun_name, vim.inspect(fun_name)
   )
   child.lua(lua_cmd)
 end
-
-local validate_calls = function(ref) eq(child.lua_get('_G.call_log'), ref) end
 
 local get_buf_data = forward_lua('require("mini.git").get_buf_data')
 
@@ -104,10 +104,8 @@ local mock_spawn = function()
   child.lua(lua_cmd)
 end
 
-local get_spawn_log = function() return child.lua_get('_G.spawn_log') end
-
 local validate_git_spawn_log = function(ref_log)
-  local spawn_log = get_spawn_log()
+  local spawn_log = get_log('spawn')
 
   local n = math.max(#spawn_log, #ref_log)
   for i = 1, n do
@@ -128,20 +126,11 @@ local validate_git_spawn_log = function(ref_log)
   end
 end
 
-local clear_spawn_log = function() child.lua('_G.spawn_log = {}') end
-
 -- - Notifications
-local mock_notify = function()
-  child.lua([[
-    _G.notify_log = {}
-    vim.notify = function(...) table.insert(_G.notify_log, { ... }) end
-  ]])
-end
-
-local get_notify_log = function() return child.lua_get('_G.notify_log') end
+local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
 
 local validate_notifications = function(ref_log, msg_pattern)
-  local notify_log = get_notify_log()
+  local notify_log = get_log('notify')
   local n = math.max(#notify_log, #ref_log)
   for i = 1, n do
     local real, ref = notify_log[i], ref_log[i]
@@ -156,8 +145,6 @@ local validate_notifications = function(ref_log, msg_pattern)
     end
   end
 end
-
-local clear_notify_log = function() return child.lua('_G.notify_log = {}') end
 
 -- Output test set ============================================================
 local T = new_set({
@@ -280,7 +267,7 @@ T['show_at_cursor()']['works on commit'] = function()
   local ref_args = { '--no-pager', 'show', '--stat', '--patch', 'abc1234' }
   local ref_git_spawn_log = { { args = ref_args, cwd = child.fn.getcwd() } }
   validate_git_spawn_log(ref_git_spawn_log)
-  clear_spawn_log()
+  clear_log('spawn')
 
   eq(child.api.nvim_tabpage_get_number(0), 2)
   eq(get_lines(), { 'commit abc123456', 'Hello' })
@@ -303,11 +290,11 @@ T['show_at_cursor()']['uses correct pattern to match commit'] = function()
   local validate = function(cword, ref_is_commit)
     set_lines({ cword })
     set_cursor(1, 0)
-    clear_spawn_log()
+    clear_log('spawn')
 
     show_at_cursor()
     local ref_args = { '--no-pager', 'show', '--stat', '--patch', cword }
-    local spawn_log = get_spawn_log()
+    local spawn_log = get_log('spawn')
     local is_commit = spawn_log[1] ~= nil and vim.deep_equal(spawn_log[1].options.args, ref_args)
     eq(is_commit, ref_is_commit)
   end
@@ -355,9 +342,9 @@ T['show_at_cursor()']["works in 'mini.deps' confirmation buffer"] = function()
     -- A spawn log as if nothing is detected at "show commit" step (entries
     -- come from the next steps)
     validate_git_spawn_log({})
-    clear_spawn_log()
+    clear_log('spawn')
     validate_notifications({ { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
-    clear_notify_log()
+    clear_log('notify')
   end
 
   local validate_show = function(l_num, commit, plugin_name)
@@ -385,9 +372,9 @@ T['show_at_cursor()']["works in 'mini.deps' confirmation buffer"] = function()
       },
     }
     validate_git_spawn_log(ref_git_spawn_log)
-    clear_spawn_log()
+    clear_log('spawn')
     validate_notifications({})
-    clear_notify_log()
+    clear_log('notify')
 
     -- Clean up
     child.cmd('quit')
@@ -455,7 +442,7 @@ T['show_at_cursor()']['shows message if can not find commit'] = function()
   -- Commit at cursor
   show_at_cursor()
   validate_notifications({ { '(mini.git) Can not show commit 093b29f2 in repo ' .. child.fn.getcwd(), 'WARN' } })
-  clear_notify_log()
+  clear_log('notify')
 
   -- 'mini.deps' confirmation buffer
   child.bo.filetype = 'minideps-confirm'
@@ -476,7 +463,7 @@ T['show_at_cursor()']['works for diff source'] = function()
 
   local opts = { split = 'vertical', target = 'both' }
   show_at_cursor(opts)
-  validate_calls({ { 'MiniGit.show_diff_source', opts } })
+  validate_log('call', { { 'MiniGit.show_diff_source', opts } })
 end
 
 T['show_at_cursor()']['works for range history in tracked file'] = function()
@@ -488,10 +475,10 @@ T['show_at_cursor()']['works for range history in tracked file'] = function()
   edit(git_file_path)
   eq(is_buf_enabled(), true)
 
-  clear_spawn_log()
+  clear_log('spawn')
   local opts = { line_start = 1, line_end = 2, split = 'vertical', log_args = { '--oneline' } }
   show_at_cursor(opts)
-  validate_calls({ { 'MiniGit.show_range_history', opts } })
+  validate_log('call', { { 'MiniGit.show_range_history', opts } })
   -- Should not use spawn to check if buffer is in repo (it is already tracked)
   validate_git_spawn_log({})
 end
@@ -513,7 +500,7 @@ T['show_at_cursor()']['works for range history in not tracked file'] = function(
   validate_git_spawn_log({
     { args = { '--no-pager', 'rev-parse', '--show-toplevel' }, cwd = '/home/user/repo-root/source/of' },
   })
-  validate_calls({ { 'MiniGit.show_range_history' } })
+  validate_log('call', { { 'MiniGit.show_range_history' } })
 end
 
 T['show_at_cursor()']['works for range history in `show_diff_source()` output'] = function()
@@ -528,18 +515,18 @@ T['show_at_cursor()']['works for range history in `show_diff_source()` output'] 
 
   local opts = { line_start = 1, line_end = 2, split = 'vertical', log_args = { '--oneline' } }
   show_at_cursor(opts)
-  validate_calls({ { 'MiniGit.show_range_history', opts } })
+  validate_log('call', { { 'MiniGit.show_range_history', opts } })
 end
 
 T['show_at_cursor()']['works on nothing'] = function()
   expect.no_error(show_at_cursor)
   validate_notifications({ { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
-  clear_notify_log()
+  clear_log('notify')
 
   -- Should work in non-path buffers
   set_buf(new_scratch_buf())
   child.api.nvim_buf_set_name(0, 'minigit://2/git show')
-  clear_spawn_log()
+  clear_log('spawn')
   expect.no_error(show_at_cursor)
   validate_notifications({ { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
   -- - Should not try to find git directory in "show range history" stage
@@ -633,11 +620,11 @@ T['show_diff_source()']['correctly identifies source'] = function()
     set_cursor(lnum, 0)
 
     expect.no_error(show_diff_source)
-    eq(get_spawn_log(), {})
+    validate_log('spawn', {})
     validate_notifications({
       { '(mini.git) Could not find diff source. Ensure that cursor is inside a valid diff lines of git log.', 'WARN' },
     })
-    clear_notify_log()
+    clear_log('notify')
   end
 
   local commit_after = '5ed8432441b495fa9bd4ad2e4f635bae64e95cc2'
@@ -736,7 +723,7 @@ T['show_diff_source()']['correctly identifies source for `:Git diff` output'] = 
   local diff_win_id
 
   local validate = function(lnum, ref_git_spawn_log, ref_lines, ref_cursor)
-    clear_spawn_log()
+    clear_log('spawn')
     child.api.nvim_set_current_win(diff_win_id)
     set_cursor(lnum, 0)
 
@@ -807,9 +794,9 @@ T['show_diff_source()']['works when there is no "before" file'] = function()
   eq(child.api.nvim_buf_get_name(0), '')
 
   validate_git_spawn_log({})
-  clear_spawn_log()
+  clear_log('spawn')
   validate_notifications({ { '(mini.git) No "before" as file was created', 'WARN' } })
-  clear_notify_log()
+  clear_log('notify')
 
   -- Target "both" should show only "after" in a specified split
   set_cursor(13, 0)
@@ -852,9 +839,9 @@ T['show_diff_source()']['works when there is no "after" file'] = function()
   eq(child.api.nvim_buf_get_name(0), '')
 
   validate_git_spawn_log({})
-  clear_spawn_log()
+  clear_log('spawn')
   validate_notifications({ { '(mini.git) No "after" as file was deleted', 'WARN' } })
-  clear_notify_log()
+  clear_log('notify')
 
   -- Target "both" should show only "before" in a specified split
   set_cursor(13, 0)
@@ -1440,7 +1427,7 @@ T['enable()']['works'] = function()
   log_calls('MiniGit.disable')
   local buf_id = get_buf()
   child.api.nvim_buf_delete(buf_id, { force = true })
-  validate_calls({ { 'MiniGit.disable', buf_id } })
+  validate_log('call', { { 'MiniGit.disable', buf_id } })
 end
 
 T['enable()']['works in not normal buffer'] = function()
@@ -1477,7 +1464,7 @@ T['enable()']['resolves symlinks'] = function()
   enable()
 
   -- Should run Git CLI with data *after* resolving symlink
-  local status_args = get_spawn_log()[3].options.args
+  local status_args = get_log('spawn')[3].options.args
   eq({ status_args[4], status_args[#status_args] }, { 'status', 'file-in-git_symlink-source' })
   eq(get_buf_data().status, '??')
   eq(child.b.minigit_summary_string, 'main (??)')
@@ -1495,7 +1482,7 @@ T['enable()']['makes buffer reset on rename'] = function()
   log_calls('MiniGit.disable')
 
   child.api.nvim_buf_set_name(0, child.fn.fnamemodify(git_file_path, ':h') .. '/new-file')
-  validate_calls({ { 'MiniGit.disable', buf_id }, { 'MiniGit.enable', buf_id } })
+  validate_log('call', { { 'MiniGit.disable', buf_id }, { 'MiniGit.enable', buf_id } })
 end
 
 T['enable()']['properly formats buffer-local summary string'] = function()
@@ -1574,7 +1561,7 @@ local disable = forward_lua('MiniGit.disable')
 
 T['disable()']['works'] = function()
   local buf_id = get_buf()
-  clear_spawn_log()
+  clear_log('spawn')
 
   disable()
   eq(is_buf_enabled(buf_id), false)
@@ -1620,15 +1607,15 @@ T['toggle()']['works'] = function()
   edit(git_file_path)
   local buf_id = get_buf()
   eq(is_buf_enabled(buf_id), true)
-  validate_calls({ { 'MiniGit.enable', buf_id } })
+  validate_log('call', { { 'MiniGit.enable', buf_id } })
 
   toggle()
   eq(is_buf_enabled(buf_id), false)
-  validate_calls({ { 'MiniGit.enable', buf_id }, { 'MiniGit.disable', buf_id } })
+  validate_log('call', { { 'MiniGit.disable', buf_id } })
 
   toggle(buf_id)
   eq(is_buf_enabled(buf_id), true)
-  validate_calls({ { 'MiniGit.enable', buf_id }, { 'MiniGit.disable', buf_id }, { 'MiniGit.enable', buf_id } })
+  validate_log('call', { { 'MiniGit.enable', buf_id } })
 end
 
 T['get_buf_data()'] = new_set({
@@ -1795,7 +1782,7 @@ T['Auto enable']['works after `:edit`'] = function()
   log_calls('MiniGit.disable')
 
   edit('')
-  validate_calls({ { 'MiniGit.disable', buf_id }, { 'MiniGit.enable', buf_id } })
+  validate_log('call', { { 'MiniGit.disable', buf_id }, { 'MiniGit.enable', buf_id } })
   eq(get_buf_data(buf_id).root, git_root_dir)
 end
 
@@ -1840,9 +1827,8 @@ T['Tracking']['updates all buffers from same repo on repo change'] = function()
   sleep(small_time)
 
   child.lua([[
-    _G.event_log = {}
     local callback = function(data)
-      table.insert(_G.event_log, { event = data.event, data_buf = data.buf, cur_buf = vim.api.nvim_get_current_buf() })
+      log('events', { event = data.event, data_buf = data.buf, cur_buf = vim.api.nvim_get_current_buf() })
     end
     vim.api.nvim_create_autocmd('User', { pattern = 'MiniGitUpdated', callback = callback })
     vim.api.nvim_create_autocmd({ 'BufEnter', 'BufWinEnter', 'WinEnter' }, { callback = callback })
@@ -1904,7 +1890,7 @@ T['Tracking']['updates all buffers from same repo on repo change'] = function()
   -- Should trigger 'MiniGitUpdated' event with target buffer being current
   -- while not triggering other commong buffer-window events
   local triggered_buffers = {}
-  for _, t in ipairs(child.lua_get('_G.event_log')) do
+  for _, t in ipairs(get_log('events')) do
     eq(t.data_buf, t.cur_buf)
     eq(t.event, 'User')
     triggered_buffers[t.data_buf] = true
@@ -2029,7 +2015,7 @@ T['Tracking']['reacts to moving to not Git repo'] = function()
   eq(is_buf_enabled(), true)
   child.api.nvim_buf_set_name(0, test_file_absolute)
   eq(get_buf_data(), {})
-  eq(#get_spawn_log(), 4)
+  eq(child.get_n_log('spawn'), 4)
 end
 
 T['Tracking']['reacts to staging'] = function()
@@ -2054,11 +2040,11 @@ T['Tracking']['reacts to staging'] = function()
   -- - Reaction to change in '.git' directory is debouned with delay of 50 ms
   sleep(repo_watch_delay - small_time)
   eq(get_buf_data().status, 'MM')
-  eq(#get_spawn_log(), 3)
+  eq(child.get_n_log('spawn'), 3)
 
   sleep(2 * small_time)
   eq(get_buf_data().status, 'M ')
-  eq(#get_spawn_log(), 5)
+  eq(child.get_n_log('spawn'), 5)
 
   --stylua: ignore
   local ref_git_spawn_log = {
@@ -2095,11 +2081,11 @@ T['Tracking']['reacts to change in HEAD'] = function()
 
   sleep(repo_watch_delay - small_time)
   eq(get_buf_data().head_name, 'main')
-  eq(#get_spawn_log(), 3)
+  eq(child.get_n_log('spawn'), 3)
 
   sleep(2 * small_time)
   eq(get_buf_data().head_name, 'tmp')
-  eq(#get_spawn_log(), 5)
+  eq(child.get_n_log('spawn'), 5)
 
   --stylua: ignore
   local ref_git_spawn_log = {
@@ -2188,12 +2174,12 @@ T['Tracking']['does not react to ".lock" files in repo directory'] = function()
   child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
   edit(git_file_path)
   sleep(small_time)
-  eq(#get_spawn_log(), 3)
+  eq(child.get_n_log('spawn'), 3)
 
   child.fn.writefile({ '' }, git_repo_dir .. '/tmp.lock')
   MiniTest.finally(function() child.fn.delete(git_repo_dir .. '/tmp.lock') end)
   sleep(repo_watch_delay + small_time)
-  eq(#get_spawn_log(), 3)
+  eq(child.get_n_log('spawn'), 3)
 end
 
 T['Tracking']['redraws statusline when summary is updated'] = function()
@@ -2287,19 +2273,16 @@ T['Tracking']['event is properly triggered on buffer write'] = function()
   sleep(small_time)
   edit(git_root_dir .. '/dir-in-git/file-in-dir-in-git')
   sleep(small_time)
-  clear_spawn_log()
+  clear_log('spawn')
 
   -- Should be triggered only for actually written buffer
   child.lua([[
-    _G.event_log = {}
-    local callback = function(data)
-      table.insert(_G.event_log, data.buf)
-    end
+    local callback = function(data) log('events', data.buf) end
     vim.api.nvim_create_autocmd('User', { pattern = 'MiniGitUpdated', callback = callback })
   ]])
 
   child.cmd('write')
-  for _, buf_id in ipairs(child.lua_get('_G.event_log')) do
+  for _, buf_id in ipairs(get_log('events')) do
     eq(buf_id, get_buf())
   end
 
@@ -2341,7 +2324,7 @@ local validate_command_init_setup = function(log_index, executable, cwd)
   if executable == 'git' then executable = git_exec end
   cwd = cwd or child.fn.getcwd()
 
-  local spawn_log = get_spawn_log()
+  local spawn_log = get_log('spawn')
   if child.fn.has('nvim-0.13') == 1 then
     for _, t in ipairs(spawn_log) do
       t.options.cwd = t.options.cwd:gsub('\\', '/')
@@ -2377,7 +2360,7 @@ local validate_command_init_setup = function(log_index, executable, cwd)
 end
 
 local validate_spawn_env = function(log_index, ref_env)
-  local log_entry = get_spawn_log()[log_index]
+  local log_entry = get_log('spawn')[log_index]
 
   local out_env = {}
   for _, env_pair in ipairs(log_entry.options.env) do
@@ -2394,7 +2377,7 @@ local validate_command_call = function(log_index, args, executable, cwd)
   if executable == 'git' then executable = git_exec end
   cwd = cwd or child.fn.getcwd()
 
-  local log_entry = get_spawn_log()[log_index]
+  local log_entry = get_log('spawn')[log_index]
 
   eq(log_entry.executable, executable)
   eq(log_entry.options.args, args)
@@ -2424,7 +2407,7 @@ T[':Git']['works'] = function()
   eq(10 * small_time <= duration and duration <= 14 * small_time, true)
 
   -- Should properly gather subcommand data before executing command
-  local spawn_log = get_spawn_log()
+  local spawn_log = get_log('spawn')
   validate_command_init_setup()
   validate_command_call(4, { 'log', '--oneline' })
   eq(#spawn_log, 4)
@@ -2454,7 +2437,7 @@ T[':Git']['works asynchronously with bang modifier'] = function()
   eq(duration <= small_time, true)
 
   -- Should properly gather subcommand data before executing command
-  eq(#get_spawn_log(), 4)
+  eq(child.get_n_log('spawn'), 4)
 
   -- Should in some way show the output when the process is done
   eq(child.bo.filetype == 'git', false)
@@ -2665,7 +2648,7 @@ T[':Git']['preserves environment variables'] = function()
   child.uv.os_setenv('HELLO', 'WORLD')
 
   child.cmd('Git log')
-  local environ = get_spawn_log()[4].options.env
+  local environ = get_log('spawn')[4].options.env
   local has_var = false
   for _, env_pair in ipairs(environ) do
     if env_pair == 'HELLO=WORLD' then has_var = true end
@@ -2817,7 +2800,7 @@ T[':Git']['caches subcommand data'] = function()
   validate_command_call(4, { 'log', '--one' })
   validate_command_call(5, { 'log', '--two' })
   validate_command_call(6, { 'log', '--three' })
-  eq(#get_spawn_log(), 6)
+  eq(child.get_n_log('spawn'), 6)
 end
 
 T[':Git']['works with no initial subcommand data'] = function()
@@ -2839,10 +2822,10 @@ T[':Git']['checks for present executable'] = function()
   child.lua('vim.fn.exepath = function() return "" end')
   load_module()
   validate_notifications({ { '(mini.git) There is no `git` executable', 'WARN' } })
-  clear_notify_log()
+  clear_log('notify')
 
   child.cmd('Git log')
-  eq(#get_spawn_log(), 0)
+  eq(child.get_n_log('spawn'), 0)
   validate_notifications({ { '(mini.git) There is no `git` executable', 'ERROR' } })
 end
 
@@ -2851,7 +2834,7 @@ T[':Git']['respects `job.git_executable`'] = function()
   load_module({ job = { git_executable = 'my_git' } })
 
   child.cmd('Git log')
-  eq(get_spawn_log()[4].executable, 'my_git')
+  eq(get_log('spawn')[4].executable, 'my_git')
 end
 
 T[':Git']['respects `job.timeout`'] = function()
@@ -2934,7 +2917,7 @@ T[':Git']['collects data about available subcommands'] = function()
 
   -- Should cache result and do this only once
   type_keys('<C-c>', ':Git ', '<Tab>')
-  eq(#get_spawn_log(), 3)
+  eq(child.get_n_log('spawn'), 3)
 end
 
 T[':Git']['completion']['works with options'] = function()
@@ -2944,7 +2927,7 @@ T[':Git']['completion']['works with options'] = function()
   -- Should get output by making CLI call
   validate_command_completion(':Git push -')
 
-  local spawn_log = get_spawn_log()
+  local spawn_log = get_log('spawn')
   eq(#spawn_log, 4)
   eq(spawn_log[4].options.args, { '--no-pager', 'help', '--man', 'push' })
   eq(spawn_log[4].options.cwd, child.fn.getcwd())
@@ -2962,13 +2945,13 @@ T[':Git']['completion']['works with options'] = function()
   validate_command_completion(':Git push -- origin', -7)
 
   -- Should cache option candidates for particular subcommand
-  eq(get_spawn_log(), spawn_log)
+  eq(get_log('spawn'), spawn_log)
 
   -- Works with aliases
   child.lua([[table.insert(_G.stdio_queue, { { 'out', '' } })]])
   validate_command_completion(':Git l -')
 
-  spawn_log = get_spawn_log()
+  spawn_log = get_log('spawn')
   eq(#spawn_log, 5)
   -- - Should try to parse help page for the command it is aliased to
   eq(spawn_log[5].options.args, { '--no-pager', 'help', '--man', 'log' })
@@ -3077,7 +3060,7 @@ T[':Git']['completion']['works with subcommand targets'] = function()
     }]])
 
   local validate_latest_spawn_args = function(ref_args)
-    local spawn_log = get_spawn_log()
+    local spawn_log = get_log('spawn')
     eq(spawn_log[#spawn_log].options.args, ref_args)
   end
 
@@ -3184,8 +3167,7 @@ T[':Git']['events are triggered'] = function()
   ]])
 
   child.lua([[
-    _G.au_log = {}
-    local track = function(data) table.insert(_G.au_log, data) end
+    local track = function(data) log('events', data) end
     local opts = { pattern = { 'MiniGitCommandDone', 'MiniGitCommandSplit' }, callback = track }
     vim.api.nvim_create_autocmd('User', opts)
   ]])
@@ -3194,11 +3176,11 @@ T[':Git']['events are triggered'] = function()
   child.cmd(':vertical Git log')
   child.cmd(':Git push origin main')
 
-  local au_log = child.lua_get('_G.au_log')
-  local events = vim.tbl_map(function(t) return t.match end, au_log)
+  local events_log = get_log('events')
+  local events = vim.tbl_map(function(t) return t.match end, events_log)
   eq(events, { 'MiniGitCommandDone', 'MiniGitCommandSplit', 'MiniGitCommandDone' })
 
-  local log_done = au_log[1].data
+  local log_done = events_log[1].data
   eq(type(log_done.cmd_input), 'table')
   eq(log_done.cmd_input.fargs, { 'log' })
   log_done.cmd_input = nil
@@ -3211,12 +3193,12 @@ T[':Git']['events are triggered'] = function()
     stdout = 'abc1234 Hello\ndef4321 World',
   })
 
-  local log_split = au_log[2].data
+  local log_split = events_log[2].data
   eq(log_split.git_command, { git_exec, 'log' })
   eq(log_split.win_source, init_win_id)
   eq(log_split.win_stdout, get_win())
 
-  local push_err = au_log[3].data
+  local push_err = events_log[3].data
   push_err.cmd_input = nil
   eq(push_err, {
     cwd = child.fn.getcwd(),

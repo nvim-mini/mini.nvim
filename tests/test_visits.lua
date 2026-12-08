@@ -8,6 +8,7 @@ local new_set = MiniTest.new_set
 local load_module = function(config) child.mini_load('visits', config) end
 local unload_module = function() child.mini_unload('visits') end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child, true) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 local edit = function(path) child.cmd('edit ' .. child.fn.fnameescape(path)) end
@@ -105,9 +106,8 @@ local set_index_from_ref = function(ref) set_index(make_ref_index_full(ref)) end
 local mock_ui_select = function(choice_index)
   local lua_cmd = string.format(
     [[
-    _G.ui_select_log = {}
     vim.ui.select = function(items, opts, on_choice)
-      table.insert(_G.ui_select_log, { items = items, prompt = opts.prompt })
+      log('ui_select', { items = items, prompt = opts.prompt })
       on_choice(items[%s], %s)
     end]],
     choice_index,
@@ -120,15 +120,12 @@ local mock_ui_input = function(input)
   child.lua('_G.mock_input = ' .. vim.inspect(input))
   child.lua([[
     _G.ui_input_orig = _G.ui_input_orig or vim.ui.input
-    _G.ui_input_log = {}
     vim.ui.input = function(opts, on_confirm)
-      table.insert(_G.ui_input_log, opts.prompt)
+      log('ui_input', opts.prompt)
       on_confirm(_G.mock_input)
     end
   ]])
 end
-
-local get_ui_select_log = function() return child.lua_get('_G.ui_select_log') end
 
 -- Time constants
 local default_track_delay = 1000
@@ -471,7 +468,7 @@ T['add_label()']['asks user for label if it is not supplied'] = function()
   mock_ui_input('aaa')
   child.lua_notify('MiniVisits.add_label(nil, "file", "dir")')
   eq(get_index(), { [dir_full] = { [file_full] = { count = 0, labels = { aaa = true }, latest = 0 } } })
-  eq(child.lua_get('_G.ui_input_log'), { '(mini.visits) Enter label to add ' })
+  validate_log('ui_input', { '(mini.visits) Enter label to add ' })
 
   -- Has completion with all labels from target cwd
   add_label('abb', 'file-2', 'dir')
@@ -694,7 +691,7 @@ T['remove_label()']['asks user for label if it is not supplied'] = function()
   mock_ui_input('aaa')
   child.lua_notify('MiniVisits.remove_label(nil, "file", "dir")')
   eq(get_index(), { [dir_full] = { [file_full] = { count = 0, labels = { bbb = true }, latest = 0 } } })
-  eq(child.lua_get('_G.ui_input_log'), { '(mini.visits) Enter label to remove ' })
+  validate_log('ui_input', { '(mini.visits) Enter label to remove ' })
 
   -- Has completion with all labels from target path-cwd pair
   add_label('aaa', 'file', 'dir')
@@ -794,9 +791,8 @@ T['list_paths()']['respects `opts.filter`'] = function()
   set_index_from_ref(ref_index)
 
   child.lua([[
-    _G.filter_args_log = {}
     _G.filter = function(...)
-      table.insert(_G.filter_args_log, { ... })
+      log('filter', { ... })
       local path_data = ({ ... })[1]
       return path_data.count > 1
     end]])
@@ -804,10 +800,10 @@ T['list_paths()']['respects `opts.filter`'] = function()
   child.lua('_G.cwd = ' .. vim.inspect(make_testpath('dir_1')))
   eq(child.lua_get([[MiniVisits.list_paths(cwd, { filter = _G.filter })]]), { make_testpath('dir_1', 'file_1-1') })
 
-  local args_log = child.lua_get('_G.filter_args_log')
+  local filter_log = child.get_log('filter')
   -- - Ensure same order in test, as there is no guarantee of order
-  table.sort(args_log, function(a, b) return a[1].path < b[1].path end)
-  eq(args_log, {
+  table.sort(filter_log, function(a, b) return a[1].path < b[1].path end)
+  eq(filter_log, {
     { { count = 2, latest = 10, path = make_testpath('dir_1', 'file_1-1') } },
     { { count = 1, latest = 9, path = make_testpath('dir_1', 'file_1-2') } },
   })
@@ -823,9 +819,8 @@ T['list_paths()']['respects `opts.sort`'] = function()
   set_index_from_ref(ref_index)
 
   child.lua([[
-    _G.sort_args_log = {}
     _G.sort = function(...)
-      table.insert(_G.sort_args_log, { ... })
+      log('sort', { ... })
       local path_data_arr = vim.deepcopy(({ ... })[1])
       table.sort(path_data_arr, function(a, b) return a.count < b.count end)
       return path_data_arr
@@ -837,9 +832,9 @@ T['list_paths()']['respects `opts.sort`'] = function()
     { make_testpath('dir_1', 'file_1-2'), make_testpath('dir_1', 'file_1-1') }
   )
 
-  local args_log = child.lua_get('_G.sort_args_log')
-  eq(vim.tbl_count(args_log), 1)
-  local path_data_arr = args_log[1][1]
+  local sort_log = child.get_log('sort')
+  eq(vim.tbl_count(sort_log), 1)
+  local path_data_arr = sort_log[1][1]
   -- - Ensure same order in test, as there is no guarantee of order
   table.sort(path_data_arr, function(a, b) return a.path < b.path end)
   eq(path_data_arr, {
@@ -869,24 +864,23 @@ T['list_paths()']['properly merges visit data for filter and sort'] = function()
   set_index_from_ref(ref_index)
 
   child.lua([[
-    _G.filter_args_log, _G.sort_args_log = {}, {}
     _G.filter = function(...)
-      table.insert(_G.filter_args_log, { ... })
+      log('filter', { ... })
       return true
     end
     _G.sort = function(...)
-      table.insert(_G.sort_args_log, { ... })
+      log('sort', { ... })
       return ({...})[1]
     end]])
 
   child.lua_get([[MiniVisits.list_paths('', { filter = _G.filter, sort = _G.sort })]])
 
   -- Filter
-  local filter_args_log = child.lua_get('_G.filter_args_log')
+  local filter_log = child.get_log('filter')
   -- - Ensure same order in test, as there is no guarantee of order
-  table.sort(filter_args_log, function(a, b) return a[1].path < b[1].path end)
+  table.sort(filter_log, function(a, b) return a[1].path < b[1].path end)
 
-  eq(filter_args_log, {
+  eq(filter_log, {
     -- `count` should be summed, `latest` should be reduced with `math.max`,
     -- non-related fields should be merged
     { { count = 13, latest = 100, path = make_testpath('dir_1', 'file_1-1'), aaa = 1, ccc = 3 } },
@@ -902,9 +896,9 @@ T['list_paths()']['properly merges visit data for filter and sort'] = function()
   })
 
   -- Sort
-  local sort_args_log = child.lua_get('_G.sort_args_log')
-  eq(vim.tbl_count(sort_args_log), 1)
-  local path_data_arr = sort_args_log[1][1]
+  local sort_log = child.get_log('sort')
+  eq(vim.tbl_count(sort_log), 1)
+  local path_data_arr = sort_log[1][1]
   -- - Ensure same order in test, as there is no guarantee of order
   table.sort(path_data_arr, function(a, b) return a.path < b.path end)
 
@@ -1004,9 +998,8 @@ T['list_labels()']['respects `opts.filter`'] = function()
   set_index_from_ref(ref_index)
 
   child.lua([[
-    _G.filter_args_log = {}
     _G.filter = function(...)
-      table.insert(_G.filter_args_log, { ... })
+      log('filter', { ... })
       local path_data = ({ ... })[1]
       return path_data.count > 1
     end]])
@@ -1014,10 +1007,10 @@ T['list_labels()']['respects `opts.filter`'] = function()
   child.lua('_G.cwd = ' .. vim.inspect(make_testpath('dir_1')))
   eq(child.lua_get([[MiniVisits.list_labels('', cwd, { filter = _G.filter })]]), { 'aaa', 'xxx' })
 
-  local args_log = child.lua_get('_G.filter_args_log')
+  local filter_log = child.get_log('filter')
   -- - Ensure same order in test, as there is no guarantee of order
-  table.sort(args_log, function(a, b) return a[1].path < b[1].path end)
-  eq(args_log, {
+  table.sort(filter_log, function(a, b) return a[1].path < b[1].path end)
+  eq(filter_log, {
     { { count = 2, labels = { xxx = true, aaa = true }, latest = 10, path = make_testpath('dir_1', 'file_1-1') } },
     { { count = 1, labels = { xxx = true, bbb = true }, latest = 9, path = make_testpath('dir_1', 'file_1-2') } },
   })
@@ -1039,19 +1032,18 @@ T['list_labels()']['properly merges visit data for filter'] = function()
   set_index_from_ref(ref_index)
 
   child.lua([[
-    _G.filter_args_log = {}
     _G.filter = function(...)
-      table.insert(_G.filter_args_log, { ... })
+      log('filter', { ... })
       return true
     end]])
 
   child.lua_get([[MiniVisits.list_labels('', '', { filter = _G.filter })]])
 
-  local filter_args_log = child.lua_get('_G.filter_args_log')
+  local filter_log = child.get_log('filter')
   -- - Ensure same order in test, as there is no guarantee of order
-  table.sort(filter_args_log, function(a, b) return a[1].path < b[1].path end)
+  table.sort(filter_log, function(a, b) return a[1].path < b[1].path end)
 
-  eq(filter_args_log, {
+  eq(filter_log, {
     -- `count` should be summed, `latest` should be reduced with `math.max`,
     -- non-related fields should be merged
     {
@@ -1133,7 +1125,7 @@ T['select_path()']['works'] = function()
 
   mock_ui_select(1)
   select_path()
-  eq(get_ui_select_log(), {
+  validate_log('ui_select', {
     {
       items = {
         { path = make_testpath('dir_1', 'file_1-1'), text = 'file_1-1' },
@@ -1202,7 +1194,7 @@ T['select_path()']['properly shortens paths'] = function()
 
   mock_ui_select(1)
   select_path()
-  local items = get_ui_select_log()[1].items
+  local items = child.get_log('ui_select')[1].items
   eq(items[1].text, 'subdir/file_1-1-1')
   eq(items[2].text, '~/file')
 end
@@ -1280,7 +1272,7 @@ T['select_label()']['works'] = function()
 
   mock_ui_select(1)
   select_label('', getcwd())
-  eq(get_ui_select_log(), {
+  validate_log('ui_select', {
     { items = { 'bbb', 'xxx', 'aaa' }, prompt = 'Visited labels' },
     {
       items = {

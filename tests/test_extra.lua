@@ -12,6 +12,9 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local get_log = function(...) return child.get_log(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 local validate_edit = function(...) return child.validate_edit(...) end
@@ -142,14 +145,6 @@ local mock_cli_return = function(lines)
   mock_stdout_feed({ table.concat(lines, '\n') })
   mock_stderr_feed({})
 end
-
-local get_spawn_log = function() return child.lua_get('_G.spawn_log') end
-
-local clear_spawn_log = function() child.lua('_G.spawn_log = {}') end
-
-local get_process_log = function() return child.lua_get('_G.process_log') end
-
-local clear_process_log = function() child.lua('_G.process_log = {}') end
 
 -- Mock consistent paths for more robust screenshot testing
 local mock_slash_path_sep = function()
@@ -1432,9 +1427,8 @@ T['pickers']['explorer()']['respects `local_opts.filter`'] = function()
   local init_dir = full_path(make_testpath('explorer'))
   child.fn.chdir(init_dir)
   child.lua([[
-    _G.filter_log = {}
     _G.dir_filter = function(item)
-      table.insert(_G.filter_log, vim.deepcopy(item))
+      log('filter', vim.deepcopy(item))
       return item.fs_type == 'directory'
     end
   ]])
@@ -1446,7 +1440,7 @@ T['pickers']['explorer()']['respects `local_opts.filter`'] = function()
   child.expect_screenshot()
 
   -- Should be called with proper arguments
-  local filter_log = child.lua_get('_G.filter_log')
+  local filter_log = get_log('filter')
   eq(#filter_log, 7 + 3)
   eq(filter_log[1], { fs_type = 'directory', path = test_dir_absolute, text = '..' })
 end
@@ -1455,9 +1449,8 @@ T['pickers']['explorer()']['respects `local_opts.sort`'] = function()
   local init_dir = full_path(make_testpath('explorer'))
   child.fn.chdir(init_dir)
   child.lua([[
-    _G.sort_log = {}
     _G.sort_plain = function(items)
-      table.insert(_G.sort_log, vim.deepcopy(items))
+      log('sort', vim.deepcopy(items))
       local res = vim.deepcopy(items)
       table.sort(res, function(a, b) return a.text < b.text end)
       return res
@@ -1471,7 +1464,7 @@ T['pickers']['explorer()']['respects `local_opts.sort`'] = function()
   child.expect_screenshot()
 
   -- Should be called with proper arguments
-  local sort_log = child.lua_get('_G.sort_log')
+  local sort_log = get_log('sort')
   eq(#sort_log, 2)
   eq(vim.islist(sort_log[1]), true)
   eq(sort_log[1][1], { fs_type = 'directory', path = test_dir_absolute, text = '..' })
@@ -1534,11 +1527,10 @@ T['pickers']['git_branches()']['works'] = function()
   validate_picker_name('Git branches (all)')
   child.expect_screenshot()
 
-  eq(get_spawn_log(), {
+  validate_log('spawn', {
     { executable = 'git', options = { args = { 'branch', '--all', '-v', '--no-color', '--list' }, cwd = repo_dir } },
   })
-  clear_spawn_log()
-  clear_process_log()
+  clear_log('process')
 
   -- Should have proper preview
   child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
@@ -1547,7 +1539,7 @@ T['pickers']['git_branches()']['works'] = function()
   type_keys('<Tab>')
   child.expect_screenshot()
 
-  eq(get_spawn_log(), {
+  validate_log('spawn', {
     { executable = 'git', options = { args = { '-C', repo_dir, 'log', 'main', '--format=format:%h %s' } } },
   })
   -- - It should properly close both stdout and stderr
@@ -1557,7 +1549,7 @@ T['pickers']['git_branches()']['works'] = function()
     'stderr_1 finished reading.', 'stderr_1 was closed.',
     'Process Pid_2 was closed.',
   }
-  eq(get_process_log(), ref_log)
+  validate_log('process', ref_log)
 
   -- Should properly choose by showing history in the new scratch buffer
   child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
@@ -1587,13 +1579,13 @@ T['pickers']['git_branches()']['respects `local_opts.path`'] = function()
 
   local validate = function(path, ref_repo_dir)
     pick_git_branches({ path = path })
-    eq(get_spawn_log()[1].options, { args = { 'branch', '--all', '-v', '--no-color', '--list' }, cwd = ref_repo_dir })
+    eq(get_log('spawn')[1].options, { args = { 'branch', '--all', '-v', '--no-color', '--list' }, cwd = ref_repo_dir })
     validate_picker_cwd(ref_repo_dir)
     validate_git_repo_check(dir_path_full)
 
     -- Cleanup
     stop_picker()
-    clear_spawn_log()
+    clear_log('spawn')
     clear_git_repo_check()
   end
 
@@ -1615,12 +1607,12 @@ T['pickers']['git_branches()']['respects `local_opts.scope`'] = function()
 
   local validate = function(scope, ref_args, ref_picker_name)
     pick_git_branches({ scope = scope })
-    eq(get_spawn_log()[1].options.args, ref_args)
+    eq(get_log('spawn')[1].options.args, ref_args)
     validate_picker_name(ref_picker_name)
 
     -- Cleanup
     stop_picker()
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('all', { 'branch', '--all', '-v', '--no-color', '--list' }, 'Git branches (all)')
@@ -1696,11 +1688,10 @@ T['pickers']['git_commits()']['works'] = function()
   validate_picker_name('Git commits (all)')
   child.expect_screenshot()
 
-  eq(get_spawn_log(), {
+  validate_log('spawn', {
     { executable = 'git', options = { args = { 'log', '--format=format:%h %s', '--', repo_dir }, cwd = repo_dir } },
   })
-  clear_spawn_log()
-  clear_process_log()
+  clear_log('process')
 
   -- Should have proper preview (should try to load tree-sitter first)
   child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
@@ -1710,7 +1701,7 @@ T['pickers']['git_commits()']['works'] = function()
   child.expect_screenshot()
   eq(child.lua_get('_G.ts_get_parser_args[2]'), 'git')
 
-  eq(get_spawn_log(), {
+  validate_log('spawn', {
     { executable = 'git', options = { args = { '-C', repo_dir, '--no-pager', 'show', '1111111' } } },
   })
   -- - It should properly close both stdout and stderr
@@ -1720,7 +1711,7 @@ T['pickers']['git_commits()']['works'] = function()
     'stderr_1 finished reading.', 'stderr_1 was closed.',
     'Process Pid_2 was closed.',
   }
-  eq(get_process_log(), ref_log)
+  validate_log('process', ref_log)
 
   -- Should properly choose by showing commit in the new scratch buffer
   child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
@@ -1753,7 +1744,7 @@ T['pickers']['git_commits()']['respects `local_opts.path`'] = function()
   local validate = function(path, ref_repo_dir)
     pick_git_commits({ path = path })
     eq(
-      get_spawn_log()[1].options,
+      get_log('spawn')[1].options,
       { args = { 'log', [[--format=format:%h %s]], '--', path or ref_repo_dir }, cwd = ref_repo_dir }
     )
     validate_picker_cwd(ref_repo_dir)
@@ -1762,7 +1753,7 @@ T['pickers']['git_commits()']['respects `local_opts.path`'] = function()
 
     -- Cleanup
     stop_picker()
-    clear_spawn_log()
+    clear_log('spawn')
     clear_git_repo_check()
   end
 
@@ -1838,7 +1829,7 @@ T['pickers']['git_files()']['works'] = function()
   child.expect_screenshot()
   --stylua: ignore
   local ref_args = { '-C', repo_dir, '-c', 'core.quotepath=false', 'ls-files', '--deduplicate', '--cached', '--exclude-standard' }
-  eq(get_spawn_log(), { { executable = 'git', options = { args = ref_args, cwd = repo_dir } } })
+  validate_log('spawn', { { executable = 'git', options = { args = ref_args, cwd = repo_dir } } })
 
   -- Should have proper preview
   type_keys('<Tab>')
@@ -1868,13 +1859,13 @@ T['pickers']['git_files()']['respects `local_opts.path`'] = function()
     pick_git_files({ path = path })
     --stylua: ignore
     local ref_args = { '-C', ref_cwd, '-c', 'core.quotepath=false', 'ls-files', '--deduplicate', '--cached', '--exclude-standard' }
-    eq(get_spawn_log()[1].options, { args = ref_args, cwd = ref_cwd })
+    eq(get_log('spawn')[1].options, { args = ref_args, cwd = ref_cwd })
     validate_picker_cwd(ref_cwd)
     validate_git_repo_check(dir_path_full)
 
     -- Cleanup
     stop_picker()
-    clear_spawn_log()
+    clear_log('spawn')
     clear_git_repo_check()
   end
 
@@ -1897,12 +1888,12 @@ T['pickers']['git_files()']['respects `local_opts.scope`'] = function()
     pick_git_files({ scope = scope })
     local ref_args = { '-C', test_dir_absolute, '-c', 'core.quotepath=false', 'ls-files', '--deduplicate' }
     vim.list_extend(ref_args, flags)
-    eq(get_spawn_log()[1].options.args, ref_args)
+    eq(get_log('spawn')[1].options.args, ref_args)
     validate_picker_name(ref_picker_name)
 
     -- Cleanup
     stop_picker()
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('tracked', { '--cached', '--exclude-standard' }, 'Git files (tracked)')
@@ -1994,7 +1985,7 @@ T['pickers']['git_hunks()']['works'] = function()
   child.expect_screenshot()
 
   local ref_args = { 'diff', '--patch', '--unified=3', '--color=never', '--', repo_dir }
-  eq(get_spawn_log(), { { executable = 'git', options = { args = ref_args, cwd = repo_dir } } })
+  validate_log('spawn', { { executable = 'git', options = { args = ref_args, cwd = repo_dir } } })
 
   -- Should have proper preview (without extra CLI calls, but with trying to
   -- load tree-sitter first)
@@ -2061,7 +2052,7 @@ T['pickers']['git_hunks()']['respects `local_opts.n_context`'] = new_set({ param
     mock_cli_return(diff_lines)
 
     pick_git_hunks({ n_context = n_context })
-    eq(get_spawn_log(), {
+    validate_log('spawn', {
       {
         executable = 'git',
         options = {
@@ -2100,7 +2091,7 @@ T['pickers']['git_hunks()']['respects `local_opts.path`'] = function()
   local validate = function(path, ref_repo_dir)
     pick_git_hunks({ path = path })
     eq(
-      get_spawn_log()[1].options,
+      get_log('spawn')[1].options,
       { args = { 'diff', '--patch', '--unified=3', '--color=never', '--', path or ref_repo_dir }, cwd = ref_repo_dir }
     )
     validate_picker_cwd(ref_repo_dir)
@@ -2109,7 +2100,7 @@ T['pickers']['git_hunks()']['respects `local_opts.path`'] = function()
 
     -- Cleanup
     stop_picker()
-    clear_spawn_log()
+    clear_log('spawn')
     clear_git_repo_check()
   end
 
@@ -2134,12 +2125,12 @@ T['pickers']['git_hunks()']['respects `local_opts.scope`'] = function()
 
   local validate = function(scope, ref_args, ref_picker_name)
     pick_git_hunks({ scope = scope })
-    eq(get_spawn_log()[1].options.args, ref_args)
+    eq(get_log('spawn')[1].options.args, ref_args)
     validate_picker_name(ref_picker_name)
 
     -- Cleanup
     stop_picker()
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate(
@@ -3213,14 +3204,12 @@ T['pickers']['manpages()'] = new_set({
 
       -- Mock `:Man` command for robust testing
       child.lua([[
-        _G.man_cmd_log = {}
         local callback = function(cmd_data)
-          table.insert(_G.man_cmd_log, cmd_data)
+          log('man', cmd_data)
 
           -- Mock opening a manpage buffer in the same window
           local name, section = cmd_data.fargs[2], cmd_data.fargs[1]
           local buf_name = string.format('man://%s(%s)', name, section)
-          -- table.insert(_G.man_cmd_log, buf_name)
           vim.cmd('noautocmd edit! ' .. vim.fn.fnameescape(buf_name))
 
           local lines = { string.format('%s (%s) - Manual Page', name, section) }
@@ -3272,9 +3261,8 @@ T['pickers']['manpages()']['works'] = function()
   if child.fn.has('nvim-0.13') == 1 then mock_slash_path_sep() end
   local cwd = child.fn.getcwd()
   local spawn_env = { 'MANWIDTH=999', 'PATH=/home,/home/user', 'MANPATH=/home,/home/manpage', 'HOME=/home/user' }
-  eq(get_spawn_log(), { { executable = 'man', options = { args = { '-k', '.' }, cwd = cwd, env = spawn_env } } })
-  clear_spawn_log()
-  clear_process_log()
+  validate_log('spawn', { { executable = 'man', options = { args = { '-k', '.' }, cwd = cwd, env = spawn_env } } })
+  clear_log('process')
 
   -- Should use `:Man` to preview and choose manpage
   local preview_win_id = child.lua_get('MiniPick.get_picker_state().windows.main')
@@ -3285,12 +3273,11 @@ T['pickers']['manpages()']['works'] = function()
   end
 
   local validate_preview = function(ref_man_args)
-    local man_cmd_log = child.lua_get('_G.man_cmd_log')
-    eq(#man_cmd_log, 1)
-    eq(man_cmd_log[1].args, ref_man_args)
-    eq(man_cmd_log[1].mods, 'hide')
-    child.lua('_G.man_cmd_log = {}')
-    child.lua('_G.log = {}')
+    local man_log = get_log('man')
+    eq(#man_log, 1)
+    eq(man_log[1].args, ref_man_args)
+    eq(man_log[1].mods, 'hide')
+    clear_log('man')
 
     -- Should force non-listed temporary buffer
     local buf_id = child.api.nvim_win_get_buf(preview_win_id)
@@ -3331,10 +3318,10 @@ T['pickers']['manpages()']['works'] = function()
   -- - Should not preserve `buflisted=false` from preview
   eq(get_buf_option(0, 'buflisted'), true)
 
-  local man_cmd_log = child.lua_get('_G.man_cmd_log')
-  eq(#man_cmd_log, 1)
-  eq(man_cmd_log[1].args, '2 amd64_iopl')
-  eq(man_cmd_log[1].mods, 'hide')
+  local man_log = get_log('man')
+  eq(#man_log, 1)
+  eq(man_log[1].args, '2 amd64_iopl')
+  eq(man_log[1].mods, 'hide')
 
   -- Should return chosen value
   eq(child.lua_get('_G.return_item'), 'amd64_iopl(2/amd64)')

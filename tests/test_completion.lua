@@ -16,6 +16,8 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child, true) end
 local mock_lsp = function() child.cmd('luafile tests/mock-lsp/months.lua') end
 local new_buffer = function() child.api.nvim_set_current_buf(child.api.nvim_create_buf(true, false)) end
@@ -58,12 +60,9 @@ end
 
 local mock_event_log = function()
   child.lua([[
-    _G.log = {}
     local events = { 'MiniCompletionWindowOpen', 'MiniCompletionWindowUpdate' }
-    local log_event = function(ev)
-      table.insert(_G.log, { event = ev.match, data = ev.data })
-    end
-    vim.api.nvim_create_autocmd('User', { pattern = events, callback = log_event })
+    local cb = function(ev) log('events', { event = ev.match, data = ev.data }) end
+    vim.api.nvim_create_autocmd('User', { pattern = events, callback = cb })
   ]])
 end
 
@@ -794,7 +793,7 @@ T['Autocompletion']['sends proper context in request'] = function()
     return res
   ]])
   local validate_latest_request_context = function(ref_context)
-    local latest_params = child.lua_get('_G.params_log[#_G.params_log]')
+    local latest_params = child.lua_get('get_log("params")[get_n_log("params")]')
     eq(latest_params.method, 'textDocument/completion')
     eq(latest_params.params.context, ref_context)
   end
@@ -862,9 +861,8 @@ T['Autocompletion']['calls `config.lsp_completion.process_items` once for severa
     require('mini.snippets').setup({ snippets = { { prefix = 'Jav', body = 'Java snippet' } } })
     MiniSnippets.start_lsp_server()
 
-    _G.log = {}
     MiniCompletion.config.lsp_completion.process_items = function(items, base)
-      table.insert(_G.log, items)
+      log('test', items)
       return MiniCompletion.default_process_items(items, base)
     end
   ]])
@@ -873,7 +871,7 @@ T['Autocompletion']['calls `config.lsp_completion.process_items` once for severa
   sleep(default_completion_delay + small_time)
   eq(get_completion(), { 'January', 'June', 'July', 'Java snippet' })
 
-  local log = child.lua_get('_G.log')
+  local log = child.get_log('test')
   eq(#log, 1)
   eq(log[1][1].label, 'January')
   eq(log[1][#log[1]].label, 'Jav')
@@ -971,7 +969,7 @@ end
 T['Manual completion']['sends proper context in request'] = function()
   local trigger_kind_invoked = child.lua_get('vim.lsp.protocol.CompletionTriggerKind.Invoked')
   local validate_latest_request_context = function(ref_context)
-    local latest_params = child.lua_get('_G.params_log[#_G.params_log]')
+    local latest_params = child.lua_get('get_log("params")[get_n_log("params")]')
     eq(latest_params.method, 'textDocument/completion')
     eq(latest_params.params.context, ref_context)
   end
@@ -982,7 +980,7 @@ T['Manual completion']['sends proper context in request'] = function()
 
   -- Second request is done via API
   child.lua('MiniCompletion.complete_twostage()')
-  eq(child.lua_get('#_G.params_log'), 2)
+  eq(child.get_n_log('params'), 2)
   validate_latest_request_context({ triggerKind = trigger_kind_invoked })
 end
 
@@ -1080,11 +1078,11 @@ T['Manual completion']['executes `command` from completion item'] = function()
 
   set_lines({})
   type_keys('i', '<C-Space>')
-  child.lua('_G.params_log = {}')
+  child.clear_log('params')
 
   type_keys('<C-n>', '<C-y>')
   eq(get_lines(), { 'Hello' })
-  eq(child.lua_get('_G.params_log'), { { method = 'workspace/executeCommand', params = command } })
+  validate_log('params', { { method = 'workspace/executeCommand', params = command } })
 end
 
 T['Manual completion']['prefers completion range from LSP response'] = function()
@@ -1367,8 +1365,7 @@ T['Information window']['works'] = function()
   child.expect_screenshot()
 
   -- Should not contain artificially added fields in request parameters
-  local params_log = child.lua_get('_G.params_log')
-  for _, p in ipairs(params_log) do
+  for _, p in ipairs(child.get_log('params')) do
     if p.method == 'completionItem/resolve' then eq(p.params.client_id, nil) end
   end
 end
@@ -1694,20 +1691,16 @@ end
 
 T['Information window']['triggers relevant events'] = function()
   mock_event_log()
-  local validate_log = function(ref)
-    eq(child.lua_get('_G.log'), ref)
-    child.lua('_G.log = {}')
-  end
 
   type_keys('i', 'J', '<C-Space>')
   type_keys('<C-n>')
   sleep(default_info_delay + small_time)
   local win_id = get_floating_windows()[1]
-  validate_log({ { event = 'MiniCompletionWindowOpen', data = { kind = 'info', win_id = win_id } } })
+  validate_log('events', { { event = 'MiniCompletionWindowOpen', data = { kind = 'info', win_id = win_id } } })
 
   type_keys('<C-n>')
   sleep(default_info_delay + small_time)
-  validate_log({ { event = 'MiniCompletionWindowUpdate', data = { kind = 'info', win_id = win_id } } })
+  validate_log('events', { { event = 'MiniCompletionWindowUpdate', data = { kind = 'info', win_id = win_id } } })
 end
 
 T['Information window']['can be adjusted in event'] = function()
@@ -2106,15 +2099,11 @@ end
 
 T['Signature help']['triggers relevant events'] = function()
   mock_event_log()
-  local validate_log = function(ref)
-    eq(child.lua_get('_G.log'), ref)
-    child.lua('_G.log = {}')
-  end
 
   type_keys('i', 'abc(')
   sleep(default_signature_delay + small_time)
   local win_id = get_floating_windows()[1]
-  validate_log({ { event = 'MiniCompletionWindowOpen', data = { kind = 'signature', win_id = win_id } } })
+  validate_log('events', { { event = 'MiniCompletionWindowOpen', data = { kind = 'signature', win_id = win_id } } })
 
   -- Currently signature window is not updated after opened, so no
   -- `MiniCompletionWindowUpdate` event is triggered
@@ -2644,16 +2633,13 @@ end
 
 T['Snippets']['respect `lsp_completion.snippet_insert`'] = function()
   child.lua([[
-    _G.log = {}
-    MiniCompletion.config.lsp_completion.snippet_insert = function(...)
-      table.insert(_G.log, { ... })
-    end
+    MiniCompletion.config.lsp_completion.snippet_insert = _G.with_args_log(function() end, 'snippet')
   ]])
   mock_lsp_snippets({ 'Snippet $1' })
   type_keys('i', '<C-Space>', '<C-n>', '<C-y>')
   eq(child.fn.pumvisible(), 0)
   eq(get_lines(), { '' })
-  eq(child.lua_get('_G.log'), { { 'Snippet $1' } })
+  validate_log('snippet', { { 'Snippet $1' } })
 end
 
 T['Snippets']['are not inserted if have no tabstops or variables'] = function()
@@ -2693,17 +2679,14 @@ T['Snippets']['are not inserted if have no tabstops or variables'] = function()
   type_keys('<C-e>', '<Esc>')
 
   child.lua([[
-    _G.log = {}
-    MiniCompletion.config.lsp_completion.snippet_insert = function(...)
-      table.insert(_G.log, { ... })
-    end
+    MiniCompletion.config.lsp_completion.snippet_insert = _G.with_args_log(function() end, 'snippet')
   ]])
   local validate = function(snip, accept_key, should_insert)
-    child.lua('_G.log = {}')
+    clear_log('snippet')
     mock_lsp_snippets({ snip })
 
     type_keys('i', '<C-Space>', '<C-n>', accept_key)
-    eq(child.lua_get('#_G.log > 0'), should_insert)
+    eq(child.get_n_log('snippet') > 0, should_insert)
 
     type_keys('<C-e>', '<Esc>')
     set_lines({ '' })

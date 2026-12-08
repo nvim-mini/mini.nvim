@@ -11,15 +11,12 @@ _G.sys_out_default = { code = 0, signal = 0, stdout = '', stderr = '' }
 _G.sys_out_terminated = { code = 0, signal = 0, stdout = '', stderr = '' }
 _G.delay_default = 0
 
--- Log of how `vim.system()` is used
-_G.system_log = {}
-
 vim.system = function(cmd, opts, on_exit)
   local data = _G.system_queue[1]
   if data == nil then error('Can not mock `vim.system`: `_G.system_output_queue[1]` is nil') end
   table.remove(_G.system_queue, 1)
 
-  table.insert(_G.system_log, { 'vim.system', { cmd = cmd, opts = opts } })
+  log('system', { 'vim.system', { cmd = cmd, opts = opts } })
 
   -- Prepare output object
   if data.sys_out == nil then data = { sys_out = data } end
@@ -37,19 +34,19 @@ vim.system = function(cmd, opts, on_exit)
   -- `:h SystemObj`
   local res = {}
   res.is_closing = function(_)
-    table.insert(_G.system_log, { 'is_closing' })
+    log('system', { 'is_closing' })
     return has_exited
   end
-  res.kill = function(_, ...) table.insert(_G.system_log, { 'kill', { ... } }) end
+  res.kill = function(_, ...) log('system', { 'kill', { ... } }) end
   res.wait = function(_, timeout)
-    table.insert(_G.system_log, { 'wait', { timeout } })
+    log('system', { 'wait', { timeout } })
 
     vim.wait(timeout or 10000000, function() return has_exited end)
     if has_exited then return data.sys_out end
     res:kill(9)
     return { code = 124, signal = 9, stdout = '', stderr = '' }
   end
-  res.write = function(_, ...) table.insert(_G.system_log, { 'write', { ... } }) end
+  res.write = function(_, ...) log('system', { 'write', { ... } }) end
 
   return res
 end

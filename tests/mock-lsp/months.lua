@@ -104,9 +104,6 @@ local construct_filterText = function(name)
   return _G.mock_filterText(name)
 end
 
--- Log actual table params for testing proper requests
-_G.params_log = {}
-
 local requests = {
   initialize = function(_) return { capabilities = Months.client.server_capabilities } end,
   shutdown = function(_) return nil end,
@@ -116,7 +113,7 @@ local requests = {
     _G.n_textdocument_completion = (_G.n_textdocument_completion or 0) + 1
 
     params = type(params) == 'function' and params(Months.client, vim.api.nvim_get_current_buf()) or params
-    table.insert(_G.params_log, { method = 'textDocument/completion', params = vim.deepcopy(params) })
+    log('params', { method = 'textDocument/completion', params = vim.deepcopy(params) })
 
     -- Imitate returning nothing in comments
     local line = vim.fn.getline(params.position.line + 1)
@@ -151,7 +148,7 @@ local requests = {
   end,
 
   ['completionItem/resolve'] = function(params)
-    table.insert(_G.params_log, { method = 'completionItem/resolve', params = vim.deepcopy(params) })
+    log('params', { method = 'completionItem/resolve', params = vim.deepcopy(params) })
 
     -- Count actual requests for easier tests
     _G.n_completionitem_resolve = (_G.n_completionitem_resolve or 0) + 1
@@ -177,7 +174,7 @@ local requests = {
 
   ['textDocument/signatureHelp'] = function(params)
     params = type(params) == 'function' and params(Months.client, vim.api.nvim_get_current_buf()) or params
-    table.insert(_G.params_log, { method = 'textDocument/completion', params = vim.deepcopy(params) })
+    log('params', { method = 'textDocument/completion', params = vim.deepcopy(params) })
 
     local n_line, n_col = params.position.line, params.position.character
     local line = vim.api.nvim_buf_get_lines(0, n_line, n_line + 1, false)[1]
@@ -221,7 +218,7 @@ local requests = {
   end,
 
   ['workspace/executeCommand'] = function(params)
-    table.insert(_G.params_log, { method = 'workspace/executeCommand', params = vim.deepcopy(params) })
+    log('params', { method = 'workspace/executeCommand', params = vim.deepcopy(params) })
   end,
 }
 

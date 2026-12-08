@@ -295,16 +295,15 @@ T['make_tabline_string()']['respects `config.format`'] = function()
 
   -- Should be called for all buffers and already non-unique labels
   child.lua([[
-    _G.log = {}
     MiniTabline.config.format = function(buf_id, label)
-      table.insert(_G.log, (label:gsub('\\', '/')))
+      log('test', (label:gsub('\\', '/')))
       return string.format('[%d] |%s| ', buf_id, label)
     end]])
   eq(
     eval_tabline(true),
     '%#MiniTablineHidden#[1] |dir1/aaa| %#MiniTablineCurrent#[2] |dir2/aaa| %#MiniTablineHidden#[3] |!(2)| %#MiniTablineFill#'
   )
-  local log = child.lua_get('_G.log')
+  local log = child.get_log('test')
   eq({ log[1], log[2], log[3] }, { 'dir1/aaa', 'dir2/aaa', '!(2)' })
 
   -- Should also use buffer local config
@@ -722,16 +721,11 @@ end
 T['default_format()']['uses full buffer name to compute icon with "mini.icons"'] = function()
   child.lua([[
     require("mini.icons").setup()
-    _G.icons_log = {}
-    local orig_get = MiniIcons.get
-    MiniIcons.get = function(...)
-      table.insert(_G.icons_log, { ... })
-      return orig_get(...)
-    end
+    MiniIcons.get = _G.with_args_log(MiniIcons.get, 'icons')
   ]])
 
   edit('LICENSE')
-  eq(child.lua_get('_G.icons_log'), { { 'file', child.api.nvim_buf_get_name(0) } })
+  child.validate_log('icons', { { 'file', child.api.nvim_buf_get_name(0) } })
 end
 
 T['default_format()']['uses buffer basename to compute icon with "nvim-web-devicons"'] = function()

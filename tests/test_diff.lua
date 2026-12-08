@@ -12,6 +12,8 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 local new_buf = function() return child.api.nvim_create_buf(true, false) end
@@ -73,20 +75,15 @@ local setup_with_dummy_source = function(text_change_delay)
   text_change_delay = text_change_delay or dummy_text_change_delay
   child.lua('_G.text_change_delay = ' .. text_change_delay)
   child.lua([[
-    _G.dummy_log = {}
     _G.dummy_source = {
       name = 'dummy',
-      attach = function(...) table.insert(_G.dummy_log, { 'attach', { ... } }) end,
-      detach = function(...) table.insert(_G.dummy_log, { 'detach', { ... } }) end,
-      apply_hunks = function(...) table.insert(_G.dummy_log, { 'apply_hunks', { ... } }) end,
+      attach = function(...) log('dummy', { 'attach', { ... } }) end,
+      detach = function(...) log('dummy', { 'detach', { ... } }) end,
+      apply_hunks = function(...) log('dummy', { 'apply_hunks', { ... } }) end,
     }
     require('mini.diff').setup({ source = _G.dummy_source, delay = { text_change = _G.text_change_delay } })
   ]])
 end
-
-local validate_dummy_log = function(ref_log) eq(child.lua_get('_G.dummy_log'), ref_log) end
-
-local clean_dummy_log = function() child.lua('_G.dummy_log = {}') end
 
 -- - Git mocks
 local mock_count_set_ref_text = function()
@@ -114,10 +111,8 @@ local mock_spawn = function()
   child.lua(lua_cmd)
 end
 
-local get_spawn_log = function() return child.lua_get('_G.spawn_log') end
-
 local validate_git_spawn_log = function(ref_log)
-  local spawn_log = get_spawn_log()
+  local spawn_log = child.get_log('spawn')
 
   local n = math.max(#spawn_log, #ref_log)
   for i = 1, n do
@@ -135,20 +130,11 @@ local validate_git_spawn_log = function(ref_log)
   end
 end
 
-local get_process_log = function() return child.lua_get('_G.process_log') end
-
 -- - Notifications
-local mock_notify = function()
-  child.lua([[
-    _G.notify_log = {}
-    vim.notify = function(...) table.insert(_G.notify_log, { ... }) end
-  ]])
-end
-
-local get_notify_log = function() return child.lua_get('_G.notify_log') end
+local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
 
 local validate_notifications = function(ref_log, msg_pattern)
-  local notify_log = get_notify_log()
+  local notify_log = child.get_log('notify')
   local n = math.max(#notify_log, #ref_log)
   for i = 1, n do
     local real, ref = notify_log[i], ref_log[i]
@@ -164,8 +150,6 @@ local validate_notifications = function(ref_log, msg_pattern)
   end
 end
 
-local clear_notify_log = function() return child.lua('_G.notify_log = {}') end
-
 -- Module helpers
 local setup_enabled_buffer = function()
   -- Usually used to make tests on not initial (kind of special) buffer
@@ -173,7 +157,7 @@ local setup_enabled_buffer = function()
   set_buf(new_buf())
   child.lua('MiniDiff.enable(0)')
   child.api.nvim_buf_delete(init_buf_id, { force = true })
-  clean_dummy_log()
+  clear_log('dummy')
 end
 
 local get_viz_extmarks = function(buf_id)
@@ -215,7 +199,7 @@ local T = new_set({
       child.set_size(10, 15)
       mock_notify()
       setup_with_dummy_source()
-      clean_dummy_log()
+      clear_log('dummy')
     end,
     post_once = child.stop,
   },
@@ -370,29 +354,29 @@ local enable = forward_lua('MiniDiff.enable')
 T['enable()']['works in not normal buffer'] = function()
   local buf_id = new_scratch_buf()
   set_buf(buf_id)
-  clean_dummy_log()
+  clear_log('dummy')
   enable(buf_id)
-  validate_dummy_log({ { 'attach', { buf_id } } })
+  validate_log('dummy', { { 'attach', { buf_id } } })
 end
 
 T['enable()']['works in not current buffer'] = function()
   local buf_id = new_buf()
   enable(buf_id)
-  validate_dummy_log({ { 'attach', { buf_id } } })
+  validate_log('dummy', { { 'attach', { buf_id } } })
   eq(is_buf_enabled(buf_id), true)
 end
 
 T['enable()']['normalizes input buffer'] = function()
   local buf_id = new_scratch_buf()
   set_buf(buf_id)
-  clean_dummy_log()
+  clear_log('dummy')
   enable(0)
   eq(is_buf_enabled(buf_id), true)
 end
 
 T['enable()']['does not re-enable already enabled buffer'] = function()
   enable()
-  validate_dummy_log({})
+  validate_log('dummy', {})
 end
 
 T['enable()']['makes sure buffer is loaded'] = function()
@@ -420,17 +404,17 @@ end
 T['enable()']['makes buffer disabled when deleted'] = function()
   local alt_buf_id = new_buf()
   enable(alt_buf_id)
-  clean_dummy_log()
+  clear_log('dummy')
 
   local buf_id = get_buf()
   child.api.nvim_buf_delete(buf_id, { force = true })
-  validate_dummy_log({ { 'detach', { buf_id } } })
+  validate_log('dummy', { { 'detach', { buf_id } } })
 end
 
 T['enable()']['makes buffer reset on rename'] = function()
   local buf_id = get_buf()
   child.api.nvim_buf_set_name(0, 'hello')
-  validate_dummy_log({ { 'detach', { buf_id } }, { 'attach', { buf_id } } })
+  validate_log('dummy', { { 'detach', { buf_id } }, { 'attach', { buf_id } } })
 end
 
 T['enable()']['validates arguments'] = function()
@@ -445,7 +429,7 @@ T['enable()']['respects `vim.{g,b}.minidiff_disable`'] = new_set({
     if var_type == 'b' then child.api.nvim_buf_set_var(buf_id, 'minidiff_disable', true) end
     if var_type == 'g' then child.api.nvim_set_var('minidiff_disable', true) end
     enable(buf_id)
-    validate_dummy_log({})
+    validate_log('dummy', {})
     eq(is_buf_enabled(buf_id), false)
   end,
 })
@@ -480,7 +464,7 @@ T['disable()']['works'] = function()
   eq(child.b.minidiff_summary_string == vim.NIL, true)
 
   -- Should detach source
-  validate_dummy_log({ { 'detach', { buf_id } } })
+  validate_log('dummy', { { 'detach', { buf_id } } })
 
   -- Should clear visualization
   child.expect_screenshot()
@@ -489,13 +473,13 @@ end
 T['disable()']['works in not current buffer'] = function()
   local buf_id = new_buf()
   enable(buf_id)
-  clean_dummy_log()
+  clear_log('dummy')
   set_lines({ 'aaa', 'bbb' })
   set_ref_text(0, { 'aaa' })
 
   disable(buf_id)
   eq(is_buf_enabled(buf_id), false)
-  validate_dummy_log({ { 'detach', { buf_id } } })
+  validate_log('dummy', { { 'detach', { buf_id } } })
 end
 
 T['disable()']['works in not enabled buffer'] = function()
@@ -524,16 +508,15 @@ local toggle = forward_lua('MiniDiff.toggle')
 
 T['toggle()']['works'] = function()
   child.lua([[
-    _G.log = {}
     local cur_enable = MiniDiff.enable
     MiniDiff.enable = function(...)
-      table.insert(_G.log, { 'enabled', { ... } })
+      log('test', { 'enabled', { ... } })
       cur_enable(...)
     end
     local cur_disable = MiniDiff.disable
     MiniDiff.disable = function(...)
       cur_disable(...)
-      table.insert(_G.log, { 'disabled', { ... } })
+      log('test', { 'disabled', { ... } })
     end
   ]])
 
@@ -544,7 +527,7 @@ T['toggle()']['works'] = function()
   toggle(buf_id)
   eq(is_buf_enabled(buf_id), true)
 
-  eq(child.lua_get('_G.log'), { { 'disabled', { buf_id } }, { 'enabled', { buf_id } } })
+  child.validate_log('test', { { 'disabled', { buf_id } }, { 'enabled', { buf_id } } })
 end
 
 T['toggle_overlay()'] = new_set({ hooks = { pre_case = setup_enabled_buffer } })
@@ -879,7 +862,7 @@ T['gen_source']['git()']['works'] = function()
     'Stream out for process 1 was closed.', 'Process 1 was closed.',
     'Stream out for process 2 was closed.', 'Process 2 was closed.',
   }
-  eq(get_process_log(), ref_process_log)
+  validate_log('process', ref_process_log)
 end
 
 T['gen_source']['git()']['can apply hunks'] = function()
@@ -959,7 +942,7 @@ T['gen_source']['git()']['can apply hunks'] = function()
     'Stream in for process 4 wrote: \n',
     'Stream in for process 4 was shut down.', 'Process 4 was closed.',
   }
-  eq(get_process_log(), ref_process_log)
+  validate_log('process', ref_process_log)
 end
 
 T['gen_source']['git()']['handles "crlf" line endings in index'] = function()
@@ -1009,7 +992,7 @@ T['gen_source']['git()']['handles "crlf" line endings in index'] = function()
     'Stream in for process 4 wrote: \n',
     'Stream in for process 4 was shut down.', 'Process 4 was closed.',
   }
-  eq(get_process_log(), ref_process_log)
+  validate_log('process', ref_process_log)
 end
 
 T['gen_source']['git()']['returns correct structure'] = function()
@@ -1196,7 +1179,7 @@ T['gen_source']['git()']['should try autoattaching exactly once'] = function()
     { args = { 'rev-parse', '--path-format=absolute', '--git-dir' }, cwd = test_dir_absolute },
   }
   validate_git_spawn_log(ref_git_spawn_log)
-  child.lua('_G.spawn_log = {}')
+  clear_log('spawn')
 
   local nofile_buf = child.api.nvim_create_buf(true, false)
   set_buf(nofile_buf)
@@ -1352,7 +1335,7 @@ T['do_hunks()']['works'] = function()
     { buf_start = 1, buf_count = 1, ref_start = 1, ref_count = 1, type = 'change' },
     { buf_start = 2, buf_count = 0, ref_start = 3, ref_count = 1, type = 'delete' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank')
@@ -1370,21 +1353,21 @@ T['do_hunks()']['works with no hunks'] = function()
 
   -- Apply
   do_hunks(0, 'apply')
-  validate_dummy_log({})
+  validate_log('dummy', {})
   validate_notifications({ { '(mini.diff) No hunks to apply', 'INFO' } })
-  clear_notify_log()
+  clear_log('notify')
 
   -- Yank
   do_hunks(0, 'yank')
   eq(child.fn.getreg('"'), '')
   validate_notifications({ { '(mini.diff) No hunks to yank', 'INFO' } })
-  clear_notify_log()
+  clear_log('notify')
 
   -- Reset
   do_hunks(0, 'reset')
   eq(get_lines(), { 'aaa' })
   validate_notifications({ { '(mini.diff) No hunks to reset', 'INFO' } })
-  clear_notify_log()
+  clear_log('notify')
 end
 
 T['do_hunks()']['works with "add" hunks'] = function()
@@ -1400,7 +1383,7 @@ T['do_hunks()']['works with "add" hunks'] = function()
     { buf_start = 3, buf_count = 1, ref_start = 1, ref_count = 0, type = 'add' },
     { buf_start = 5, buf_count = 2, ref_start = 2, ref_count = 0, type = 'add' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank')
@@ -1423,7 +1406,7 @@ T['do_hunks()']['works with "change" hunks'] = function()
     { buf_start = 3, buf_count = 1, ref_start = 3, ref_count = 1, type = 'change' },
     { buf_start = 5, buf_count = 2, ref_start = 5, ref_count = 2, type = 'change' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank')
@@ -1445,7 +1428,7 @@ T['do_hunks()']['works with "delete" hunks'] = function()
     { buf_start = 1, buf_count = 0, ref_start = 3, ref_count = 1, type = 'delete' },
     { buf_start = 2, buf_count = 0, ref_start = 5, ref_count = 2, type = 'delete' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank')
@@ -1465,8 +1448,8 @@ T['do_hunks()']['works with "delete" hunks on edges as target'] = function()
 
   do_hunks(0, 'apply', { line_start = 1, line_end = 1 })
   ref_hunks = { { buf_start = 0, buf_count = 0, ref_start = 1, ref_count = 1, type = 'delete' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
-  clean_dummy_log()
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
+  clear_log('dummy')
 
   do_hunks(0, 'yank')
   eq(child.fn.getreg('"'), 'aaa\n')
@@ -1480,8 +1463,8 @@ T['do_hunks()']['works with "delete" hunks on edges as target'] = function()
 
   do_hunks(0, 'apply', { line_start = 2, line_end = 2 })
   ref_hunks = { { buf_start = 1, buf_count = 0, ref_start = 2, ref_count = 1, type = 'delete' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
-  clean_dummy_log()
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
+  clear_log('dummy')
 
   do_hunks(0, 'yank')
   eq(child.fn.getreg('"'), 'bbb\n')
@@ -1502,8 +1485,8 @@ T['do_hunks()']['works when "change" and "delete" hunks overlap'] = function()
     { buf_start = 2, buf_count = 0, ref_start = 4, ref_count = 1, type = 'delete' },
     { buf_start = 3, buf_count = 1, ref_start = 5, ref_count = 1, type = 'change' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
-  clean_dummy_log()
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
+  clear_log('dummy')
 
   -- Yank
   do_hunks(0, 'yank')
@@ -1521,7 +1504,7 @@ T['do_hunks()']['respects `opts.line_start`'] = function()
   -- Apply
   do_hunks(0, 'apply', { line_start = 2 })
   local ref_hunks = { { buf_start = 2, buf_count = 0, ref_start = 3, ref_count = 1, type = 'delete' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank', { line_start = 2 })
@@ -1539,7 +1522,7 @@ T['do_hunks()']['respects `opts.line_end`'] = function()
   -- Apply
   do_hunks(0, 'apply', { line_end = 1 })
   local ref_hunks = { { buf_start = 1, buf_count = 1, ref_start = 1, ref_count = 1, type = 'change' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank', { line_end = 1 })
@@ -1568,7 +1551,7 @@ T['do_hunks()']['allows negative target lines'] = function()
     { buf_start = 1, buf_count = 1, ref_start = 1, ref_count = 1, type = 'change' },
     { buf_start = 2, buf_count = 0, ref_start = 3, ref_count = 1, type = 'delete' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank', { line_start = -2, line_end = -1 })
@@ -1592,7 +1575,7 @@ T['do_hunks()']['allows target range to contain lines between hunks'] = function
     { buf_start = 5, buf_count = 1, ref_start = 3, ref_count = 0, type = 'add' },
     { buf_start = 6, buf_count = 0, ref_start = 5, ref_count = 1, type = 'delete' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank')
@@ -1614,7 +1597,7 @@ T['do_hunks()']['can act on hunk part'] = function()
     -- If hunk intersects target range, its reference part is used in full
     { buf_start = 4, buf_count = 1, ref_start = 2, ref_count = 2, type = 'change' },
   }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   -- Yank
   do_hunks(0, 'yank', { line_start = 2, line_end = 4 })
@@ -1740,7 +1723,7 @@ T['goto_hunk()']['respects `opts.wrap`'] = function()
     goto_hunk(direction, { n_times = n_times })
     eq(get_cursor(), ref_cursor)
     validate_notifications({ { '(mini.diff) Wrapped around edge in direction "' .. direction .. '"', 'INFO' } })
-    clear_notify_log()
+    clear_log('notify')
   end
 
   validate('prev', { 1, 0 }, { 7, 0 })
@@ -1773,7 +1756,7 @@ T['goto_hunk()']['does not wrap around edges by default'] = function()
     goto_hunk(direction)
     eq(get_cursor(), init_cursor)
     validate_notifications({ { '(mini.diff) No hunk ranges in direction "' .. direction .. '"', 'INFO' } })
-    clear_notify_log()
+    clear_log('notify')
   end
 
   validate('prev', { 2, 1 })
@@ -2835,8 +2818,7 @@ end
 
 T['Diff']['triggers dedicated event'] = function()
   child.lua([[
-    _G.event_log = {}
-    local track = function(ev) table.insert(_G.event_log, ev.buf) end
+    local track = function(ev) log('events', ev.buf) end
     vim.api.nvim_create_autocmd('User', { pattern = 'MiniDiffUpdated', callback = track})
   ]])
 
@@ -2846,15 +2828,15 @@ T['Diff']['triggers dedicated event'] = function()
   set_buf(new_buf())
   set_ref_text(buf_id, { 'aaa' })
   -- Should trigger with correct buffer in event data
-  eq(child.lua_get('_G.event_log'), { buf_id })
+  validate_log('events', { buf_id })
   set_buf(buf_id)
 
   set_cursor(2, 0)
   type_keys('o', 'hello')
 
-  eq(child.lua_get('_G.event_log'), { buf_id })
+  clear_log('events')
   sleep(dummy_text_change_delay + small_time)
-  eq(child.lua_get('_G.event_log'), { buf_id, buf_id })
+  validate_log('events', { buf_id })
 end
 
 T['Diff']['`MiniDiffUpdated` event can be used to override `minidiff_summary_string` variable'] = function()
@@ -2872,7 +2854,7 @@ T['Diff']['`MiniDiffUpdated` event can be used to override `minidiff_summary_str
 end
 
 -- More thorough tests are done in "do_hunks"
-T['Operator'] = new_set({ hooks = { pre_case = clean_dummy_log } })
+T['Operator'] = new_set({ hooks = { pre_case = function() clear_log('dummy') end } })
 
 T['Operator']['apply'] = new_set()
 
@@ -2884,14 +2866,14 @@ T['Operator']['apply']['works in Normal mode'] = function()
   set_cursor(1, 0)
   type_keys('gh', 'j')
   ref_hunks = { { buf_start = 1, buf_count = 2, ref_start = 1, ref_count = 2, type = 'change' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
-  clean_dummy_log()
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
+  clear_log('dummy')
 
   -- With dot-repeat
   set_cursor(4, 0)
   type_keys('.')
   ref_hunks = { { buf_start = 4, buf_count = 2, ref_start = 3, ref_count = 0, type = 'add' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 end
 
 T['Operator']['apply']['allows dot-repeat across buffers'] = function()
@@ -2901,8 +2883,8 @@ T['Operator']['apply']['allows dot-repeat across buffers'] = function()
   set_cursor(2, 0)
   type_keys('gh', '_')
   ref_hunks = { { buf_start = 2, buf_count = 1, ref_start = 1, ref_count = 0, type = 'add' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
-  clean_dummy_log()
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
+  clear_log('dummy')
 
   local new_buf_id = new_buf()
   set_buf(new_buf_id)
@@ -2911,8 +2893,8 @@ T['Operator']['apply']['allows dot-repeat across buffers'] = function()
   set_cursor(3, 0)
   type_keys('.')
   ref_hunks = { { buf_start = 3, buf_count = 1, ref_start = 2, ref_count = 0, type = 'add' } }
-  validate_dummy_log({ { 'attach', { new_buf_id } }, { 'apply_hunks', { new_buf_id, ref_hunks } } })
-  clean_dummy_log()
+  validate_log('dummy', { { 'attach', { new_buf_id } }, { 'apply_hunks', { new_buf_id, ref_hunks } } })
+  clear_log('dummy')
 end
 
 T['Operator']['apply']['works in Visual mode'] = function()
@@ -2922,7 +2904,7 @@ T['Operator']['apply']['works in Visual mode'] = function()
   set_cursor(1, 0)
   type_keys('vj', 'gh')
   local ref_hunks = { { buf_start = 1, buf_count = 2, ref_start = 1, ref_count = 2, type = 'change' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
   eq(child.fn.mode(), 'n')
 end
 
@@ -2937,8 +2919,8 @@ T['Operator']['apply']['works with multicursor'] = function()
   set_ref_text(buf_id, { 'AAA', 'BBB', 'CCC' })
 
   local validate = function(ref_cursor, ref_multicursor)
-    validate_dummy_log({ { 'apply_hunks', ref_apply[1] }, { 'apply_hunks', ref_apply[2] } })
-    clean_dummy_log()
+    validate_log('dummy', { { 'apply_hunks', ref_apply[1] }, { 'apply_hunks', ref_apply[2] } })
+    clear_log('dummy')
 
     eq(get_lines(), lines)
     eq(get_cursor(), ref_cursor)
@@ -2998,8 +2980,7 @@ T['Operator']['apply']['restores window view'] = function()
 
   type_keys('gh', 'gg')
   ref_hunks = { { buf_start = 1, buf_count = 4, ref_start = 0, ref_count = 0, type = 'add' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
-  clean_dummy_log()
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 
   eq(get_cursor(), { 4, 2 })
   eq(child.fn.line('w0'), 2)
@@ -3011,7 +2992,7 @@ T['Operator']['apply']['restores window view'] = function()
   eq(child.fn.line('w0'), 6)
   type_keys('.')
   ref_hunks = { { buf_start = 6, buf_count = 3, ref_start = 5, ref_count = 0, type = 'add' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
   -- - Places cursor at the start of textobject as all operators do
   eq(get_cursor(), { 1, 2 })
   eq(child.fn.line('w0'), 1)
@@ -3026,7 +3007,7 @@ T['Operator']['apply']['works with different mapping'] = function()
   set_cursor(2, 0)
   type_keys('Gh', '_')
   local ref_hunks = { { buf_start = 2, buf_count = 1, ref_start = 1, ref_count = 0, type = 'add' } }
-  validate_dummy_log({ { 'apply_hunks', { get_buf(), ref_hunks } } })
+  validate_log('dummy', { { 'apply_hunks', { get_buf(), ref_hunks } } })
 end
 
 T['Operator']['reset'] = new_set()
@@ -3511,19 +3492,18 @@ local setup_array_sources = function(n_attach_fails, fail_delay, text_change_del
   child.lua('_G.text_change_delay = ' .. (text_change_delay or (3 * small_time)))
 
   child.lua([[
-    _G.log = {}
     local make_source = function(id, do_attach, fail)
       return {
         name = 'Source ' .. id,
         attach = function(buf_id)
-          table.insert(_G.log, 'Source ' .. id .. ' attach')
+          log('sources', 'Source ' .. id .. ' attach')
           if not do_attach() then return fail(buf_id, 'Source ' .. id) end
           MiniDiff.set_ref_text(buf_id, 'This is source ' .. id .. '\n')
-          table.insert(_G.log, 'Source ' .. id .. ' attach success')
+          log('sources', 'Source ' .. id .. ' attach success')
         end,
-        detach = function(buf_id) table.insert(_G.log, 'Source ' .. id .. ' detach') end,
+        detach = function(buf_id) log('sources', 'Source ' .. id .. ' detach') end,
         apply_hunks = function(buf_id, hunks)
-          table.insert(_G.log, 'Source ' .. id .. ' apply hunks')
+          log('sources', 'Source ' .. id .. ' apply hunks')
           MiniDiff.set_ref_text(buf_id, 'This is source ' .. id .. '\nAfter applying hunks\n')
         end,
       }
@@ -3536,12 +3516,12 @@ local setup_array_sources = function(n_attach_fails, fail_delay, text_change_del
     end
 
     local fail_now = function(_, source_name)
-      table.insert(_G.log, source_name .. ' attach fail')
+      log('sources', source_name .. ' attach fail')
       return false
     end
     local fail_later = function(buf_id, source_name)
       vim.defer_fn(function()
-        table.insert(_G.log, source_name .. ' attach fail')
+        log('sources', source_name .. ' attach fail')
         MiniDiff.fail_attach(buf_id)
       end, _G.fail_delay)
     end
@@ -3573,7 +3553,7 @@ T['Array of sources']['works'] = function()
     -- Second source delays its fail
     'Source 2 attach',
   }
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('sources', ref_log)
 
   -- - No source should be yet attached
   eq(get_buf_data(0).ref_text, nil)
@@ -3581,9 +3561,7 @@ T['Array of sources']['works'] = function()
 
   -- After waiting for source 2 to fail, it should attach source 3
   sleep(fail_delay + small_time)
-  vim.list_extend(ref_log, { 'Source 2 attach fail', 'Source 3 attach', 'Source 3 attach success' })
-
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('sources', { 'Source 2 attach fail', 'Source 3 attach', 'Source 3 attach success' })
   eq(get_buf_data(0).ref_text, 'This is source 3\n')
 
   local ref_summary = { add = 0, change = 1, delete = 0, n_ranges = 1, source_name = 'Source 3' }
@@ -3596,13 +3574,11 @@ T['Array of sources']['works'] = function()
   eq(child.b.minidiff_summary, ref_summary)
 
   -- Should use methods from proper source
-  child.lua('_G.log = {}')
   do_hunks(0, 'apply')
-  eq(child.lua_get('_G.log'), { 'Source 3 apply hunks' })
+  validate_log('sources', { 'Source 3 apply hunks' })
 
-  child.lua('_G.log = {}')
   disable(0)
-  eq(child.lua_get('_G.log'), { 'Source 3 detach' })
+  validate_log('sources', { 'Source 3 detach' })
 end
 
 T['Array of sources']['can not attach'] = function()
@@ -3620,7 +3596,7 @@ T['Array of sources']['can not attach'] = function()
     'Source 2 attach', 'Source 2 attach fail',
     'Source 3 attach', 'Source 3 attach fail',
   }
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('sources', ref_log)
 
   -- Should properly clean up buffer
   eq(is_buf_enabled(), false)
@@ -3628,11 +3604,10 @@ T['Array of sources']['can not attach'] = function()
   eq(child.api.nvim_get_autocmds({ buffer = get_buf() }), {})
 
   -- Next enable should try attaching from first source
-  child.lua('_G.log = {}')
   enable(0)
   sleep(fail_delay + small_time)
   ref_log = { 'Source 1 attach', 'Source 1 attach fail', 'Source 2 attach', 'Source 2 attach success' }
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('sources', ref_log)
 
   local ref_summary = { add = 0, change = 1, delete = 0, n_ranges = 1, source_name = 'Source 2' }
   eq(child.b.minidiff_summary, ref_summary)
@@ -3659,17 +3634,15 @@ T['Array of sources']['works after `:edit`'] = function()
     'Source 2 attach',
     'Source 2 attach success',
   }
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('sources', ref_log)
   eq(get_buf_data(0).ref_text, 'This is source 2\n')
 
   local ref_summary = { add = 1, change = 1, delete = 0, n_ranges = 1, source_name = 'Source 2' }
   eq(child.b.minidiff_summary, ref_summary)
 
   -- Should try attaching from first source
-  child.lua('_G.log = {}')
   child.cmd('edit')
-  ref_log = { 'Source 2 detach', 'Source 1 attach', 'Source 1 attach success' }
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('sources', { 'Source 2 detach', 'Source 1 attach', 'Source 1 attach success' })
 
   -- Should properly track changes
   set_lines({ 'This is' })
@@ -3688,7 +3661,7 @@ T['Array of sources']['respects buffer-local config'] = function()
   enable(0)
 
   local ref_log = { 'Source 3 attach', 'Source 3 attach fail', 'Source 2 attach', 'Source 2 attach success' }
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('sources', ref_log)
 end
 
 T['Array of sources']['works with built-in sources'] = function()

@@ -200,6 +200,18 @@ Helpers.new_child_neovim = function()
     child.clear_multicursor()
   end
 
+  -- Work with test logs
+  child.get_log = function(log_name) return child.lua_get('_G.get_log(...)', { log_name }) end
+
+  child.get_n_log = function(log_name) return child.lua_get('_G.get_n_log(...)', { log_name }) end
+
+  child.clear_log = function(log_name) return child.lua_get('_G.clear_log(...)', { log_name }) end
+
+  child.validate_log = function(log_name, ref, opts)
+    Helpers.expect.equality(child.get_log(log_name), ref)
+    if (opts or {}).clear ~= false then child.clear_log(log_name) end
+  end
+
   -- Work with 'mini.nvim':
   -- - `mini_load` - load with "normal" table config
   -- - `mini_load_strconfig` - load with "string" config, which is still a

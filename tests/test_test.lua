@@ -12,6 +12,7 @@ local unload_module = function() child.mini_unload('test') end
 local set_cursor = function(...) return child.set_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
+local validate_log = function(...) return child.validate_log(...) end
 
 local get_latest_message = function() return child.cmd_capture('1messages') end
 
@@ -55,13 +56,12 @@ local testrun_ref_file = function(name)
   local find_files_command = string.format([[_G.find_files = function() return { '%s' } end]], get_ref_path(name))
   child.lua(find_files_command)
   child.lua([[
-    _G.reporter_log = {}
     _G.report_in_log = {
-      start = function(...) table.insert(_G.reporter_log, { 'start', ... }) end,
+      start = function(...) log('reporter', { 'start', ... }) end,
       update = function(...)
-        table.insert(_G.reporter_log, { 'update', vim.deepcopy(MiniTest.current.case.exec.state), ... })
+        log('reporter', { 'update', vim.deepcopy(MiniTest.current.case.exec.state), ... })
       end,
-      finish = function(...) table.insert(_G.reporter_log, { 'finish', ... }) end,
+      finish = function(...) log('reporter', { 'finish', ... }) end,
     }
   ]])
   child.lua([[MiniTest.run({ collect = { find_files = _G.find_files }, execute = { reporter = _G.report_in_log } })]])
@@ -204,7 +204,7 @@ T['case helpers']['work'] = function()
   -- `finally()`
   validate('finally() with error; check', 'Pass', {})
   validate('finally() no error; check', 'Pass', {})
-  eq(child.lua_get('_G.finally_log'), { 'one', 'two' })
+  validate_log('finally', { 'one', 'two' })
 
   -- `skip()`
   validate('skip(); no message', 'Pass with notes', { 'Skip test' })
@@ -309,7 +309,7 @@ end
 T['run()']['handles `hooks`'] = function()
   local res = testrun_ref_file('testref_run-hooks.lua')
   --stylua: ignore
-  eq(child.lua_get('_G.log'), {
+  local ref_log = {
     -- Test order
     "pre_once_1",
     "pre_case_1", "First level test", "post_case_1",
@@ -330,7 +330,8 @@ T['run()']['handles `hooks`'] = function()
     "Same hook test",
     "Same function",
     "Same function",
-  })
+  }
+  validate_log('hooks', ref_log)
 
   -- Skipping test case due to hook errors should add a note
   expect.match(filter_by_desc(res, 2, 'skip_case_on_hook_error #1')[1].exec.notes[1], '^Skip.*error.*hooks')
@@ -360,7 +361,7 @@ T['run()']['handles `n_retry`'] = function()
     'skip',
     'parameter 1', 'parameter 1', 'parameter 2', 'parameter 2'
   }
-  eq(child.lua_get('_G.log'), ref_log)
+  validate_log('n_retry', ref_log)
 
   -- Should track relevant `n_retry` value
   eq(vim.tbl_map(function(x) return x.n_retry end, res), { 1, 2, 3, 10, 3, 2, 2, 2, 2, 2, 2, 2 })
@@ -384,7 +385,7 @@ T['run()']['handles `n_retry`'] = function()
   child.lua('_G.target_case_num = ' .. (update_case_num or #res))
   local updates_of_target_case = child.lua([[
     local res = {}
-    for _, t in ipairs(_G.reporter_log) do
+    for _, t in ipairs(get_log('reporter')) do
       if t[1] == 'update' and t[3] == target_case_num then table.insert(res, t) end
     end
     return res
@@ -411,7 +412,7 @@ T['run()']['respects `stop_on_error` after all retries'] = function()
 
   -- Should indeed stop on first "final" error (i.e. ignore errors from tries)
   child.lua('MiniTest.execute(_G.cases, { stop_on_error = true })')
-  eq(child.lua_get('_G.log'), { 'try #1', 'try #2', 'try #3', 'continue' })
+  validate_log('n_retry', { 'try #1', 'try #2', 'try #3', 'continue' })
   eq(child.lua_get('_G.cases[3].exec'), vim.NIL)
 end
 
@@ -605,21 +606,20 @@ T['execute()']['properly calls `reporter` methods'] = function()
   collect_general()
 
   child.lua([[
-    _G.log = {}
     _G.reporter = {
       start = function(all_cases)
-        table.insert(_G.log, { stage = 'start' })
+        log('reporter', { stage = 'start' })
         _G.all_cases = all_cases
       end,
       update = function(case_num)
-        table.insert(_G.log, { stage = 'update', case_num = case_num, state = _G.all_cases[case_num].exec.state })
+        log('reporter', { stage = 'update', case_num = case_num, state = _G.all_cases[case_num].exec.state })
       end,
-      finish = function() table.insert(_G.log, { stage = 'finish' }) end,
+      finish = function() log('reporter', { stage = 'finish' }) end,
     }]])
 
   child.lua('MiniTest.execute(_G.cases, { reporter = _G.reporter })')
   eq(child.lua_get('#_G.all_cases'), 2)
-  eq(child.lua_get('_G.log'), {
+  validate_log('reporter', {
     { stage = 'start' },
     { stage = 'update', case_num = 1, state = "Executing 'pre' hook #1" },
     { stage = 'update', case_num = 1, state = "Executing 'pre' hook #2" },
@@ -635,10 +635,10 @@ T['execute()']['properly calls `reporter` methods'] = function()
   })
 
   -- Should also call all methods if no cases is supplied
-  child.lua('_G.log, _G.all_cases = {}, {}')
+  child.lua('_G.all_cases = {}')
   child.lua('MiniTest.execute({}, { reporter = _G.reporter })')
   eq(child.lua_get('#_G.all_cases'), 0)
-  eq(child.lua_get('_G.log'), { { stage = 'start' }, { stage = 'finish' } })
+  validate_log('reporter', { { stage = 'start' }, { stage = 'finish' } })
   eq(get_latest_message(), '')
 end
 
@@ -647,11 +647,10 @@ T['execute()']['handles async-adjacent functions'] = function()
   child.lua('_G.wait_time = ' .. wait_time)
   child.lua([[
     local cases = MiniTest.collect({ find_files = function() return { _G.file_path } end })
-    _G.reporter_log = {}
     local report_in_log = {
-      start = function() table.insert(_G.reporter_log, 'start') end,
-      update = function() table.insert(_G.reporter_log, 'update: ' .. MiniTest.current.case.exec.state) end,
-      finish = function() table.insert(_G.reporter_log, 'finish') end,
+      start = function() log('reporter', 'start') end,
+      update = function() log('reporter', 'update: ' .. MiniTest.current.case.exec.state) end,
+      finish = function() log('reporter', 'finish') end,
     }
     MiniTest.execute(cases, { reporter = report_in_log })
   ]])
@@ -659,7 +658,7 @@ T['execute()']['handles async-adjacent functions'] = function()
 
   -- Should execute all steps in order, despite of test case forces other
   -- scheduled to be executed first
-  eq(child.lua_get('_G.reporter_log'), { 'start', 'update: Executing test', 'update: Fail', 'finish' })
+  validate_log('reporter', { 'start', 'update: Executing test', 'update: Fail', 'finish' })
   eq(child.lua_get('#MiniTest.current.all_cases[1].exec.fails > 0'), true)
 end
 

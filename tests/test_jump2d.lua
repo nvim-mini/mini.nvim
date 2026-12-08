@@ -1084,17 +1084,10 @@ T['gen_spotter']['union()']['works'] = function()
 
   child.lua([[
     local nonblank_start = MiniJump2d.gen_spotter.pattern('%S+', 'start')
-    _G.args_log = {}
-    _G.spotter_1 = function(...)
-      table.insert(_G.args_log, { ... })
-      return nonblank_start(...)
-    end
+    _G.spotter_1 = function(...) return nonblank_start(...) end
 
     local word_start = MiniJump2d.gen_spotter.pattern('%w+', 'start')
-    _G.spotter_2 = function(...)
-      table.insert(_G.args_log, { ... })
-      return word_start(...)
-    end
+    _G.spotter_2 = function(...) return word_start(...) end
 
     _G.union_spotter = MiniJump2d.gen_spotter.union(_G.spotter_1, _G.spotter_2)
   ]])

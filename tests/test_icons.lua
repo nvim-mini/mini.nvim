@@ -290,13 +290,12 @@ end
 
 T['get()']['respects `config.use_file_extension`'] = function()
   child.lua([[
-    _G.log = {}
     MiniIcons.setup({
       extension = {
         ['my.ext'] = { glyph = 'M', hl = 'Comment' },
       },
       use_file_extension = function(ext, file, ...)
-        table.insert(_G.log, { ext, file, ... })
+        log('ext', { ext, file, ... })
         if ext == 'yml' then return nil end
         if vim.endswith(ext, 'scm') then return false end
         return true
@@ -305,9 +304,9 @@ T['get()']['respects `config.use_file_extension`'] = function()
   ]])
 
   -- Should be called only once with proper arguments
-  child.lua('_G.log = {}')
+  child.clear_log('ext')
   eq(get('file', 'hello.woRld.My.Ext'), { 'M', 'Comment', false })
-  eq(child.lua_get('_G.log'), { { 'world.my.ext', 'hello.woRld.My.Ext' } })
+  child.validate_log('ext', { { 'world.my.ext', 'hello.woRld.My.Ext' } })
 
   -- Should allow skipping extensions if returns not `true`
   child.lua([[vim.filetype.add({ pattern = { ['.*/roles/.*/tasks/.*%.ya?ml'] = 'yaml.ansible' } })]])
@@ -322,9 +321,9 @@ T['get()']['respects `config.use_file_extension`'] = function()
   eq(get('file', 'lua.scm'), { '󰘧', 'MiniIconsGrey', false })
 
   -- Should not be called if there is no extension
-  child.lua('_G.log = {}')
+  child.clear_log('ext')
   get('file', 'file-without-extension')
-  eq(child.lua_get('_G.log'), {})
+  child.validate_log('ext', {})
 end
 
 T['get()']['works with "filetype" category'] = function()

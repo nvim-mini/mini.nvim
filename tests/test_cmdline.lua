@@ -12,6 +12,8 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
@@ -243,12 +245,11 @@ end
 
 T['default_autocorrect_func()']['respects `opts.get_candidates`'] = function()
   local out = child.lua([[
-    _G.log = {}
-    local get_cand = function(...) table.insert(_G.log, { ... }); return { 'xxx' } end
+    local get_cand = function(...) log('test', { ... }); return { 'xxx' } end
     return MiniCmdline.default_autocorrect_func({ word = 'ste', type = 'color' }, { get_candidates = get_cand })
   ]])
   eq(out, 'xxx')
-  eq(child.lua_get('_G.log'), { { { type = 'color', word = 'ste' } } })
+  validate_log('test', { { { type = 'color', word = 'ste' } } })
 end
 
 T['default_autocorrect_func()']['validates arguments'] = function()
@@ -621,35 +622,29 @@ end
 T['Autocomplete']['respects `config.autocomplete.predicate`'] = function()
   child.lua([[
     _G.res = true
-    _G.predicate_log = {}
     MiniCmdline.config.autocomplete.predicate = function(...)
-      table.insert(_G.predicate_log, { ... })
+      log('predicate', { ... })
       return _G.res
     end
   ]])
-
-  local validate_log = function(ref)
-    eq(child.lua_get('_G.predicate_log'), ref)
-    child.lua('_G.predicate_log = {}')
-  end
 
   local has_012 = child.fn.has('nvim-0.12') == 1
 
   -- Should be called with proper data
   type_keys(':')
   eq(has_pum(), false)
-  validate_log({})
+  validate_log('predicate', {})
 
   type_keys('1')
-  validate_log({ { { line = '1', pos = 2, line_prev = '', pos_prev = 1 } } })
+  validate_log('predicate', { { { line = '1', pos = 2, line_prev = '', pos_prev = 1 } } })
   eq(has_pum(), not has_012)
 
   type_keys('s')
-  validate_log({ { { line = '1s', pos = 3, line_prev = '1', pos_prev = 2 } } })
+  validate_log('predicate', { { { line = '1s', pos = 3, line_prev = '1', pos_prev = 2 } } })
   eq(has_pum(), true)
 
   type_keys('<C-u>')
-  validate_log({ { { line = '', pos = 1, line_prev = '1s', pos_prev = 3 } } })
+  validate_log('predicate', { { { line = '', pos = 1, line_prev = '1s', pos_prev = 3 } } })
   eq(has_pum(), not has_012)
   type_keys('<Esc>')
 
@@ -957,12 +952,7 @@ end
 
 T['Autocorrect']['respects abbreviations'] = function()
   child.lua([[
-    _G.log = {}
-    local orig = MiniCmdline.default_autocorrect_func
-    MiniCmdline.default_autocorrect_func = function(...)
-      table.insert(_G.log, vim.deepcopy({ ... }))
-      return orig(...)
-    end
+    MiniCmdline.default_autocorrect_func = _G.with_args_log(MiniCmdline.default_autocorrect_func, 'test')
   ]])
 
   child.cmd('cabbrev Y wincmd')
@@ -976,7 +966,7 @@ T['Autocorrect']['respects abbreviations'] = function()
   eq(child.fn.histget('cmd', -1), 'bwipeout')
 
   -- Should not call `config.autocorrect.func` for abbreviations
-  eq(child.lua_get('_G.log'), {})
+  validate_log('test', {})
 end
 
 T['Autocorrect']['ignores editing previous word'] = function()
@@ -1069,21 +1059,19 @@ end
 
 T['Autocorrect']['respects `config.autocorrect.func`'] = function()
   child.lua([[
-    _G.log = {}
     MiniCmdline.config.autocorrect.func = function(data)
-      table.insert(_G.log, vim.deepcopy(data))
+      log('test', data)
       return _G.correction
     end
   ]])
 
   child.lua('_G.correction = "xxxx"')
   type_keys(':', 'srot')
-  eq(child.lua_get('_G.log'), {})
+  validate_log('test', {})
   type_keys(' ')
   -- NOTE: Should not autocorrect output
   validate_cmdline('xxxx ')
-  eq(child.lua_get('_G.log'), { { word = 'srot', type = 'command' } })
-  child.lua('_G.log = {}')
+  validate_log('test', { { word = 'srot', type = 'command' } })
   type_keys('<Esc>')
 
   -- Should not change command line if output is same word or `nil`
@@ -1105,14 +1093,13 @@ T['Autocorrect']['respects `config.autocorrect.func`'] = function()
 
   -- Handles improper output
   child.lua([[
-    _G.notify_log = {}
-    vim.notify = function(...) table.insert(_G.notify_log, { ... }) end
+    vim.notify = function(...) log('notify', { ... }) end
     MiniCmdline.config.autocorrect.func = function() return 1 end
   ]])
   type_keys(':', 'srot', ' ')
   validate_cmdline('srot ')
   local warn_level = child.lua_get('vim.log.levels.WARN')
-  eq(child.lua_get('_G.notify_log'), { { '(mini.cmdline) Can not autocorrect for "srot"', warn_level } })
+  validate_log('notify', { { '(mini.cmdline) Can not autocorrect for "srot"', warn_level } })
 end
 
 T['Autocorrect']['works just before final <CR>'] = function()
@@ -1145,9 +1132,8 @@ end
 
 T['Autocorrect']['uses correct state before final <CR>'] = function()
   child.lua([[
-    _G.log = {}
     MiniCmdline.config.autocorrect.func = function(data)
-      table.insert(_G.log, vim.deepcopy(data))
+      log('test', data)
       return data.word
     end
   ]])
@@ -1156,17 +1142,17 @@ T['Autocorrect']['uses correct state before final <CR>'] = function()
   type_every_key(':', 'cnoremap <LT>C-x> www', '<CR>')
   type_every_key(':', 'cnoremap <LT>C-x> ww', '<Up>')
   validate_cmdline('cnoremap <C-x> www')
-  child.lua('_G.log = {}')
+  clear_log('test')
   type_keys('<CR>')
   local ref_word = child.fn.has('nvim-0.11') == 1 and '<C-x> www' or 'www'
-  eq(child.lua_get('_G.log'), { { word = ref_word, type = 'mapping' } })
+  validate_log('test', { { word = ref_word, type = 'mapping' } })
 
   -- Should include `!` in the word (when using `vim.fn.getcmdcomplpat()`)
   if child.fn.has('nvim-0.11') == 0 then return end
   child.cmd('split')
-  child.lua('_G.log = {}')
+  clear_log('test')
   type_every_key(':', 'q!', '<CR>')
-  eq(child.lua_get('_G.log'), { { word = 'q!', type = '' } })
+  validate_log('test', { { word = 'q!', type = '' } })
 end
 
 T['Autocorrect']['respects `vim.{g,b}.minicmdline_disable`'] = new_set({
@@ -1712,19 +1698,18 @@ end
 
 T['Autopeek']['respects `config.autopeek.predicate`'] = function()
   child.lua([[
-    _G.log = {}
     MiniCmdline.config.autopeek.predicate = function(data)
-      table.insert(_G.log, vim.deepcopy(data))
+      log('test', data)
       return data.left > 9 and data.right > 9 and (data.cmd == '' or data.cmd == 'change')
     end
   ]])
 
   local validate = function(key, is_shown, ref_log)
-    child.lua('_G.log = {}')
+    clear_log('test')
     type_keys(key)
     if is_shown then return validate_peek() end
     if not is_shown then validate_no_peek() end
-    eq(child.lua_get('_G.log'), ref_log)
+    validate_log('test', ref_log)
   end
 
   set_cursor(9, 0)

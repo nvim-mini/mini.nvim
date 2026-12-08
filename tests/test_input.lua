@@ -13,6 +13,8 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
 -- Common test wrappers
@@ -74,12 +76,7 @@ local mock_state = function(incomplete_state)
   ]])
 end
 
-local mock_notify = function()
-  child.lua([[
-    _G.notify_log = {}
-    vim.notify = function(...) table.insert(_G.notify_log, { ... }) end
-  ]])
-end
+local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
 
 local mock_tracking_default_handlers = function()
   child.lua([[
@@ -96,21 +93,20 @@ local mock_tracking_default_handlers = function()
     end
 
     -- Track all handlers
-    _G.handlers_log = {}
     MiniInput.config.handlers.complete = function(state, ...)
-      table.insert(_G.handlers_log, { 'complete', sanitize(state), ... })
+      log('handlers', { 'complete', sanitize(state), ... })
       return MiniInput.default_complete(state, ...)
     end
     MiniInput.config.handlers.highlight = function(state, ...)
-      table.insert(_G.handlers_log, { 'highlight', sanitize(state), ... })
+      log('handlers', { 'highlight', sanitize(state), ... })
       return MiniInput.default_highlight(state, ...)
     end
     MiniInput.config.handlers.key = function(state, ...)
-      table.insert(_G.handlers_log, { 'key', sanitize(state), ... })
+      log('handlers', { 'key', sanitize(state), ... })
       return MiniInput.default_key(state, ...)
     end
     MiniInput.config.handlers.view = function(state, ...)
-      table.insert(_G.handlers_log, { 'view', sanitize(state), ... })
+      log('handlers', { 'view', sanitize(state), ... })
       return MiniInput.default_view(state, ...)
     end
   ]])
@@ -137,11 +133,6 @@ local validate_no_input = function()
   if state == vim.NIL then return end
   local msg = string.format('There is active input: input=%s, caret=%d', vim.inspect(state.input), state.caret)
   error(msg)
-end
-
-local validate_log = function(name, ref, preserve)
-  eq(child.lua_get(name), ref)
-  if not preserve then child.lua(name .. ' = {}') end
 end
 
 local compute_changed_values
@@ -274,24 +265,20 @@ T['setup()']['adjusts `vim.paste`'] = function()
   child.setup()
   mock_notify()
 
-  child.lua([[
-    _G.paste_log = {}
-    vim.paste = function(lines, phase) table.insert(_G.paste_log, { lines, phase }) end
-  ]])
+  child.lua('vim.paste = function(lines, phase) log("paste", { lines, phase }) end')
 
   load_module()
   child.lua([[
-    _G.handlers_log = {}
     MiniInput.config.handlers.key = function(state, key)
-      table.insert(_G.handlers_log, { 'key', key })
+      log('handlers', { 'key', key })
       return MiniInput.default_key(state, key)
     end
     MiniInput.config.handlers.highlight = function(state)
-      table.insert(_G.handlers_log, { 'highlight' })
+      log('handlers', { 'highlight' })
       return MiniInput.default_highlight(state)
     end
     MiniInput.config.handlers.view = function(state)
-      table.insert(_G.handlers_log, { 'view' })
+      log('handlers', { 'view' })
       return MiniInput.default_view(state)
     end
   ]])
@@ -300,24 +287,24 @@ T['setup()']['adjusts `vim.paste`'] = function()
 
   -- Not streaming paste should be inserted at caret and processed by handlers
   type_keys('XY', '<Left>')
-  child.lua('_G.handlers_log = {}')
+  clear_log('handlers')
   child.api.nvim_paste('Clipboard', false, -1)
   validate_input('XClipboardY', 11)
-  validate_log('paste_log', {})
-  validate_log('handlers_log', { { 'key' }, { 'highlight' }, { 'view' } })
+  validate_log('paste', {})
+  validate_log('handlers', { { 'key' }, { 'highlight' }, { 'view' } })
 
   -- Streaming paste is not supported and should do nothing with active input
   child.api.nvim_paste('Not supported', false, 1)
   validate_input('XClipboardY', 11)
-  validate_log('paste_log', {})
-  validate_log('handlers_log', {})
+  validate_log('paste', {})
+  validate_log('handlers', {})
   local notify_msg = '(mini.input) There is no streaming paste support. Use `<C-r>+` or `<C-r>*`.'
-  validate_log('notify_log', { { notify_msg, child.lua_get('vim.log.levels.WARN') } })
+  child.validate_log('notify', { { notify_msg, child.lua_get('vim.log.levels.WARN') } })
 
   -- Should still work as expected outside of active input
   type_keys('<C-c>')
   child.api.nvim_paste('Should work', false, -1)
-  validate_log('paste_log', { { { 'Should work' }, -1 } })
+  validate_log('paste', { { { 'Should work' }, -1 } })
 end
 
 T['setup()']['hard-codes special default scopes'] = function()
@@ -325,8 +312,7 @@ T['setup()']['hard-codes special default scopes'] = function()
 
   child.restart()
   child.lua([[
-    _G.rename_log = {}
-    local append = function(...) table.insert(_G.rename_log, { ... }) end
+    local append = function(...) log('rename', { ... }) end
     vim.lsp.buf.rename = function(new_name, _)
       if new_name ~= nil then return append('direct', new_name) end
       vim.ui.input({ prompt = 'New name: ' }, function(inp) append('ui.input', inp) end)
@@ -338,11 +324,11 @@ T['setup()']['hard-codes special default scopes'] = function()
   child.lua_notify('vim.lsp.buf.rename()')
   validate_input('', 1, 'cursor')
   type_keys('Hello', '<CR>')
-  validate_log('rename_log', { { 'ui.input', 'Hello' } })
+  validate_log('rename', { { 'ui.input', 'Hello' } })
 
   child.lua('vim.lsp.buf.rename("World")')
   validate_no_input()
-  validate_log('rename_log', { { 'direct', 'World' } })
+  validate_log('rename', { { 'direct', 'World' } })
 
   -- Should not have permanent side effect
   get()
@@ -360,7 +346,7 @@ T['setup()']['hard-codes special default scopes'] = function()
   child.lua_notify('vim.lsp.buf.rename()')
   validate_input('', 1, 'window')
   type_keys('New one', '<CR>')
-  validate_log('rename_log', { { 'ui.input', 'New one' } })
+  validate_log('rename', { { 'ui.input', 'New one' } })
 end
 
 T['get()'] = new_set()
@@ -378,7 +364,7 @@ T['get()']['works'] = function()
   end
 
   -- Should start by calling all handlers with proper arguments
-  local state = child.lua_get('_G.handlers_log[1][2]')
+  local state = child.get_log('handlers')[1][2]
   eq(state, {
     caret = 1,
     data = {},
@@ -394,10 +380,8 @@ T['get()']['works'] = function()
     },
     status = 'start',
   })
-  local handlers_log = child.lua_get('_G.handlers_log')
   -- - `key` argument of key handler is `nil` for `status="start"`
-  eq(handlers_log, { { 'key', state, nil }, { 'highlight', state }, { 'view', state } })
-  child.lua('_G.handlers_log = {}')
+  validate_log('handlers', { { 'key', state, nil }, { 'highlight', state }, { 'view', state } })
 
   -- Should indicate that input is in progress
   state.status = 'progress'
@@ -408,20 +392,20 @@ T['get()']['works'] = function()
   -- Should call all handlers in order after each key press
   type_keys('W')
 
-  handlers_log = child.lua_get('_G.handlers_log')
+  local handlers_log = child.get_log('handlers')
   eq(#handlers_log, 3)
   eq(handlers_log[1], { 'key', state, 'W' })
   state.input, state.caret = 'W', 2
   eq(handlers_log[2], { 'highlight', state })
   eq(handlers_log[3], { 'view', state })
-  child.lua('_G.handlers_log = {}')
+  clear_log('handlers')
 
   eq_state(state)
 
   -- Should finish by calling all handlers one more time
   type_keys('<CR>')
 
-  handlers_log = child.lua_get('_G.handlers_log')
+  handlers_log = child.get_log('handlers')
   eq(#handlers_log, 6)
   -- - Processing of `<CR>`
   eq(handlers_log[1], { 'key', state, '\r' })
@@ -467,10 +451,10 @@ T['get()']['stops'] = new_set({
   hooks = {
     pre_case = function()
       child.lua([[
-        _G.handlers_log, _G.key_actions = {}, {}
+        _G.key_actions = {}
         MiniInput.config.handlers.key = function(state, key)
           local status = state.errmsg == nil and state.status or { state.status, 'errmsg' }
-          table.insert(_G.handlers_log, { 'key', status, key })
+          log('handlers', { 'key', status, key })
           if _G.key_actions[key] then _G.key_actions[key](state, key) end
         end
       ]])
@@ -486,7 +470,7 @@ T['get()']['stops']['when handler sets ending status'] = function()
     type_keys(key)
     eq(get_state(), vim.NIL)
     local status = key == 'A' and 'accept' or 'cancel'
-    validate_log('handlers_log', { { 'key', 'start', nil }, { 'key', 'progress', key }, { 'key', status, nil } })
+    validate_log('handlers', { { 'key', 'start', nil }, { 'key', 'progress', key }, { 'key', status, nil } })
   end
   validate_handler_end('A')
   validate_handler_end('C')
@@ -505,20 +489,20 @@ T['get()']['stops']['when there is an error during handler execution'] = functio
   eq(child.lua_get('_G.errored_input'), vim.NIL)
   -- - Should still properly finish with extra input step with `state.errmsg`
   local ref_log = { { 'key', 'start', nil }, { 'key', 'progress', 'E' }, { 'key', { 'cancel', 'errmsg' }, nil } }
-  validate_log('handlers_log', ref_log)
+  validate_log('handlers', ref_log)
 end
 
 T['get()']['stops']['right after start'] = function()
   child.lua([[
     MiniInput.config.handlers.highlight = function(state)
-      table.insert(_G.handlers_log, { 'hl', state.status })
+      log('handlers', { 'hl', state.status })
       state.status = 'cancel'
     end
   ]])
   get()
   eq(get_state(), vim.NIL)
   local ref_log = { { 'key', 'start', nil }, { 'hl', 'start' }, { 'key', 'cancel', nil }, { 'hl', 'cancel' } }
-  validate_log('handlers_log', ref_log)
+  validate_log('handlers', ref_log)
 end
 
 T['get()']['stops']['during `init_keys`'] = function()
@@ -527,14 +511,13 @@ T['get()']['stops']['during `init_keys`'] = function()
   eq(child.lua_get('_G.input_res'), 'Init')
   eq(get_state(), vim.NIL)
   -- Should stop immediately before processing the rest of `init_keys`
-  validate_log('handlers_log', { { 'key', 'start', nil }, { 'key', 'progress', 'I' }, { 'key', 'accept', nil } })
+  validate_log('handlers', { { 'key', 'start', nil }, { 'key', 'progress', 'I' }, { 'key', 'accept', nil } })
 end
 
 T['get()']['stops']['when triggered during waiting for user input'] = function()
   child.lua([[
-    _G.handlers_log = {}
     MiniInput.config.handlers.key = function(state, key)
-      table.insert(_G.handlers_log, { 'key', state.status, key })
+      log('handlers', { 'key', state.status, key })
       if key == nil and _G.outside_stop then state.status = _G.outside_stop end
       if key ~= nil then state.input = state.input .. key end
     end
@@ -542,13 +525,13 @@ T['get()']['stops']['when triggered during waiting for user input'] = function()
 
   child.lua_notify('_G.input_res = MiniInput.get()')
   type_keys('A')
-  child.lua('_G.handlers_log = {}')
+  clear_log('handlers')
   child.lua('_G.outside_stop = "accept"; MiniInput.refresh()')
 
   eq(child.lua_get('_G.input_res'), 'A')
   eq(get_state(), vim.NIL)
   -- Should stop immediately before processing the rest of `init_keys`
-  validate_log('handlers_log', { { 'key', 'progress' }, { 'key', 'accept' } })
+  validate_log('handlers', { { 'key', 'progress' }, { 'key', 'accept' } })
 end
 
 T['get()']['stops']['always after <C-c>'] = function()
@@ -561,9 +544,8 @@ end
 T['get()']['reports first encountered error in handler'] = function()
   child.lua([[
     local has_errored = false
-    _G.key_log = {}
     MiniInput.config.handlers.key = function(state, key)
-      table.insert(_G.key_log, { state.status, state.errmsg ~= nil and 'errmsg' or nil })
+      log('key', { state.status, state.errmsg ~= nil and 'errmsg' or nil })
       if has_errored then error('Second handler error') end
       if key == 'E' then
         has_errored = true
@@ -579,7 +561,7 @@ T['get()']['reports first encountered error in handler'] = function()
     ]])
   end
   expect.error(mock_handler_error, 'First handler error')
-  validate_log('key_log', { { 'start' }, { 'progress' }, { 'cancel', 'errmsg' } })
+  validate_log('key', { { 'start' }, { 'progress' }, { 'cancel', 'errmsg' } })
 end
 
 T['get()']['resets `state.complete` when needed'] = function()
@@ -665,9 +647,8 @@ end
 T['get()']['resets `state.highlight` before every step'] = function()
   mock_tracking_default_handlers()
   child.lua([[
-    _G.highlight_log = {}
     MiniInput.config.handlers.highlight = function(state)
-      table.insert(_G.highlight_log, state.highlight == nil)
+      log('highlight', state.highlight == nil)
       local w = vim.fn.strchars(state.input)
       if w > 0 then state.highlight = { { from = w, to = w, hl = 'AA' } } end
     end
@@ -676,7 +657,7 @@ T['get()']['resets `state.highlight` before every step'] = function()
   get()
   type_keys('a', 'b', '<Left>', '<C-o>')
   eq(get_state().highlight, { { from = 2, to = 2, hl = 'AA' } })
-  validate_log('highlight_log', { true, true, true, true, true })
+  validate_log('highlight', { true, true, true, true, true })
 end
 
 T['get()']['works with language mappings'] = function()
@@ -839,19 +820,18 @@ end
 T['get()']['reacts to `VimResized`'] = function()
   -- Should refresh on resize
   child.lua([[
-    _G.handlers_log = {}
     MiniInput.config.handlers.key = function(state, key)
-      table.insert(_G.handlers_log, { 'key', key == nil and 0 or key, state.status })
+      log('handlers', { 'key', key == nil and 0 or key, state.status })
     end
-    MiniInput.config.handlers.highlight = function(state) table.insert(_G.handlers_log, { 'highlight' }) end
-    MiniInput.config.handlers.view = function(state) table.insert(_G.handlers_log, { 'view' }) end
+    MiniInput.config.handlers.highlight = function(state) log('handlers', { 'highlight' }) end
+    MiniInput.config.handlers.view = function(state) log('handlers', { 'view' }) end
   ]])
 
   get()
-  validate_log('handlers_log', { { 'key', 0, 'start' }, { 'highlight' }, { 'view' } })
+  validate_log('handlers', { { 'key', 0, 'start' }, { 'highlight' }, { 'view' } })
 
   child.o.lines = 20
-  validate_log('handlers_log', { { 'key', 0, 'progress' }, { 'highlight' }, { 'view' } })
+  validate_log('handlers', { { 'key', 0, 'progress' }, { 'highlight' }, { 'view' } })
 end
 
 T['get()']['works with non-copyable `data`'] = function()
@@ -917,15 +897,12 @@ end
 T['ui_input()'] = new_set()
 
 T['ui_input()']['works'] = function()
-  child.lua([[
-    _G.choice_log = {}
-    _G.on_choice = function(...) table.insert(_G.choice_log, { ... }) end
-  ]])
+  child.lua('_G.on_choice = _G.with_args_log(function() end, "choice")')
 
   child.lua_notify('MiniInput.ui_input(nil, _G.on_choice)')
   validate_input('', 1, 'editor')
   type_keys('x', '<CR>')
-  validate_log('choice_log', { { 'x' } })
+  validate_log('choice', { { 'x' } })
 
   child.lua_notify([[
     MiniInput.ui_input({ prompt = 'Hello?', default = 'World', completion = 'cmdline', scope = 'cursor' }, _G.on_choice)
@@ -942,10 +919,9 @@ end
 T['ui_input()']['converts `opts.highlight` to highlight handler'] = function()
   child.lua([[
     -- Global highlight handler should be respected
-    _G.highlight_log = {}
     MiniInput.config.handlers.highlight = function(state)
       if state.status == 'progress' then
-        table.insert(_G.highlight_log, { state.input, vim.deepcopy(state.highlight) })
+        log('highlight', { state.input, vim.deepcopy(state.highlight) })
       end
       if state.input == '' then return end
       state.highlight = vim.list_extend(state.highlight or {}, { { from = 1, to = 1, hl = 'Config' } })
@@ -967,14 +943,13 @@ T['ui_input()']['converts `opts.highlight` to highlight handler'] = function()
 
   child.lua_notify('MiniInput.ui_input({ default = "фячш", highlight = _G.highlight }, function() end)')
   eq(get_state().highlight, { { from = 2, to = 3, hl = 'HL' }, { from = 1, to = 1, hl = 'Config' } })
-  validate_log('highlight_log', { { 'фячш', { { from = 2, to = 3, hl = 'HL' } } } })
+  validate_log('highlight', { { 'фячш', { { from = 2, to = 3, hl = 'HL' } } } })
   type_keys('<C-c>')
 
   -- Should handle errors (including properly finishing input process)
   child.lua([[
-    _G.key_log = {}
     MiniInput.config.handlers.key = function(state)
-      table.insert(_G.key_log, { state.input, state.status, state.errmsg ~= nil and 'errmsg' or nil })
+      log('key', { state.input, state.status, state.errmsg ~= nil and 'errmsg' or nil })
     end
   ]])
 
@@ -983,7 +958,7 @@ T['ui_input()']['converts `opts.highlight` to highlight handler'] = function()
     '[^%)] %(mini%.input%) Error applying `highlight` handler.*[^%)] Bad highlight function'
   )
   -- - Should still properly finish input process
-  validate_log('key_log', { { '', 'start' }, { '', 'cancel', 'errmsg' } })
+  validate_log('key', { { '', 'start' }, { '', 'cancel', 'errmsg' } })
 end
 
 T['get_state()'] = new_set()
@@ -1122,28 +1097,27 @@ local refresh = forward_lua('MiniInput.refresh')
 
 T['refresh()']['works'] = function()
   child.lua([[
-    _G.handlers_log = {}
     local key_n = 0
     MiniInput.config.handlers.key = function(state, key)
-      table.insert(_G.handlers_log, { 'key', key == nil and 0 or key, state.status, _G.track })
+      log('handlers', { 'key', key == nil and 0 or key, state.status, _G.track })
       key_n = key_n + 1
       if key_n < 3 then return end
       state.status = 'cancel'
     end
-    MiniInput.config.handlers.highlight = function(state) table.insert(_G.handlers_log, { 'highlight' }) end
-    MiniInput.config.handlers.view = function(state) table.insert(_G.handlers_log, { 'view' }) end
+    MiniInput.config.handlers.highlight = function(state) log('handlers', { 'highlight' }) end
+    MiniInput.config.handlers.view = function(state) log('handlers', { 'view' }) end
   ]])
 
   -- Should work without active input
   expect.no_error(refresh)
 
   get()
-  validate_log('handlers_log', { { 'key', 0, 'start' }, { 'highlight' }, { 'view' } })
+  validate_log('handlers', { { 'key', 0, 'start' }, { 'highlight' }, { 'view' } })
 
   -- Should call all handlers with `key=nil`
   child.lua('_G.track = true')
   refresh()
-  validate_log('handlers_log', { { 'key', 0, 'progress', true }, { 'highlight' }, { 'view' } })
+  validate_log('handlers', { { 'key', 0, 'progress', true }, { 'highlight' }, { 'view' } })
 
   -- Should react to ending the input
   child.lua('_G.track = nil')
@@ -1154,7 +1128,7 @@ T['refresh()']['works'] = function()
     { 'key', 0, 'progress' }, { 'highlight' }, { 'view' },
     { 'key', 0, 'cancel' },   { 'highlight' }, { 'view' },
   }
-  validate_log('handlers_log', ref_log)
+  validate_log('handlers', ref_log)
 end
 
 T['gen_highlight'] = new_set()
@@ -1554,19 +1528,18 @@ T['gen_view']['floatwin()']['works with `winborder=none`'] = function()
 
   -- Should correctly compute width for maximum chunks width
   child.lua([[
-    _G.to_chunks_log = {}
     local to_chunks = function(state, max_width)
-      table.insert(_G.to_chunks_log, { state.input, max_width })
+      log('to_chunks', { state.input, max_width })
       return MiniInput.state_to_chunks(state, max_width)
     end
     MiniInput.config.handlers.view = MiniInput.gen_view.floatwin({ to_chunks = to_chunks })
   ]])
   get({ prompt = 'Truncate?' })
   type_keys('abcdefghijklmnopqrstu')
-  child.lua('_G.to_chunks_log = {}')
+  clear_log('to_chunks')
 
   type_keys('v')
-  validate_log('to_chunks_log', { { 'abcdefghijklmnopqrstuv', nil }, { 'abcdefghijklmnopqrstuv', 30 } })
+  validate_log('to_chunks', { { 'abcdefghijklmnopqrstuv', nil }, { 'abcdefghijklmnopqrstuv', 30 } })
   child.expect_screenshot()
 end
 
@@ -1593,9 +1566,8 @@ T['gen_view']['floatwin()']['respects `opts.adjust_config`'] = function()
   if child.fn.has('nvim-0.11') == 1 then child.o.winborder = 'rounded' end
 
   child.lua([[
-    _G.adjust_config_log = {}
     local adjust_config = function(state, config)
-      table.insert(_G.adjust_config_log, { state.input, config.anchor })
+      log('adjust_config', { state.input, config.anchor })
       config.border = 'double'
       config.title = state.input
       return config
@@ -1606,16 +1578,15 @@ T['gen_view']['floatwin()']['respects `opts.adjust_config`'] = function()
   get()
   type_keys('a')
   child.expect_screenshot({ ignore_cmdline = true })
-  validate_log('adjust_config_log', { { '', 'NW' }, { 'a', 'NW' } })
+  validate_log('adjust_config', { { '', 'NW' }, { 'a', 'NW' } })
 end
 
 T['gen_view']['floatwin()']['respects `opts.to_chunks`'] = function()
   child.set_size(5, 15)
 
   child.lua([[
-    _G.to_chunks_log = {}
     local to_chunks = function(state, max_width)
-      table.insert(_G.to_chunks_log, { state.input, max_width })
+      log('to_chunks', { state.input, max_width })
       return _G.chunks
     end
     MiniInput.config.handlers.view = MiniInput.gen_view.floatwin({ to_chunks = to_chunks })
@@ -1628,7 +1599,7 @@ T['gen_view']['floatwin()']['respects `opts.to_chunks`'] = function()
     type_keys('a')
     type_keys('<C-c>')
 
-    validate_log('to_chunks_log', ref_log)
+    validate_log('to_chunks', ref_log)
   end
 
   -- - Should compute chunks twice: first - for window width computation,
@@ -1838,9 +1809,8 @@ T['gen_view']['uiline()']['respects `opts.to_chunks`'] = function()
   child.set_size(5, 35)
 
   child.lua([[
-    _G.to_chunks_log = {}
     _G.to_chunks = function(state, max_width)
-      table.insert(_G.to_chunks_log, { state.input, max_width })
+      log('to_chunks', { state.input, max_width })
       return _G.chunks
     end
   ]])
@@ -1858,7 +1828,7 @@ T['gen_view']['uiline()']['respects `opts.to_chunks`'] = function()
     type_keys('a')
     type_keys('<C-c>')
 
-    validate_log('to_chunks_log', ref_log)
+    validate_log('to_chunks', ref_log)
   end
 
   -- Should correctly compute maximum width for either window or editor
@@ -2171,9 +2141,8 @@ end
 
 T['gen_view']['virtual()']['respects `opts.to_chunks`'] = function()
   child.lua([[
-    _G.to_chunks_log = {}
     _G.to_chunks = function(state, max_width)
-      table.insert(_G.to_chunks_log, { state.input, max_width })
+      log('to_chunks', { state.input, max_width })
       return _G.chunks
     end
   ]])
@@ -2191,7 +2160,7 @@ T['gen_view']['virtual()']['respects `opts.to_chunks`'] = function()
     type_keys('a')
     type_keys('<C-c>')
 
-    validate_log('to_chunks_log', ref_log)
+    validate_log('to_chunks', ref_log)
 
     -- Should not modify in place the output of `to_chunks`
     eq(child.lua_get('_G.chunks'), chunks)
@@ -2726,7 +2695,7 @@ T['default_key()']['can change input scope'] = function()
   mock_notify()
   local validate = function(scope, ref_scope)
     validate_key({ opts = { scope = scope } }, '<C-o>', { opts = { scope = ref_scope } })
-    validate_log('notify_log', { { '(mini.input) Changed scope to ' .. vim.inspect(ref_scope) } })
+    child.validate_log('notify', { { '(mini.input) Changed scope to ' .. vim.inspect(ref_scope) } })
   end
 
   validate('editor', 'project')
@@ -2743,7 +2712,7 @@ T['default_key()']['can change view style'] = function()
   local validate = function(style, ref_style)
     local state = { data = { all_styles = { 'one', 'two' }, style = style } }
     validate_key(state, '<C-s>', { data = { new_style = ref_style } })
-    validate_log('notify_log', { { '(mini.input) Changed style to ' .. vim.inspect(ref_style) } })
+    child.validate_log('notify', { { '(mini.input) Changed style to ' .. vim.inspect(ref_style) } })
   end
 
   validate('one', 'two')
@@ -2754,7 +2723,7 @@ T['default_key()']['can toggle hidden'] = function()
   mock_notify()
   local validate = function(hide)
     validate_key({ opts = { hide = hide } }, '<C-x>', { opts = { hide = not hide } })
-    validate_log('notify_log', { { '(mini.input) Input is ' .. (hide and 'not ' or '') .. 'hidden' } })
+    child.validate_log('notify', { { '(mini.input) Input is ' .. (hide and 'not ' or '') .. 'hidden' } })
   end
 
   validate(false)
@@ -3289,13 +3258,12 @@ end
 
 T['default_complete()']['works with method="custom[list],v:lua.fun"'] = function()
   child.lua([[
-    _G.complete_log = {}
     _G.custom_complete = function(...)
-      table.insert(_G.complete_log, { 'custom', ... })
+      log('complete', { 'custom', ... })
       return 'auu\navv'
     end
     _G.customlist_complete = function(...)
-      table.insert(_G.complete_log, { 'customlist', ... })
+      log('complete', { 'customlist', ... })
       return { 'auu', 'avv' }
     end
   ]])
@@ -3303,7 +3271,7 @@ T['default_complete()']['works with method="custom[list],v:lua.fun"'] = function
   local ref_changes = { complete = { base = 'a', items = { 'auu', 'avv' } } }
   validate_complete({ input = ' a' }, 'custom,v:lua.custom_complete', ref_changes)
   validate_complete({ input = ' a' }, 'customlist,v:lua.customlist_complete', ref_changes)
-  validate_log('complete_log', { { 'custom', 'a', 'a', 0 }, { 'customlist', 'a', 'a', 0 } })
+  validate_log('complete', { { 'custom', 'a', 'a', 0 }, { 'customlist', 'a', 'a', 0 } })
 end
 
 T['default_complete()']['works with file system methods'] = function()
@@ -3931,22 +3899,22 @@ T['apply_handler()'] = new_set()
 
 local mock_state_with_tracking_handlers = function(state)
   mock_state(state)
+  clear_log('handlers')
   child.lua([[
-    _G.handlers_log = {}
     _G.mock_state.opts.handlers.complete = function(state, ...)
-      table.insert(_G.handlers_log, { 'complete', ... })
+      log('handlers', { 'complete', ... })
       state.complete = { base = '', items = { 'u', 'v' } }
     end
     _G.mock_state.opts.handlers.highlight = function(state, ...)
-      table.insert(_G.handlers_log, { 'highlight', ... })
+      log('handlers', { 'highlight', ... })
       state.highlight = { { from = 1, to = 1, hl = 'AA' } }
     end
     _G.mock_state.opts.handlers.key = function(state, ...)
-      table.insert(_G.handlers_log, { 'key', ... })
+      log('handlers', { 'key', ... })
       state.data.n_key_handler = (state.data.n_key_handler or 0) + 1
     end
     _G.mock_state.opts.handlers.view = function(state, ...)
-      table.insert(_G.handlers_log, { 'view', ... })
+      log('handlers', { 'view', ... })
       state.data.n_view_handler = (state.data.n_view_handler or 0) + 1
     end
   ]])
@@ -3955,7 +3923,6 @@ end
 local mock_state_with_returning_handlers = function(state)
   mock_state(state)
   child.lua([[
-    _G.handlers_log = {}
     _G.mock_state.opts.handlers.complete = function(state, ...)
       local res = vim.deepcopy(state)
       res.complete = { base = '', items = { 'u', 'v' } }
@@ -4004,25 +3971,25 @@ T['apply_handler()']['works'] = function()
   apply_handler_to_mock_state('complete', nil)
   ref_complete.method = ''
   validate_apply({ complete = ref_complete })
-  validate_log('handlers_log', { { 'complete', '' } })
+  validate_log('handlers', { { 'complete', '' } })
 
   -- Highlight
   mock_state_with_tracking_handlers({})
   apply_handler_to_mock_state('highlight')
   validate_apply({ highlight = { { from = 1, hl = 'AA', to = 1 } } })
-  validate_log('handlers_log', { { 'highlight' } })
+  validate_log('handlers', { { 'highlight' } })
 
   -- Key
   mock_state_with_tracking_handlers({})
   apply_handler_to_mock_state('key', 'a')
   validate_apply({ data = { n_key_handler = 1 } })
-  validate_log('handlers_log', { { 'key', 'a' } })
+  validate_log('handlers', { { 'key', 'a' } })
 
   -- View
   mock_state_with_tracking_handlers({})
   apply_handler_to_mock_state('view')
   validate_apply({ data = { n_view_handler = 1 } })
-  validate_log('handlers_log', { { 'view' } })
+  validate_log('handlers', { { 'view' } })
 end
 
 T['apply_handler()']['works when handler returns new state'] = function()
@@ -4049,22 +4016,22 @@ T['apply_handler()']['respects hidden input'] = function()
   mock_state_with_tracking_handlers({ opts = { hide = true } })
   apply_handler_to_mock_state('complete', 'history')
   validate_apply({})
-  validate_log('handlers_log', {})
+  validate_log('handlers', {})
 
   mock_state_with_tracking_handlers({ opts = { hide = true } })
   apply_handler_to_mock_state('highlight')
   validate_apply({})
-  validate_log('handlers_log', {})
+  validate_log('handlers', {})
 
   mock_state_with_tracking_handlers({ opts = { hide = true } })
   apply_handler_to_mock_state('key', 'a')
   validate_apply({ data = { n_key_handler = 1 } })
-  validate_log('handlers_log', { { 'key', 'a' } })
+  validate_log('handlers', { { 'key', 'a' } })
 
   mock_state_with_tracking_handlers({ opts = { hide = true } })
   apply_handler_to_mock_state('view')
   validate_apply({ data = { n_view_handler = 1 } })
-  validate_log('handlers_log', { { 'view' } })
+  validate_log('handlers', { { 'view' } })
 end
 
 T['apply_handler()']['handles bad handler application'] = function()
@@ -4087,7 +4054,7 @@ T['apply_handler()']['works during input key query process'] = function()
     local handlers = _G.mock_state.opts.handlers
 
     handlers.complete = function(state, method)
-      table.insert(_G.handlers_log, { 'complete', method })
+      log('handlers', { 'complete', method })
       if method == 'history' then state.complete = { base = '', items = { 'u', 'v' } } end
       if method == 'error' then
         state.complete = nil
@@ -4100,22 +4067,21 @@ T['apply_handler()']['works during input key query process'] = function()
         local method = key == ' ' and 'history' or 'error'
         state = MiniInput.apply_handler(state, 'complete', method)
       end
-      table.insert(_G.handlers_log, { 'key', key, state.status, state.complete })
+      log('handlers', { 'key', key, state.status, state.complete })
       return state
     end
 
     MiniInput.get({ handlers = handlers })
   ]])
-  child.lua('_G.handlers_log = {}')
+  clear_log('handlers')
 
   -- Should apply proper complete handler when requested inside key handler
   type_keys(' ')
   local ref_complete = { base = '', items = { 'u', 'v' }, id = 0, method = 'history' }
   local ref_key_entry = { 'key', ' ', 'progress', ref_complete }
-  validate_log('handlers_log', { { 'complete', 'history' }, ref_key_entry, { 'highlight' }, { 'view' } })
+  validate_log('handlers', { { 'complete', 'history' }, ref_key_entry, { 'highlight' }, { 'view' } })
 
   -- Should finish current step execution and trigger input finishing step
-  child.lua('_G.apply_handler_log = {}')
   type_keys('e')
   --stylua: ignore
   local ref_handlers_log = {
@@ -4126,7 +4092,7 @@ T['apply_handler()']['works during input key query process'] = function()
     { 'key', vim.NIL, 'cancel', nil }, { 'highlight' }, { 'view' },
 
   }
-  validate_log('handlers_log', ref_handlers_log)
+  validate_log('handlers', ref_handlers_log)
   validate_no_input()
 end
 

@@ -20,6 +20,7 @@ local set_cursor = function(...) return child.set_cursor(...) end
 local get_cursor = function(...) return child.get_cursor(...) end
 local edit = function(x) child.cmd('edit ' .. x) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 
 local get_filetype = function(buf_id)
@@ -333,7 +334,7 @@ end
 T['log_clear()'] = new_set()
 
 T['log_clear()']['works'] = function()
-  child.lua('_G.notify_log = {}; vim.notify = function(...) table.insert(_G.notify_log, { ... }) end')
+  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('_G.small_time = ' .. vim.inspect(small_time))
   local log = child.lua([[
     MiniMisc.log_add('desc 1', 1)
@@ -350,7 +351,7 @@ T['log_clear()']['works'] = function()
   -- Should restart start value for timestamps
   eq(log[1].timestamp < small_time, true)
 
-  eq(child.lua_get('_G.notify_log'), { { '(mini.misc) Cleared log' } })
+  validate_log('notify', { { '(mini.misc) Cleared log' } })
 end
 
 local validate_put = {
@@ -457,18 +458,14 @@ end
 T['safely()'] = new_set({
   hooks = {
     pre_case = function()
-      -- Create a log to track execution
-      child.lua('_G.log = {}')
-
       -- Mock `vim.notify()`
       child.lua([[
-        _G.notify_log = {}
         local inverse_levels = {}
         for k, v in pairs(vim.log.levels) do
           inverse_levels[v] = k
         end
         vim.notify = function(msg, lvl, opts)
-          table.insert(_G.notify_log, { msg, inverse_levels[lvl], opts })
+          log('notify', { msg, inverse_levels[lvl], opts })
         end
       ]])
     end,
@@ -481,7 +478,7 @@ local safely = function(when, f_string)
 end
 
 local validate_notify_log = function(ref_log)
-  local log = child.lua_get('_G.notify_log')
+  local log = child.get_log('notify')
   eq(#log, #ref_log)
   for i = 1, #log do
     -- Validate notification message by pattern matching
@@ -490,12 +487,7 @@ local validate_notify_log = function(ref_log)
     eq(log[i][3], ref_log[i][3])
   end
 
-  child.lua('_G.notify_log = {}')
-end
-
-local validate_log = function(ref_log)
-  eq(child.lua_get('_G.log'), ref_log)
-  child.lua('_G.log = {}')
+  child.clear_log('notify')
 end
 
 -- Helper for populating functions that use `safely` to test proper traceback
@@ -505,7 +497,7 @@ local populate_nested_funs = function(safely_when)
     _G.inner_fun = function(arg) error('My custom error') end
     _G.outer_fun = function()
       MiniMisc.safely(_G.safely_when, function(...)
-        table.insert(_G.log, { _G.safely_when, ... }); _G.inner_fun()
+        log('safely', { _G.safely_when, ... }); _G.inner_fun()
       end)
     end
   ]])
@@ -515,43 +507,43 @@ T['safely()']['works with "now"'] = function()
   populate_nested_funs('now')
   child.lua([[
     _G.outer_fun()
-    table.insert(_G.log, 'Should be still executed')
+    log('safely', 'Should be still executed')
   ]])
 
   -- Should execute, report error as a warning with useful traceback
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
 
   -- Should not block next code
-  validate_log({ { 'now' }, 'Should be still executed' })
+  validate_log('safely', { { 'now' }, 'Should be still executed' })
 end
 
 T['safely()']['works with "later"'] = function()
   populate_nested_funs('later')
   child.lua([[
     _G.outer_fun()
-    table.insert(_G.log, 'Should be executed first')
+    log('safely', 'Should be executed first')
   ]])
 
   sleep(micro_time)
 
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
-  validate_log({ 'Should be executed first', { 'later' } })
+  validate_log('safely', { 'Should be executed first', { 'later' } })
 end
 
 T['safely()']['clears "later" queue between different event loops'] = function()
   child.lua([[
-    _G.f = function() table.insert(_G.log, 'later') end
+    _G.f = function() log('safely', 'later') end
     MiniMisc.safely('later', _G.f)
-    _G.immediate_log = vim.deepcopy(_G.log)
+    _G.immediate_log = get_log('safely')
   ]])
   eq(child.lua_get('_G.immediate_log'), {})
   sleep(micro_time)
-  validate_log({ 'later' })
+  validate_log('safely', { 'later' })
 
   child.lua('MiniMisc.safely("later", _G.f)')
   sleep(2 * micro_time)
   -- If it did not clear the queue, it would have been 2 new elements
-  validate_log({ 'later' })
+  validate_log('safely', { 'later' })
 end
 
 T['safely()']['works with "delay"'] = function()
@@ -563,7 +555,7 @@ T['safely()']['works with "delay"'] = function()
   validate_notify_log({})
   sleep(2 * small_time)
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
-  validate_log({ { 'delay:' .. delay } })
+  validate_log('safely', { { 'delay:' .. delay } })
 end
 
 T['safely()']['works with "event" without patterns'] = function()
@@ -574,17 +566,16 @@ T['safely()']['works with "event" without patterns'] = function()
   -- Should execute exactly once on whichever event triggers first
   type_keys('i')
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
-  validate_log({ { 'event:InsertEnter,CmdlineEnter' } })
+  validate_log('safely', { { 'event:InsertEnter,CmdlineEnter' } })
 
   type_keys('<Esc>', ':')
   validate_notify_log({})
 
   -- Should not block triggering other events (even nested) inside callback
   child.lua([[
-    _G.log = {}
-    vim.cmd('au BufEnter * lua table.insert(_G.log, "BufEnter")')
-    vim.cmd('au FileType * lua table.insert(_G.log, vim.bo.filetype)')
-    vim.cmd('au User Test lua table.insert(_G.log, "Test")')
+    vim.cmd('au BufEnter * lua log("events", "BufEnter")')
+    vim.cmd('au FileType * lua log("events", vim.bo.filetype)')
+    vim.cmd('au User Test lua log("events", "Test")')
     MiniMisc.safely('event:BufEnter', function()
       vim.bo.filetype = 'my-filetype'
       vim.api.nvim_exec_autocmds('User', { pattern = 'Test' })
@@ -594,9 +585,8 @@ T['safely()']['works with "event" without patterns'] = function()
     end)
   ]])
   local buf_id = child.api.nvim_create_buf(false, true)
-  validate_log({})
   child.api.nvim_set_current_buf(buf_id)
-  validate_log({ 'BufEnter', 'my-filetype', 'Test', 'BufEnter' })
+  validate_log('events', { 'BufEnter', 'my-filetype', 'Test', 'BufEnter' })
 end
 
 T['safely()']['works with "event" with patterns'] = function()
@@ -611,28 +601,28 @@ T['safely()']['works with "event" with patterns'] = function()
   setup(when_cmdline)
   type_keys(':')
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
-  validate_log({ { when_cmdline } })
+  validate_log('safely', { { when_cmdline } })
   type_keys('<Esc>')
   validate_notify_log({})
-  validate_log({})
+  validate_log('safely', {})
 
   setup(when_cmdline)
   type_keys('/')
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
-  validate_log({ { when_cmdline } })
+  validate_log('safely', { { when_cmdline } })
   type_keys('<Esc>')
   validate_notify_log({})
-  validate_log({})
+  validate_log('safely', {})
 
   -- Order of events in `when` should not matter
   local when_cmdline_2 = 'event:CmdlineLeave,CmdlineEnter~/,:'
   setup(when_cmdline_2)
   type_keys(':')
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
-  validate_log({ { when_cmdline_2 } })
+  validate_log('safely', { { when_cmdline_2 } })
   type_keys('<Esc>')
   validate_notify_log({})
-  validate_log({})
+  validate_log('safely', {})
 end
 
 T['safely()']['works with "filetype"'] = function()
@@ -650,11 +640,11 @@ T['safely()']['works with "filetype"'] = function()
 
   child.bo.filetype = 'aaa'
   validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
-  validate_log({ { 'filetype:aaa,bbb' } })
+  validate_log('safely', { { 'filetype:aaa,bbb' } })
 
   child.bo.filetype = 'bbb'
   validate_notify_log({})
-  validate_log({})
+  validate_log('safely', {})
 end
 
 T['safely()']['with "filetype" redetects filetype'] = function()
@@ -775,31 +765,31 @@ T['safely()']['can be nested'] = function()
   child.lua('_G.delay = ' .. delay)
   child.lua([[
     MiniMisc.safely('now', function()
-      table.insert(_G.log, 'now 1')
+      log('safely', 'now 1')
 
-      MiniMisc.safely('delay:' .. _G.delay, function() table.insert(_G.log, 'delay 1') end)
-      MiniMisc.safely('event:User~Test', function() table.insert(_G.log, 'event 1') end)
-      MiniMisc.safely('filetype:aaa', function() table.insert(_G.log, 'filetype 1') end)
+      MiniMisc.safely('delay:' .. _G.delay, function() log('safely', 'delay 1') end)
+      MiniMisc.safely('event:User~Test', function() log('safely', 'event 1') end)
+      MiniMisc.safely('filetype:aaa', function() log('safely', 'filetype 1') end)
 
       MiniMisc.safely('now', function()
         vim.api.nvim_exec_autocmds('User', { pattern = 'Test' })
-        table.insert(_G.log, 'now 2')
+        log('safely', 'now 2')
       end)
 
       MiniMisc.safely('later', function()
-        table.insert(_G.log, 'later 1')
+        log('safely', 'later 1')
 
         MiniMisc.safely('later', function()
-          table.insert(_G.log, 'later 2')
+          log('safely', 'later 2')
           vim.bo.filetype = 'aaa'
         end)
-        MiniMisc.safely('now', function() table.insert(_G.log, 'now 3') end)
+        MiniMisc.safely('now', function() log('safely', 'now 3') end)
       end)
     end)
   ]])
 
   sleep(delay + small_time)
-  validate_log({ 'now 1', 'event 1', 'now 2', 'later 1', 'now 3', 'later 2', 'filetype 1', 'delay 1' })
+  validate_log('safely', { 'now 1', 'event 1', 'now 2', 'later 1', 'now 3', 'later 2', 'filetype 1', 'delay 1' })
 end
 
 T['safely()']['validates input'] = function()
@@ -907,10 +897,9 @@ T['setup_auto_root()']['works only for current buffer'] = function()
   setup_auto_root()
   init_mock_git('file')
 
-  child.lua('_G.log = {}')
   child.lua('_G.path_1 = ' .. vim.inspect(test_file_makefile))
   child.lua('_G.path_2 = ' .. vim.inspect(test_file_git))
-  child.cmd('autocmd DirChanged * lua table.insert(_G.log, vim.fn.getcwd())')
+  child.cmd('autocmd DirChanged * lua log("test", vim.fn.getcwd())')
 
   child.lua([[
     vim.cmd('edit ' .. vim.fn.fnameescape(_G.path_1))
@@ -918,7 +907,7 @@ T['setup_auto_root()']['works only for current buffer'] = function()
     vim.cmd('edit ' .. vim.fn.fnameescape(_G.path_2))
     vim.api.nvim_buf_delete(buf_id_1, { force = true })
   ]])
-  local log = vim.tbl_map(child.fs.normalize, child.lua_get('_G.log'))
+  local log = vim.tbl_map(child.fs.normalize, child.get_log('test'))
   eq(log, { git_repo_path })
   eq(child.cmd_capture('messages'), '')
 end
@@ -1041,8 +1030,7 @@ T['setup_termbg_sync()'] = new_set({
     pre_case = function()
       child.lua([[
         -- Mock `io.stdout:write` used to send control sequences to terminal emulator
-        _G.log = {}
-        io.stdout = { write = function(self, ...) table.insert(_G.log, { ... }) end }
+        io.stdout = { write = function(self, ...) log('stdout', { ... }) end }
 
         -- Mock attached UI
         vim.api.nvim_list_uis = function() return { { stdout_tty = true } } end
@@ -1062,27 +1050,22 @@ T['setup_termbg_sync()']['works'] = new_set(
   { parametrize = { { '\027]11;rgb:1111/2626/2d2d' }, { { sequence = '\027]11;rgb:1111/2626/2d2d' } } } },
   {
     test = function(response_data)
-      local eq_log = function(ref_log)
-        eq(child.lua_get('_G.log'), ref_log)
-        child.lua('_G.log = {}')
-      end
-
       child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
       child.lua('MiniMisc.setup_termbg_sync()')
 
       -- Should first ask if terminal emulator supports the feature
-      eq_log({ { '\027]11;?\007' } })
+      validate_log('stdout', { { '\027]11;?\007' } })
 
       -- Mock typical response assuming '#11262d' as background color
       child.api.nvim_exec_autocmds('TermResponse', { data = response_data })
 
       -- Should sync immediately
-      eq_log({ { '\027]11;#dddddd\007' } })
+      validate_log('stdout', { { '\027]11;#dddddd\007' } })
 
       -- Should sync on appropriate events
       local validate_event = function(event, log_entry)
         child.api.nvim_exec_autocmds(event, {})
-        eq_log({ { log_entry } })
+        validate_log('stdout', { { log_entry } })
       end
       validate_event('VimResume', '\027]11;#dddddd\007')
       validate_event('ColorScheme', '\027]11;#dddddd\007')
@@ -1096,18 +1079,16 @@ T['setup_termbg_sync()']['can be called multiple times'] = function()
   child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
   child.lua('MiniMisc.setup_termbg_sync()')
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:1111/2626/2d2d' })
-  eq(child.lua_get('_G.log'), { { '\027]11;?\a' }, { '\027]11;#dddddd\a' } })
-  child.lua('_G.log = {}')
+  validate_log('stdout', { { '\027]11;?\a' }, { '\027]11;#dddddd\a' } })
 
   -- If called second time, the terminal background color is already synced
   child.lua('MiniMisc.setup_termbg_sync()')
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:dddd/dddd/dddd' })
-  eq(child.lua_get('_G.log'), { { '\027]11;?\a' }, { '\027]11;#dddddd\a' } })
-  child.lua('_G.log = {}')
+  validate_log('stdout', { { '\027]11;?\a' }, { '\027]11;#dddddd\a' } })
 
   -- Should reset to the color from the very first call
   child.api.nvim_exec_autocmds('VimLeavePre', {})
-  eq(child.lua_get('_G.log'), { { '\027]111\027\\' } })
+  validate_log('stdout', { { '\027]111\027\\' } })
 end
 
 T['setup_termbg_sync()']['does nothing if there is no proper stdout'] = function()
@@ -1127,7 +1108,7 @@ T['setup_termbg_sync()']['does nothing if there is no proper stdout'] = function
 end
 
 T['setup_termbg_sync()']['handles no response from terminal emulator'] = function()
-  child.lua('_G.notify_log = {}; vim.notify = function(...) table.insert(_G.notify_log, { ... }) end')
+  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('MiniMisc.setup_termbg_sync()')
   validate_termbg_augroup(true)
 
@@ -1140,22 +1121,22 @@ T['setup_termbg_sync()']['handles no response from terminal emulator'] = functio
     '(mini.misc) `setup_termbg_sync()` did not get proper response from terminal emulator',
     child.lua_get('vim.log.levels.WARN'),
   }
-  eq(child.lua_get('_G.notify_log'), { ref_notify })
+  validate_log('notify', { ref_notify })
 end
 
 T['setup_termbg_sync()']['handles bad response from terminal emulator'] = function()
-  child.lua('_G.notify_log = {}; vim.notify = function(...) table.insert(_G.notify_log, { ... }) end')
+  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('MiniMisc.setup_termbg_sync()')
 
   -- Should not delete augroup/autocommand or show notification yet, because
   -- proper response might comer later
   child.api.nvim_exec_autocmds('TermResponse', { data = 'something-bad' })
   validate_termbg_augroup(true)
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 
   child.api.nvim_exec_autocmds('TermResponse', { data = 'other-bad' })
   validate_termbg_augroup(true)
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 
   -- After timeout delay it should cleanup and show all bad responses
   child.uv.sleep(no_term_response_delay + small_time)
@@ -1165,11 +1146,11 @@ T['setup_termbg_sync()']['handles bad response from terminal emulator'] = functi
       .. ' only these: { "something-bad", "other-bad" }',
     child.lua_get('vim.log.levels.WARN'),
   }
-  eq(child.lua_get('_G.notify_log'), { ref_notify })
+  validate_log('notify', { ref_notify })
 end
 
 T['setup_termbg_sync()']['handles parallel unrelated `TermResponse` events'] = function()
-  child.lua('_G.notify_log = {}; vim.notify = function(...) table.insert(_G.notify_log, { ... }) end')
+  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('MiniMisc.setup_termbg_sync()')
 
   local validate_n_termresponse = function(ref_n)
@@ -1180,7 +1161,7 @@ T['setup_termbg_sync()']['handles parallel unrelated `TermResponse` events'] = f
   child.api.nvim_exec_autocmds('TermResponse', { data = 'something-bad' })
   validate_termbg_augroup(true)
   validate_n_termresponse(1)
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 
   -- After receiving proper response should immediately stop waiting for it and
   -- set up proper `termbg` autocommands
@@ -1190,7 +1171,7 @@ T['setup_termbg_sync()']['handles parallel unrelated `TermResponse` events'] = f
   validate_termbg_augroup(true)
   validate_n_termresponse(0)
   eq(#child.api.nvim_get_autocmds({ group = 'MiniMiscTermbgSync' }) > 0, true)
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 end
 
 T['setup_termbg_sync()']['handles different color formats'] = function()
@@ -1201,12 +1182,11 @@ T['setup_termbg_sync()']['handles different color formats'] = function()
     child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;' .. term_response_color })
 
     -- Should reset on exit
-    child.lua('_G.log = {}')
+    child.clear_log('stdout')
     child.api.nvim_exec_autocmds('VimLeavePre', {})
-    eq(child.lua_get('_G.log'), { { '\027]111\027\\' } })
+    validate_log('stdout', { { '\027]111\027\\' } })
 
     -- Clean up
-    child.lua('_G.log = {}')
     child.api.nvim_create_augroup('MiniMiscTermbgSync', { clear = true })
   end
 
@@ -1227,26 +1207,25 @@ T['setup_termbg_sync()']['handles transparent `Normal` background'] = function()
   child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
   child.lua('MiniMisc.setup_termbg_sync()')
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:1111/2626/2d2d' })
-  child.lua('_G.log = {}')
+  child.clear_log('stdout')
 
   -- When syncing with "transparent" `Normal`, should restore the original
   -- terminal background
   child.cmd('hi Normal guifg=#222222 guibg=NONE')
   child.api.nvim_exec_autocmds('ColorScheme', {})
-  eq(child.lua_get('_G.log'), { { '\027]111\027\\' } })
+  validate_log('stdout', { { '\027]111\027\\' } })
 end
 
 T['setup_termbg_sync()']['respects `opts.explicit_reset`'] = function()
   child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
   child.lua('MiniMisc.setup_termbg_sync({ explicit_reset = true })')
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:1111/2626/2d2d' })
-  child.lua('_G.log = {}')
+  child.clear_log('stdout')
 
   -- Should still sync on appropriate events
   local validate_event = function(event, log_entry)
     child.api.nvim_exec_autocmds(event, {})
-    eq(child.lua_get('_G.log'), { { log_entry } })
-    child.lua('_G.log = {}')
+    validate_log('stdout', { { log_entry } })
   end
   validate_event('VimResume', '\027]11;#dddddd\007')
   validate_event('ColorScheme', '\027]11;#dddddd\007')
@@ -1257,7 +1236,7 @@ T['setup_termbg_sync()']['respects `opts.explicit_reset`'] = function()
   -- Should reset with explicit bg color on transparent `Normal` background
   child.cmd('hi Normal guifg=#222222 guibg=NONE')
   child.api.nvim_exec_autocmds('ColorScheme', {})
-  eq(child.lua_get('_G.log'), { { '\027]11;#11262d\a' } })
+  validate_log('stdout', { { '\027]11;#11262d\a' } })
 end
 
 local restore_cursor_test_file = make_path(dir_misc_path, 'restore-cursor.lua')

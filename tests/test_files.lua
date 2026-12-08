@@ -12,6 +12,8 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
@@ -189,10 +191,7 @@ local T = new_set({
       load_module()
 
       -- Mock `vim.notify()`
-      child.lua([[
-        _G.notify_log = {}
-        vim.notify = function(...) table.insert(_G.notify_log, { ... }) end
-      ]])
+      child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
 
       -- Make more robust screenshots
       child.o.laststatus = 0
@@ -772,25 +771,19 @@ T['open()']['`content.prefix` is called only on visible part of preview'] = func
   child.lua([[
     MiniFiles.config.windows.preview = true
 
-    _G.log = {}
     MiniFiles.config.content.prefix = function(fs_entry)
-      table.insert(_G.log, fs_entry.name)
+      log('prefix', fs_entry.name)
       return '-', 'Comment'
     end
 
-    _G.scandir_log = {}
-    fs_scandir_orig = vim.uv.fs_scandir
-    vim.uv.fs_scandir = function(path)
-      table.insert(_G.scandir_log, path)
-      return fs_scandir_orig(path)
-    end
+    vim.uv.fs_scandir = _G.with_args_log(vim.uv.fs_scandir, 'scandir')
   ]])
 
-  local validate_log = function(ref)
-    local computed_prefix = child.lua_get('_G.log')
+  local validate_prefix_log = function(ref_prefix_log)
+    local computed_prefix = child.get_log('prefix')
     table.sort(computed_prefix)
-    eq(computed_prefix, ref)
-    child.lua('_G.log = {}')
+    eq(computed_prefix, ref_prefix_log)
+    clear_log('prefix')
   end
 
   local children = { 'dir/', 'dir/subdir/' }
@@ -802,27 +795,27 @@ T['open()']['`content.prefix` is called only on visible part of preview'] = func
   open(temp_dir .. '/dir')
   -- Prefix should be computed only for entries that might be visible (first
   -- vim.o.cmdheight)
-  validate_log({ 'file-1', 'file-2', 'file-3', 'file-4', 'file-5', 'subdir' })
+  validate_prefix_log({ 'file-1', 'file-2', 'file-3', 'file-4', 'file-5', 'subdir' })
 
   -- Prefix should be recomputed for all entries *only* if the path is focused
   go_out()
-  validate_log({ 'dir' })
+  validate_prefix_log({ 'dir' })
 
   go_in()
-  validate_log({})
+  validate_prefix_log({})
 
   -- - Synchronization should also not force recomputation on **all** entries
   type_keys('o', 'new-file', '<Esc>', 'k')
   mock_confirm(1)
   child.lua('MiniFiles.synchronize()')
-  validate_log({ 'dir', 'file-1', 'file-2', 'file-3', 'file-4', 'file-5', 'new-file', 'subdir' })
+  validate_prefix_log({ 'dir', 'file-1', 'file-2', 'file-3', 'file-4', 'file-5', 'new-file', 'subdir' })
 
-  child.lua('_G.scandir_log = {}')
+  clear_log('scandir')
   go_in()
   -- - Only focus should result into prefix recomputation on all entries
-  validate_log({ 'file-1', 'file-2', 'file-3', 'file-4', 'file-5', 'file-6' })
+  validate_prefix_log({ 'file-1', 'file-2', 'file-3', 'file-4', 'file-5', 'file-6' })
   -- - Should also not result in additional disk read
-  eq(child.lua_get('_G.scandir_log'), {})
+  validate_log('scandir', {})
 end
 
 T['open()']['respects `content.sort`'] = function()
@@ -1037,27 +1030,26 @@ T['open()']['does not track lost focus during `vim.ui.select()`'] = function()
   child.lua([[
     require('mini.pick').setup()
 
-    _G.log = {}
     vim.ui.select = function(items, opts, on_choice)
       -- Check that exactly this `vim.ui.select` function is called
-      table.insert(_G.log, 'vim.ui.select is called')
+      log('select', 'vim.ui.select is called')
       return MiniPick.ui_select(items, opts, on_choice)
     end
   ]])
 
   local ui_select = function()
-    child.lua_notify('vim.ui.select({ "a", "b" }, {}, function(item) table.insert(_G.log, vim.inspect(item)) end)')
+    child.lua_notify('vim.ui.select({ "a", "b" }, {}, function(item) log("select", vim.inspect(item)) end)')
   end
 
   open(test_dir_path)
   ui_select()
   sleep(track_lost_focus_delay + small_time)
   child.expect_screenshot()
-  eq(child.lua_get('_G.log'), { 'vim.ui.select is called' })
+  validate_log('select', { 'vim.ui.select is called' })
 
   type_keys('<CR>')
   child.expect_screenshot()
-  eq(child.lua_get('_G.log'), { 'vim.ui.select is called', '"a"' })
+  validate_log('select', { '"a"' })
 
   -- Should be possible to do several times
   open(test_dir_path)
@@ -1070,21 +1062,20 @@ T['open()']['does not track lost focus during `vim.ui.select()`'] = function()
 
   -- Should have no side effects after closing
   close()
-  child.lua('_G.log = {}')
+  clear_log('select')
   ui_select()
   eq(child.lua_get('MiniPick.is_picker_active()'), true)
   type_keys('<CR>')
-  eq(child.lua_get('_G.log'), { 'vim.ui.select is called', '"a"' })
+  validate_log('select', { 'vim.ui.select is called', '"a"' })
 end
 
 T['open()']['does not track lost focus during `vim.ui.input()`'] = function()
   child.lua([[
     -- Custom implementation of `vim.ui.input()`.
     -- TODO: Replace with 'mini.input' after it is a thing
-    _G.log = {}
     vim.ui.input = function(opts, on_confirm)
       -- Check that exactly this `vim.ui.input` function is called
-      table.insert(_G.log, 'vim.ui.input is called')
+      log('input', 'vim.ui.input is called')
 
       local buf_id = vim.api.nvim_create_buf(false, true)
       local win_opts = { relative = 'editor', row = vim.o.lines - 2, col = 0, height = 1, width = 10 }
@@ -1109,18 +1100,18 @@ T['open()']['does not track lost focus during `vim.ui.input()`'] = function()
   ]])
 
   local ui_input = function()
-    child.lua_notify('vim.ui.input({ prompt = "Hello?" }, function(inp) table.insert(_G.log, vim.inspect(inp)) end)')
+    child.lua_notify('vim.ui.input({ prompt = "Hello?" }, function(inp) log("input", vim.inspect(inp)) end)')
   end
 
   open(test_dir_path)
   ui_input()
   sleep(track_lost_focus_delay + small_time)
   child.expect_screenshot()
-  eq(child.lua_get('_G.log'), { 'vim.ui.input is called' })
+  validate_log('input', { 'vim.ui.input is called' })
 
   type_keys('World!', '<CR>')
   child.expect_screenshot()
-  eq(child.lua_get('_G.log'), { 'vim.ui.input is called', '"World!"' })
+  validate_log('input', { '"World!"' })
 
   -- Should be possible to do several times
   open(test_dir_path)
@@ -1133,11 +1124,11 @@ T['open()']['does not track lost focus during `vim.ui.input()`'] = function()
 
   -- Should have no side effects after closing
   close()
-  child.lua('_G.log = {}')
+  clear_log('input')
   ui_input()
   eq(child.fn.mode(), 'i')
   type_keys('<CR>')
-  eq(child.lua_get('_G.log'), { 'vim.ui.input is called', '""' })
+  validate_log('input', { 'vim.ui.input is called', '""' })
 end
 
 T['open()']['can display entries with newline character'] = function()
@@ -1670,12 +1661,12 @@ end
 T['go_in()']['works when no explorer is opened'] = function() expect.no_error(go_in) end
 
 T['go_in()']['warns about paths not present on disk'] = function()
-  local validate_log = function(msg_pattern)
-    local notify_log = child.lua_get('_G.notify_log')
+  local validate_notify_log = function(msg_pattern)
+    local notify_log = child.get_log('notify')
     eq(#notify_log, 1)
     expect.match(notify_log[1][1], msg_pattern)
     eq(notify_log[1][2], child.lua_get('vim.log.levels.WARN'))
-    child.lua('_G.notify_log = {}')
+    child.clear_log('notify')
   end
 
   open(test_dir_path)
@@ -1683,7 +1674,7 @@ T['go_in()']['warns about paths not present on disk'] = function()
   -- Modified line without synchronization
   type_keys('O', 'new-file', '<Esc>')
   go_in()
-  validate_log('Line "new%-file".*Did you modify without synchronization%?')
+  validate_notify_log('Line "new%-file".*Did you modify without synchronization%?')
 
   -- Entry which doesn't exist on disk
   child.lua([[
@@ -1696,12 +1687,12 @@ T['go_in()']['warns about paths not present on disk'] = function()
   ]])
   type_keys('j')
   go_in()
-  validate_log('Path .* is not present on disk%.$')
+  validate_notify_log('Path .* is not present on disk%.$')
 
   -- Entry with possibly miscreated symlink
   child.lua('vim.fn.resolve = function() return "miscreated-symlink" end')
   go_in()
-  validate_log('Path.*is not present on disk.*miscreated symlink %(resolved to miscreated%-symlink%)')
+  validate_notify_log('Path.*is not present on disk.*miscreated symlink %(resolved to miscreated%-symlink%)')
 end
 
 T['go_out()'] = new_set()
@@ -3041,11 +3032,10 @@ T['Preview']['does not highlight big files'] = function()
 end
 
 T['Preview']['does not trigger unnecessary events'] = function()
-  child.lua('_G.log = {}')
-  child.cmd('au BufEnter,BufLeave * lua table.insert(_G.log, "unnecessary")')
+  child.cmd('au BufEnter,BufLeave * lua log("test", "unnecessary")')
 
   open(test_dir_path)
-  child.lua('_G.log = {}')
+  clear_log('test')
 
   type_keys('j')
   eq(#get_visible_paths(), 2)
@@ -3056,13 +3046,13 @@ T['Preview']['does not trigger unnecessary events'] = function()
   eq(get_fs_entry().fs_type, 'file')
 
   -- Should not trigger buffer-related events when only moving up-down
-  eq(child.lua_get('#_G.log'), 0)
+  eq(child.get_n_log('test'), 0)
 
   -- But should still trigger when changing windows/buffers
   type_keys('gg')
   go_in()
   eq(#get_visible_paths(), 3)
-  eq(child.lua_get('#_G.log') > 0, true)
+  eq(child.get_n_log('test') > 0, true)
 end
 
 T['Preview']['is not removed when going out'] = function()
@@ -3483,10 +3473,6 @@ T['Mappings']['`go_out_plus` supports <count>'] = function()
 end
 
 T['Mappings']['`mark_goto` works'] = function()
-  local validate_log = function(ref_log)
-    eq(child.lua_get('_G.notify_log'), ref_log)
-    child.lua('_G.notify_log = {}')
-  end
   local warn_level = child.lua_get('vim.log.levels.WARN')
 
   local path = full_path(test_dir_path)
@@ -3498,24 +3484,24 @@ T['Mappings']['`mark_goto` works'] = function()
   type_keys("'", 'a')
   eq(get_branch(), { mark_path })
   -- - Should show no notifications
-  validate_log({})
+  validate_log('notify', {})
 
   -- Warns about not existing bookmark id
   go_out()
   local ref_branch = get_branch()
   type_keys("'", 'x')
   eq(get_branch(), ref_branch)
-  validate_log({ { '(mini.files) No bookmark with id "x"', warn_level } })
+  validate_log('notify', { { '(mini.files) No bookmark with id "x"', warn_level } })
 
   -- Does nothing (silently) after `<Esc>` or `<C-c>`
   type_keys("'", '<Esc>')
   eq(get_branch(), ref_branch)
-  validate_log({})
+  validate_log('notify', {})
   -- - <C-c> should stop even if it doesn't make `getcharstr` error
   child.cmd('nnoremap <C-c> <C-\\><C-n>')
   type_keys("'", '<C-c>')
   eq(get_branch(), ref_branch)
-  validate_log({})
+  validate_log('notify', {})
 
   close()
 
@@ -3558,10 +3544,6 @@ T['Mappings']["`mark_goto` automatically sets `'` bookmark"] = function()
 end
 
 T['Mappings']['`mark_goto` works with special paths'] = function()
-  local validate_log = function(ref_log)
-    eq(child.lua_get('_G.notify_log'), ref_log)
-    child.lua('_G.notify_log = {}')
-  end
   local warn_level = child.lua_get('vim.log.levels.WARN')
   local cwd = normalize_path(child.fn.getcwd())
 
@@ -3578,7 +3560,7 @@ T['Mappings']['`mark_goto` works with special paths'] = function()
   set_bookmark('~', '~')
   type_keys("'", '~')
   expect.no_equality(get_branch(), { full_path(path_rel) })
-  validate_log({})
+  validate_log('notify', {})
 
   -- Function paths
   child.lua([[MiniFiles.set_bookmark('b', vim.fn.getcwd)]])
@@ -3589,14 +3571,14 @@ T['Mappings']['`mark_goto` works with special paths'] = function()
   child.lua([[MiniFiles.set_bookmark('c', function() return vim.fn.getcwd() .. '/not-present' end)]])
   type_keys("'", 'c')
   eq(get_branch(), { cwd })
-  validate_log({ { '(mini.files) Bookmark path should be a valid path to directory', warn_level } })
+  validate_log('notify', { { '(mini.files) Bookmark path should be a valid path to directory', warn_level } })
 
   -- Not directory path
   child.lua('_G.file_path = ' .. vim.inspect(full_path(test_file_path)))
   child.lua([[MiniFiles.set_bookmark('d', function() return _G.file_path end)]])
   type_keys("'", 'd')
   eq(get_branch(), { cwd })
-  validate_log({ { '(mini.files) Bookmark path should be a valid path to directory', warn_level } })
+  validate_log('notify', { { '(mini.files) Bookmark path should be a valid path to directory', warn_level } })
 end
 
 T['Mappings']['`mark_set` works'] = function()
@@ -3610,7 +3592,7 @@ T['Mappings']['`mark_set` works'] = function()
 
   -- - Should show notification
   local info_level = child.lua_get('vim.log.levels.INFO')
-  eq(child.lua_get('_G.notify_log'), { { '(mini.files) Bookmark "a" is set', info_level } })
+  validate_log('notify', { { '(mini.files) Bookmark "a" is set', info_level } })
 
   -- Does nothing after `<Esc>` or `<C-c>`
   type_keys('m', '<Esc>')
@@ -3841,7 +3823,7 @@ T['File manipulation']['create does not override existing entry'] = function()
     { '(mini.files) Can not create ' .. file_path .. '. Target path already exists.', warn_level },
     { '(mini.files) Can not create ' .. temp_dir .. '/dir/. Target path already exists.', warn_level },
   }
-  eq(child.lua_get('_G.notify_log'), ref_log)
+  validate_log('notify', ref_log)
 end
 
 T['File manipulation']['creates files in nested directories'] = function()
@@ -4051,7 +4033,7 @@ T['File manipulation']['rename does not override existing entry'] = function()
     { '(mini.files) Can not move or rename ' .. temp_dir .. '/dir. Target path already exists.', warn_level },
     { '(mini.files) Can not move or rename ' .. temp_dir .. '/file. Target path already exists.', warn_level },
   }
-  eq(child.lua_get('_G.notify_log'), ref_log)
+  validate_log('notify', ref_log)
 end
 
 T['File manipulation']['rename file renames opened buffers'] = function()
@@ -4243,7 +4225,7 @@ T['File manipulation']['move does not override existing entry'] = function()
     { '(mini.files) Can not move or rename ' .. temp_dir .. '/dir. Target path already exists.', warn_level },
     { '(mini.files) Can not move or rename ' .. temp_dir .. '/file. Target path already exists.', warn_level },
   }
-  eq(child.lua_get('_G.notify_log'), ref_log)
+  validate_log('notify', ref_log)
 end
 
 T['File manipulation']['handles move directory inside itself'] = function()
@@ -4543,7 +4525,7 @@ T['File manipulation']['copy does not override existing entry'] = function()
     { '(mini.files) Can not copy ' .. temp_dir .. '/dir. Target path already exists.', warn_level },
     { '(mini.files) Can not copy ' .. temp_dir .. '/file. Target path already exists.', warn_level },
   }
-  eq(child.lua_get('_G.notify_log'), ref_log)
+  validate_log('notify', ref_log)
 end
 
 T['File manipulation']['can copy directory inside itself'] = function()
@@ -6448,17 +6430,14 @@ end
 
 T['Default explorer']['handles close without opening file'] = function()
   child.lua([[
-    _G.log = {}
-    vim.api.nvim_create_autocmd('BufWinEnter', {
-      callback = function(data) table.insert(_G.log, data.buf) end,
-    })
+    vim.api.nvim_create_autocmd('BufWinEnter', { callback = function(data) log('test', data.buf) end })
   ]])
 
   local validate = function()
     local buf_name = child.api.nvim_buf_get_name(0)
     child.cmd('edit ' .. test_dir_path)
     eq(is_explorer_active(), true)
-    child.lua('_G.log = {}')
+    clear_log('test')
     close()
     eq(is_explorer_active(), false)
     eq(child.api.nvim_buf_get_name(0), buf_name)
@@ -6466,7 +6445,7 @@ T['Default explorer']['handles close without opening file'] = function()
 
     -- Expect `BufWinEnter` on the buffer replacing "directory buffer"
     -- This is needed for 'mini.clue' to attach
-    eq(child.lua_get('_G.log'), { child.api.nvim_get_current_buf() })
+    validate_log('test', { child.api.nvim_get_current_buf() })
   end
 
   -- Should delete "directory buffer" if there is no alternative buffer

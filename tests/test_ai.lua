@@ -1935,19 +1935,17 @@ T['Textobject']['does not trigger extra `ModeChanged` events'] = function()
   end]])
   child.lua('MiniAi.config.custom_textobjects = { g = _G.line }')
 
-  child.lua('_G.log = {}')
-  child.cmd('au ModeChanged * lua table.insert(_G.log, { vim.v.event.old_mode, vim.v.event.new_mode })')
+  child.cmd('au ModeChanged * lua log("events", { vim.v.event.old_mode, vim.v.event.new_mode })')
 
   local validate = function(mode_key, ai_keys, ref_log)
     set_lines({ '(<aa>)' })
     set_cursor(1, 1)
 
     type_keys(mode_key)
-    child.lua('_G.log = {}')
+    child.clear_log('events')
     type_keys(ai_keys)
-    eq(child.lua_get('_G.log'), ref_log)
+    child.validate_log('events', ref_log)
 
-    child.lua('_G.log = {}')
     child.ensure_normal_mode()
   end
 

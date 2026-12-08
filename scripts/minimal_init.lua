@@ -28,3 +28,30 @@ vim.cmd('au FileType lua set foldmethod=manual')
 --   `child.setup` in 'helpers.lua':
 --   `child.api.nvim_ui_attach(child.o.columns, child.o.lines, { rgb=true })`
 vim.o.termguicolors = true
+
+-- Create unified log helpers to for testing from inside the child process
+local safe_deepcopy = function(x)
+  local ok, copy = pcall(vim.deepcopy, x)
+  return ok and copy or x
+end
+
+_G.log = function(log_name, x)
+  if _G._logs == nil then _G._logs = {} end
+  if _G._logs[log_name] == nil then _G._logs[log_name] = {} end
+  table.insert(_G._logs[log_name], safe_deepcopy(x))
+end
+
+_G.get_log = function(log_name) return safe_deepcopy((_G._logs or {})[log_name] or {}) end
+_G.get_n_log = function(log_name) return #((_G._logs or {})[log_name] or {}) end
+
+_G.clear_log = function(log_name)
+  if _G._logs == nil then _G._logs = {} end
+  _G._logs[log_name] = {}
+end
+
+_G.with_args_log = function(f, log_name)
+  return function(...)
+    _G.log(log_name, { ... })
+    return f(...)
+  end
+end

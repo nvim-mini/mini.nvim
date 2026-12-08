@@ -1,6 +1,5 @@
-_G.process_log = {}
-
 local n_pid, n_stdout = 0, 0
+clear_log('process')
 local new_process = function(pid)
   return {
     pid = pid,
@@ -9,14 +8,14 @@ local new_process = function(pid)
     is_active = function(process) return process._is_active_indicator end,
     kill = function(process)
       process._is_active_indicator = false
-      table.insert(_G.process_log, 'Process ' .. pid .. ' was killed.')
+      log('process', 'Process ' .. pid .. ' was killed.')
     end,
 
     _is_closing_indicator = false,
     is_closing = function(process) return process._is_closing_indicator end,
     close = function(process)
       process._is_closing_indicator = true
-      table.insert(_G.process_log, 'Process ' .. pid .. ' was closed.')
+      log('process', 'Process ' .. pid .. ' was closed.')
     end,
   }
 end
@@ -43,7 +42,7 @@ vim.uv.new_pipe = function()
         if type(x) == 'string' then callback(nil, x) end
       end
 
-      table.insert(_G.process_log, 'Stdout ' .. cur_stdout_id .. ' finished reading.')
+      log('process', 'Stdout ' .. cur_stdout_id .. ' finished reading.')
       stream._is_active_indicator = false
       callback(nil, nil)
 
@@ -51,23 +50,23 @@ vim.uv.new_pipe = function()
     end,
     read_stop = function(stream)
       stream._is_active_indicator = false
-      table.insert(_G.process_log, 'Stdout ' .. cur_stdout_id .. ' was stopped.')
+      log('process', 'Stdout ' .. cur_stdout_id .. ' was stopped.')
     end,
 
     _is_closing_indicator = false,
     is_closing = function(stream) return stream._is_closing_indicator end,
     close = function(stream)
       stream._is_closing_indicator = true
-      table.insert(_G.process_log, 'Stdout ' .. cur_stdout_id .. ' was closed.')
+      log('process', 'Stdout ' .. cur_stdout_id .. ' was closed.')
     end,
   }
 end
 
-_G.spawn_log = {}
+clear_log('spawn')
 vim.uv.spawn = function(path, options, on_exit)
   local options_without_callables = vim.deepcopy(options)
   options_without_callables.stdio = nil
-  table.insert(_G.spawn_log, { executable = path, options = options_without_callables })
+  log('spawn', { executable = path, options = options_without_callables })
 
   if _G.spawn_error then return nil, _G.spawn_error end
 

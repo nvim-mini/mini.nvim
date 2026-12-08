@@ -988,7 +988,7 @@ local restart = function(vimrc, restart_cmd)
   if cmd_after_restart == nil then error('Could not detect restart "after" command') end
 
   -- Mock `vim.notify` to test notification
-  local mock_notify_cmd = 'lua _G.notify_log={}; vim.notify=function(...) table.insert(_G.notify_log, {...}) end'
+  local mock_notify_cmd = 'lua vim.notify = function(...) log("notify", { ... }) end'
   local args = { '-u', vimrc or 'scripts/minimal_init.lua', '-c', mock_notify_cmd, '-c', cmd_after_restart }
   child.restart(args)
 end
@@ -1010,7 +1010,7 @@ local setup_cur_session = function()
     eq(child.get_lines(), lines_expected)
     eq(child.get_cursor(), { 2, 2 })
     eq(vim.fs.normalize(child.v.this_session), vim.fs.normalize(ref_this_session))
-    eq(child.lua_get('_G.notify_log'), { { '(mini.sessions) Restarted' } })
+    child.validate_log('notify', { { '(mini.sessions) Restarted' } })
     eq(child.b.changedtick < big_changedtick, true)
     eq(child.o.termguicolors, true)
   end
@@ -1222,7 +1222,7 @@ T['Autoreading sessions']['works'] = function()
   child.restart({ '-u', 'tests/dir-sessions/init-files/autoread.lua' })
   validate_session_loaded('local/Session.vim')
   local ref_events = vim.fn.has('nvim-0.12') == 1 and { 'SessionLoadPre', 'SessionLoadPost' } or { 'SessionLoadPost' }
-  eq(child.lua_get('_G.event_log'), ref_events)
+  child.validate_log('events', ref_events)
 end
 
 T['Autoreading sessions']['does not autoread if Neovim started to show something'] = function()

@@ -11,6 +11,9 @@ local unload_module = function() child.mini_unload('pick') end
 local set_cursor = function(...) return child.set_cursor(...) end
 local get_cursor = function(...) return child.get_cursor(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local get_log = function(...) return child.get_log(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
@@ -140,7 +143,6 @@ end
 
 local make_event_log = function()
   child.lua([[
-  _G.event_log = {}
   _G.track_event = function()
     local buf_id = MiniPick.get_picker_state().buffers.main
     local entry
@@ -149,7 +151,7 @@ local make_event_log = function()
     else
       entry = #vim.api.nvim_buf_get_lines(buf_id, 0, -1, false)
     end
-    table.insert(_G.event_log, entry)
+    log('events', entry)
   end]])
 end
 
@@ -176,20 +178,6 @@ end
 local mock_stdout_feed = function(feed) child.lua('_G.stdout_data_feed = ' .. vim.inspect(feed)) end
 
 local mock_cli_return = function(items) mock_stdout_feed({ table.concat(items, '\n') }) end
-
-local get_spawn_log = function() return child.lua_get('_G.spawn_log') end
-
-local clear_spawn_log = function() child.lua('_G.spawn_log = {}') end
-
-local validate_spawn_log = function(ref, index)
-  local present = get_spawn_log()
-  if type(index) == 'number' then present = present[index] end
-  eq(present, ref)
-end
-
-local get_process_log = function() return child.lua_get('_G.process_log') end
-
-local clear_process_log = function() child.lua('_G.process_log = {}') end
 
 -- Data =======================================================================
 local test_items = { 'a_b_c', 'abc', 'a_b_b', 'c_a_a', 'b_c_c' }
@@ -407,10 +395,8 @@ end
 T['setup()']['adjusts `vim.paste`'] = function()
   child.setup()
   child.lua([[
-    _G.paste_log = {}
-    vim.paste = function(lines, phase) table.insert(_G.paste_log, { lines, phase }) end
-    _G.notify_log = {}
-    vim.notify = function(...) table.insert(_G.notify_log, { ... }) end
+    vim.paste = function(lines, phase) log('paste', { lines, phase }) end
+    vim.notify = _G.with_args_log(function() end, "notify")
   ]])
 
   load_module()
@@ -422,21 +408,21 @@ T['setup()']['adjusts `vim.paste`'] = function()
   eq(get_picker_query(), { 'u', 'a', 'b', 'c', 'v' })
   eq(get_picker_state().caret, 5)
   eq(get_picker_matches().all, { 'uabcv' })
-  eq(child.lua_get('_G.paste_log'), {})
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('paste', {})
+  validate_log('notify', {})
 
   -- Streaming paste is not supported and should do nothing with active input
   child.api.nvim_paste('Not supported', false, 1)
   eq(get_picker_query(), { 'u', 'a', 'b', 'c', 'v' })
   eq(get_picker_state().caret, 5)
-  eq(child.lua_get('_G.paste_log'), {})
+  validate_log('paste', {})
   local notify_msg = '(mini.pick) There is no streaming paste support. Use `mappings.paste` with "*" or "+" register.'
-  eq(child.lua_get('_G.notify_log'), { { notify_msg, child.lua_get('vim.log.levels.WARN') } })
+  validate_log('notify', { { notify_msg, child.lua_get('vim.log.levels.WARN') } })
 
   -- Should still work as expected outside of active input
   stop()
   child.api.nvim_paste('Should work', false, -1)
-  eq(child.lua_get('paste_log'), { { { 'Should work' }, -1 } })
+  validate_log('paste', { { { 'Should work' }, -1 } })
 end
 
 -- This set mostly contains general function testing which doesn't fit into
@@ -553,10 +539,9 @@ T['start()']['forwards error during user input'] = function()
 
   -- This seems like the only way to test actually throwing an error
   child.lua_notify([[
-    _G.error_log = {}
     local error_orig = error
     error = function(msg)
-      table.insert(_G.error_log, { msg, MiniPick.is_picker_active() })
+      log('error', { msg, MiniPick.is_picker_active() })
       error_orig(msg)
     end
   ]])
@@ -572,14 +557,14 @@ T['start()']['forwards error during user input'] = function()
     eq(is_picker_active(), false)
 
     -- Should show expected error with the last one after stopping a picker
-    local error_log = child.lua_get('_G.error_log')
+    local error_log = get_log('error')
     local n = #error_log
     eq(n > 1, true)
     for i = 1, n do
       expect.match(error_log[i][1], error_pattern)
       eq(error_log[i][2], i ~= n)
     end
-    child.lua('_G.error_log = {}')
+    clear_log('error')
 
     -- - Should return nothing in case of an error
     eq(child.lua_get('_G.item'), vim.NIL)
@@ -602,10 +587,10 @@ T['start()']['forwards error during user input'] = function()
   eq(child.lua_get('_G.item'), 'a')
 
   -- Should not treat <C-c> as error
-  child.lua('_G.error_log = {}')
+  clear_log('error')
   start_with_items({ 'a' })
   type_keys('<C-c>')
-  eq(child.lua_get('_G.error_log'), {})
+  validate_log('error', {})
 end
 
 T['start()']['validates `opts`'] = function()
@@ -955,8 +940,7 @@ end
 
 T['start()']['warns about duplicating mappings'] = function()
   child.lua_notify([[
-    _G.log = {}
-    vim.notify = function(...) table.insert(_G.log, { ... }) end
+    vim.notify = _G.with_args_log(function() end, 'notify')
     MiniPick.start({
       source = { 'a' },
       -- This is duplicating among themselves (since <C-i> and <Tab> are the
@@ -982,7 +966,7 @@ T['start()']['warns about duplicating mappings'] = function()
     eq(out[2], child.lua_get('vim.log.levels.WARN'))
   end
 
-  local log = child.lua_get('_G.log')
+  local log = get_log('notify')
   eq(#log, 2)
   validate_notif(log[1])
   validate_notif(log[2])
@@ -1097,7 +1081,7 @@ T['start()']['triggers `MiniPickStart` User event'] = function()
   start_with_items(test_items)
 
   -- User event should be triggered when all elements are usually set
-  eq(child.lua_get('_G.event_log'), { #test_items })
+  validate_log('events', { #test_items })
 end
 
 T['start()']['can be called in non-Normal modes'] = function()
@@ -1174,7 +1158,7 @@ T['stop()']['triggers `MiniPickStop` User event'] = function()
   start_with_items(test_items)
   stop()
   -- User event should be triggered while buffer is still valid
-  eq(child.lua_get('_G.event_log'), { #test_items })
+  validate_log('events', { #test_items })
 end
 
 T['refresh()'] = new_set()
@@ -1243,10 +1227,9 @@ T['default_match()']['does not block query update'] = function()
     end
 
     -- Track usage of `set_picker_match_inds`
-    _G.log = {}
     local set_picker_match_inds_orig = MiniPick.set_picker_match_inds
     MiniPick.set_picker_match_inds = function(match_inds)
-      table.insert(_G.log, #match_inds)
+      log('match_inds', #match_inds)
       return set_picker_match_inds(match_inds)
     end
 
@@ -1263,13 +1246,13 @@ T['default_match()']['does not block query update'] = function()
   -- goal is for each key press to stop active matching and start a new one.
   -- This test is not ideal, but is the best attempt at testing this.
   type_keys('abc')
-  eq(child.lua_get('_G.log'), { 3, 0 })
+  validate_log('match_inds', { 3, 0 })
 
   -- Should work for both fuzzy and exact matching
   type_keys('<C-u>')
-  child.lua('_G.log = {}')
+  clear_log('match_inds')
   type_keys("'abc")
-  eq(child.lua_get('_G.log'), { 3, 0 })
+  validate_log('match_inds', { 3, 0 })
 end
 
 T['default_match()']['works without active picker'] = function()
@@ -2743,8 +2726,7 @@ T['ui_select()']['calls `on_choice` with the exact item'] = function()
 end
 
 T['ui_select()']['works with currently active picker'] = function()
-  child.lua('_G.log = {}')
-  local on_choice_str = 'function(...) table.insert(_G.log, { ... }) end'
+  local on_choice_str = 'function(...) log("on_choice", { ... }) end'
 
   ui_select({ -1, -2 }, { prompt = 'One' }, on_choice_str)
   ui_select({ -3, -4 }, { prompt = 'Two' }, on_choice_str)
@@ -2759,7 +2741,7 @@ T['ui_select()']['works with currently active picker'] = function()
 
   sleep(small_time)
   eq(is_picker_active(), false)
-  eq(child.lua_get('_G.log'), { { -1, 1 }, {}, { -6, 2 } })
+  validate_log('on_choice', { { -1, 1 }, {}, { -6, 2 } })
 end
 
 T['ui_select()']['respects `opts.prompt` and `opts.kind`'] = function()
@@ -2883,12 +2865,12 @@ T['builtin.files()']['correctly chooses default tool'] = function()
     mock_fn_executable(executables)
     mock_cli_return({ real_file('b.txt') })
     builtin_files()
-    if ref_tool ~= 'fallback' then eq(child.lua_get('_G.spawn_log[1].executable'), ref_tool) end
+    if ref_tool ~= 'fallback' then eq(get_log('spawn')[1].executable, ref_tool) end
     validate_picker_option('source.name', string.format('Files (%s)', ref_tool))
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate({ 'rg', 'fd', 'git' }, 'rg')
@@ -2902,7 +2884,7 @@ T['builtin.files()']['respects `local_opts.tool`'] = function()
     mock_fn_executable({ tool })
     mock_cli_return({})
     builtin_files({ tool = tool })
-    local spawn_data = child.lua_get('_G.spawn_log[1]')
+    local spawn_data = get_log('spawn')[1]
     eq(spawn_data.executable, tool)
 
     -- Tool should be called with proper arguments
@@ -2910,7 +2892,7 @@ T['builtin.files()']['respects `local_opts.tool`'] = function()
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('rg', { '--files' })
@@ -2953,7 +2935,7 @@ T['builtin.files()']['respects `opts.source.cwd` for cli spawn'] = function()
   builtin_files({}, { source = { cwd = test_dir } })
 
   validate_picker_source_cwd(test_dir_absolute)
-  eq(get_spawn_log()[1].options.cwd, test_dir_absolute)
+  eq(get_log('spawn')[1].options.cwd, test_dir_absolute)
 end
 
 T['builtin.grep()'] = new_set({ hooks = { pre_case = mock_spawn } })
@@ -2988,12 +2970,12 @@ T['builtin.grep()']['correctly chooses default tool'] = function()
     mock_fn_executable(executables)
     mock_cli_return({ real_file('b.txt') .. '\0003\0003\000b' })
     builtin_grep({ pattern = 'b' })
-    if ref_tool ~= 'fallback' then eq(child.lua_get('_G.spawn_log[1].executable'), ref_tool) end
+    if ref_tool ~= 'fallback' then eq(get_log('spawn')[1].executable, ref_tool) end
     validate_picker_option('source.name', string.format('Grep (%s regex)', ref_tool))
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate({ 'rg', 'git' }, 'rg')
@@ -3016,7 +2998,7 @@ T['builtin.grep()']['respects `local_opts.tool`'] = new_set({ parametrize = { { 
       builtin_grep({ tool = tool, pattern = pattern })
       type_keys(keys)
 
-      local spawn_data = child.lua_get('_G.spawn_log[1]')
+      local spawn_data = get_log('spawn')[1]
       eq(spawn_data.executable, tool)
 
       -- Tool should be called with proper arguments
@@ -3024,7 +3006,7 @@ T['builtin.grep()']['respects `local_opts.tool`'] = new_set({ parametrize = { { 
 
       -- Cleanup
       type_keys('<C-c>')
-      clear_spawn_log()
+      clear_log('spawn')
     end
 
     validate('rg', { '--column', '--line-number', '--no-heading', '--', 'test' })
@@ -3036,7 +3018,7 @@ T['builtin.grep()']['respects `local_opts.pattern`'] = function()
   mock_fn_executable({ 'rg' })
   mock_cli_return({})
   builtin_grep({ tool = 'rg', pattern = 'abc' })
-  local spawn_log = get_spawn_log()
+  local spawn_log = get_log('spawn')
   eq(#spawn_log, 1)
   local args = spawn_log[1].options.args
   eq(vim.list_slice(args, #args - 4), { '--color=never', '--no-fixed-strings', '--case-sensitive', '--', 'abc' })
@@ -3047,7 +3029,7 @@ T['builtin.grep()']['respects `local_opts.method`'] = function()
   mock_cli_return({})
   builtin_grep({ tool = 'rg', pattern = 'abc', method = 'plain' })
   validate_picker_option('source.name', 'Grep (rg plain)')
-  local spawn_log = get_spawn_log()
+  local spawn_log = get_log('spawn')
   eq(#spawn_log, 1)
   local args = spawn_log[1].options.args
   eq(vim.list_slice(args, #args - 3), { '--fixed-strings', '--case-sensitive', '--', 'abc' })
@@ -3061,7 +3043,7 @@ T['builtin.grep()']['can cancel user input'] = function()
     builtin_grep({ tool = 'rg' })
     type_keys(keys)
     eq(is_picker_active(), false)
-    eq(get_spawn_log(), {})
+    validate_log('spawn', {})
   end
 
   validate('<C-c>')
@@ -3072,11 +3054,11 @@ T['builtin.grep()']['respects `local_opts.globs`'] = function()
   local validate = function(tool, last_args)
     mock_fn_executable({ tool })
     mock_cli_return({})
-    clear_spawn_log()
+    clear_log('spawn')
     builtin_grep({ tool = tool, pattern = 'abc', globs = { '*.lua', 'lua/**' } })
 
     -- Should actually use glob patterns
-    local args = get_spawn_log()[1].options.args
+    local args = get_log('spawn')[1].options.args
     eq(vim.list_slice(args, #args - #last_args + 1), last_args)
 
     -- Should show glob patterns in picker's name
@@ -3084,14 +3066,14 @@ T['builtin.grep()']['respects `local_opts.globs`'] = function()
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('rg', { '--glob', '*.lua', '--glob', 'lua/**', '--case-sensitive', '--', 'abc' })
   validate('git', { '-e', 'abc', '--', '*.lua', 'lua/**' })
 
   -- Should preserve if called as `builtin.resume()`
-  clear_spawn_log()
+  clear_log('spawn')
 
   mock_cli_return({})
   child.lua_notify('MiniPick.builtin.resume()')
@@ -3141,7 +3123,7 @@ T['builtin.grep()']["respects 'ignorecase'/'smartcase'"] = function()
     mock_cli_return({})
     builtin_grep({ pattern = 'b', tool = tool })
 
-    local args = child.lua_get('_G.spawn_log[1].options.args')
+    local args = get_log('spawn')[1].options.args
 
     validate_contains_all(args, { ref_case_arg })
 
@@ -3152,7 +3134,7 @@ T['builtin.grep()']["respects 'ignorecase'/'smartcase'"] = function()
     end
 
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('rg', '--case-sensitive', { '--ignore-case', '--smart-case' })
@@ -3183,7 +3165,7 @@ T['builtin.grep()']['respects `opts.source.cwd` for cli spawn'] = function()
   builtin_grep({ pattern = 'b' }, { source = { cwd = test_dir } })
 
   validate_picker_source_cwd(test_dir_absolute)
-  eq(get_spawn_log()[1].options.cwd, test_dir_absolute)
+  eq(get_log('spawn')[1].options.cwd, test_dir_absolute)
 end
 
 T['builtin.grep()']['can have empty string pattern interactively'] = function()
@@ -3192,7 +3174,7 @@ T['builtin.grep()']['can have empty string pattern interactively'] = function()
   builtin_grep({ tool = 'rg' })
   type_keys('<CR>')
 
-  local args = child.lua_get('_G.spawn_log[1]').options.args
+  local args = get_log('spawn')[1].options.args
   eq({ args[#args - 1], args[#args] }, { '--', '' })
 end
 
@@ -3207,7 +3189,7 @@ T['builtin.grep()']["works with 'mini.input'"] = function()
   validate_miniinput('(mini.pick) Grep pattern', 'editor', 'file', 'ab')
   type_keys('<CR>')
 
-  local args = child.lua_get('_G.spawn_log[1]').options.args
+  local args = get_log('spawn')[1].options.args
   eq({ args[#args - 1], args[#args] }, { '--', 'ab' })
 end
 
@@ -3216,7 +3198,7 @@ T['builtin.grep_live()'] = new_set({ hooks = { pre_case = mock_spawn } })
 local builtin_grep_live = forward_lua_notify('MiniPick.builtin.grep_live')
 
 local validate_last_grep_pattern = function(pattern)
-  local log = get_spawn_log()
+  local log = get_log('spawn')
   local spawn_args = log[#log].options.args
   eq({ spawn_args[#spawn_args - 1], spawn_args[#spawn_args] }, { '--', pattern })
 end
@@ -3260,17 +3242,17 @@ T['builtin.grep_live()']['always shows no items for empty query'] = function()
   mock_cli_return(items)
   builtin_grep_live()
   eq(get_picker_items(), {})
-  eq(#get_spawn_log(), 0)
+  eq(child.get_n_log('spawn'), 0)
 
   mock_cli_return(items)
   type_keys('b')
   eq(get_picker_items(), items)
-  eq(#get_spawn_log(), 1)
+  eq(child.get_n_log('spawn'), 1)
 
   mock_cli_return({ items[1] })
   type_keys('<C-u>')
   eq(get_picker_items(), {})
-  eq(#get_spawn_log(), 1)
+  eq(child.get_n_log('spawn'), 1)
 end
 
 T['builtin.grep_live()']['fully stops grep process on every non-empty query update'] = function()
@@ -3278,24 +3260,22 @@ T['builtin.grep_live()']['fully stops grep process on every non-empty query upda
   local items = { real_file('a.lua') .. '\0003\0003\000a', real_file('b.txt') .. '\0001\0001\000b' }
 
   builtin_grep_live()
-  eq(get_process_log(), {})
+  validate_log('process', {})
 
   mock_cli_return(items)
   type_keys('b')
   -- - No process to kill before making query non-empty
   --stylua: ignore
-  eq(get_process_log(), { 'Stdout Stdout_1 finished reading.', 'Stdout Stdout_1 was closed.', 'Process Pid_1 was closed.' })
-  clear_process_log()
+  validate_log('process', { 'Stdout Stdout_1 finished reading.', 'Stdout Stdout_1 was closed.', 'Process Pid_1 was closed.' })
 
   mock_cli_return({ items[2] })
   type_keys('y')
   --stylua: ignore
   local ref_log = { 'Process Pid_1 was killed.', 'Stdout Stdout_2 finished reading.', 'Stdout Stdout_2 was closed.', 'Process Pid_2 was closed.' }
-  eq(get_process_log(), ref_log)
-  clear_process_log()
+  validate_log('process', ref_log)
 
   type_keys('<C-u>')
-  eq(get_process_log(), { 'Process Pid_2 was killed.' })
+  validate_log('process', { 'Process Pid_2 was killed.' })
 end
 
 T['builtin.grep_live()']['works with programmatic query update'] = function()
@@ -3316,12 +3296,12 @@ T['builtin.grep_live()']['correctly chooses default tool'] = function()
     mock_cli_return({ real_file('b.txt') .. '\0003\0003\000b' })
     builtin_grep_live()
     type_keys('b')
-    eq(child.lua_get('_G.spawn_log[1].executable'), ref_tool)
+    eq(get_log('spawn')[1].executable, ref_tool)
     validate_picker_option('source.name', string.format('Grep live (%s regex)', ref_tool))
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   -- Needs executable non-fallback "grep" tool
@@ -3339,7 +3319,7 @@ T['builtin.grep_live()']['respects `local_opts.tool`'] = function()
     builtin_grep_live({ tool = tool })
     type_keys('b')
 
-    local spawn_data = child.lua_get('_G.spawn_log[1]')
+    local spawn_data = get_log('spawn')[1]
     eq(spawn_data.executable, tool)
 
     -- Tool should be called with proper arguments
@@ -3347,7 +3327,7 @@ T['builtin.grep_live()']['respects `local_opts.tool`'] = function()
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   --stylua: ignore
@@ -3371,12 +3351,12 @@ T['builtin.grep_live()']['respects `local_opts.globs`'] = function()
   local validate = function(tool, last_args)
     mock_fn_executable({ tool })
     mock_cli_return({})
-    clear_spawn_log()
+    clear_log('spawn')
     builtin_grep_live({ tool = tool, globs = { '*.lua', 'lua/**' } })
     type_keys('a')
 
     -- Should actually use glob patterns
-    local args = get_spawn_log()[1].options.args
+    local args = get_log('spawn')[1].options.args
     eq(vim.list_slice(args, #args - #last_args + 1), last_args)
 
     -- Should show glob patterns in picker's name
@@ -3384,19 +3364,19 @@ T['builtin.grep_live()']['respects `local_opts.globs`'] = function()
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('rg', { '--glob', '*.lua', '--glob', 'lua/**', '--case-sensitive', '--', 'a' })
   validate('git', { '-e', 'a', '--', '*.lua', 'lua/**' })
 
   -- Should preserve if called as `builtin.resume()`
-  clear_spawn_log()
+  clear_log('spawn')
 
   child.lua_notify('MiniPick.builtin.resume()')
   mock_cli_return({})
   type_keys('b')
-  local args = get_spawn_log()[1].options.args
+  local args = get_log('spawn')[1].options.args
   eq(vim.list_slice(args, #args - 4), { '-e', 'ab', '--', '*.lua', 'lua/**' })
   validate_picker_option('source.name', 'Grep live (git regex | *.lua, lua/**)')
 end
@@ -3414,7 +3394,7 @@ T['builtin.grep_live()']['has custom "add glob" mapping'] = function()
 
   mock_cli_return({})
   type_keys('a')
-  local args = get_spawn_log()[1].options.args
+  local args = get_log('spawn')[1].options.args
   eq(vim.list_slice(args, #args - 4), { '--glob', '*.lua', '--case-sensitive', '--', 'a' })
 end
 
@@ -3443,7 +3423,7 @@ T['builtin.grep_live()']["'add glob' mapping works with 'mini.input'"] = functio
 
   mock_cli_return({})
   type_keys('a')
-  local args = get_spawn_log()[1].options.args
+  local args = get_log('spawn')[1].options.args
   eq(vim.list_slice(args, #args - 4), { '--glob', '*.lua', '--case-sensitive', '--', 'a' })
   stop()
 
@@ -3464,12 +3444,12 @@ T['builtin.grep_live()']['respects `local_opts.method`'] = function()
   local validate = function(tool, last_args)
     mock_fn_executable({ tool })
     mock_cli_return({})
-    clear_spawn_log()
+    clear_log('spawn')
     builtin_grep_live({ tool = tool, method = 'plain' })
     type_keys('a')
 
     -- Should actually use glob patterns
-    local args = get_spawn_log()[1].options.args
+    local args = get_log('spawn')[1].options.args
     eq(vim.list_slice(args, #args - #last_args + 1), last_args)
 
     -- Should show glob patterns in picker's name
@@ -3477,19 +3457,19 @@ T['builtin.grep_live()']['respects `local_opts.method`'] = function()
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('rg', { '--fixed-strings', '--case-sensitive', '--', 'a' })
   validate('git', { '--fixed-strings', '-e', 'a', '--' })
 
   -- Should preserve if called as `builtin.resume()`
-  clear_spawn_log()
+  clear_log('spawn')
 
   child.lua_notify('MiniPick.builtin.resume()')
   mock_cli_return({})
   type_keys('b')
-  local args = get_spawn_log()[1].options.args
+  local args = get_log('spawn')[1].options.args
   eq(vim.list_slice(args, #args - 3), { '--fixed-strings', '-e', 'ab', '--' })
   validate_picker_option('source.name', 'Grep live (git plain)')
 end
@@ -3506,7 +3486,7 @@ T['builtin.grep_live()']['has custom "switch method" mapping'] = function()
 
   mock_cli_return({})
   type_keys('a')
-  local args = get_spawn_log()[1].options.args
+  local args = get_log('spawn')[1].options.args
   eq(vim.list_slice(args, #args - 3), { '--fixed-strings', '--case-sensitive', '--', 'a' })
 end
 
@@ -3529,7 +3509,7 @@ T['builtin.grep_live()']["respects 'ignorecase'/'smartcase'"] = function()
     builtin_grep_live({ tool = tool })
     type_keys('b')
 
-    local args = child.lua_get('_G.spawn_log[1].options.args')
+    local args = get_log('spawn')[1].options.args
 
     validate_contains_all(args, { ref_case_arg })
 
@@ -3540,7 +3520,7 @@ T['builtin.grep_live()']["respects 'ignorecase'/'smartcase'"] = function()
     end
 
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   validate('rg', '--case-sensitive', { '--ignore-case', '--smart-case' })
@@ -3576,7 +3556,7 @@ T['builtin.grep_live()']['respects `opts.source.cwd` for cli spawn'] = function(
   type_keys('b')
 
   validate_picker_source_cwd(test_dir_absolute)
-  eq(get_spawn_log()[1].options.cwd, test_dir_absolute)
+  eq(get_log('spawn')[1].options.cwd, test_dir_absolute)
 end
 
 T['builtin.help()'] = new_set({
@@ -3828,7 +3808,7 @@ T['builtin.cli()']['works with missing command'] = function()
 
   eq(is_picker_active(), false)
   eq(child.lua_get('_G.cli_item'), vim.NIL)
-  eq(get_process_log(), {})
+  validate_log('process', {})
 end
 
 T['builtin.cli()']['respects `local_opts.postprocess`'] = function()
@@ -3844,7 +3824,7 @@ T['builtin.cli()']['respects `local_opts.spawn_opts`'] = function()
   builtin_cli({ command = { 'echo', 'aa\nbb' }, spawn_opts = { env = { AAA = 'xxx' } } })
   local ref_options = { args = { 'aa\nbb' }, cwd = child.fn.getcwd(), env = { AAA = 'xxx' } }
   if child.fn.has('nvim-0.13') == 1 then ref_options.cwd = ref_options.cwd:gsub('\\', '/') end
-  eq(get_spawn_log()[1].options, ref_options)
+  eq(get_log('spawn')[1].options, ref_options)
 end
 
 T['builtin.cli()']['respects `opts.source.cwd` for cli spawn'] = function()
@@ -3853,11 +3833,11 @@ T['builtin.cli()']['respects `opts.source.cwd` for cli spawn'] = function()
   local validate = function(local_opts, opts, ref_cwd, source_cwd)
     builtin_cli(local_opts, opts)
     validate_picker_source_cwd(source_cwd or ref_cwd)
-    eq(get_spawn_log()[1].options.cwd, ref_cwd)
+    eq(get_log('spawn')[1].options.cwd, ref_cwd)
 
     -- Cleanup
     type_keys('<C-c>')
-    clear_spawn_log()
+    clear_log('spawn')
   end
 
   -- Should use it as `spawn_opts.cwd` if it is not present
@@ -3896,7 +3876,7 @@ T['builtin.resume()']['works'] = function()
   child.lua_notify('_G.resume_item = MiniPick.builtin.resume()')
 
   -- User event should be triggered when all elements are usually set
-  eq(child.lua_get('_G.event_log'), { 2 })
+  validate_log('events', { 2 })
 
   -- Should preserve as much as state as possible from latest picker
   child.expect_screenshot()
@@ -4487,18 +4467,17 @@ T['set_picker_items()']['recomputes visible range'] = function()
 end
 
 T['set_picker_items()']['triggers dedicated event'] = function()
-  child.lua('_G.log = {}')
-  child.cmd('au User MiniPickMatch lua table.insert(_G.log, MiniPick.get_picker_matches().all)')
+  child.cmd('au User MiniPickMatch lua log("events", MiniPick.get_picker_matches().all)')
 
   start_with_items({})
-  eq(child.lua_get('_G.log'), {})
+  validate_log('events', {})
 
   type_keys('a')
-  eq(child.lua_get('_G.log'), {})
+  validate_log('events', {})
 
   set_picker_items({ 'a', 'b' })
   -- Should trigger first during item setting and then after query matching
-  eq(child.lua_get('_G.log'), { { 'a', 'b' }, { 'a' } })
+  validate_log('events', { { 'a', 'b' }, { 'a' } })
 end
 
 T['set_picker_items()']['respects `opts.do_match`'] = function()
@@ -4520,13 +4499,10 @@ T['set_picker_items()']['respects `opts.querytick`'] = function()
   -- Mock slow `set_picker_items`
   child.lua('_G.small_time = ' .. small_time)
   child.lua([[
-    _G.log = {}
     -- Mock slow item preparation
     local tolower_orig = vim.fn.tolower
     vim.fn.tolower = function(...)
-      table.insert(_G.log, { time = vim.uv.hrtime(), args = {...} })
       vim.uv.sleep(_G.small_time)
-      table.insert(_G.log, { time = vim.uv.hrtime() })
       return tolower_orig(...)
     end
 
@@ -4546,10 +4522,9 @@ end
 
 T['set_picker_items()']['does not block picker'] = function()
   child.lua([[
-    _G.log = {}
     _G.log_func = function()
       local entry = { is_busy = MiniPick.get_picker_state().is_busy, items_type = type(MiniPick.get_picker_items()) }
-      table.insert(_G.log, entry)
+      log('test', entry)
     end
     _G.mappings = { append_log = { char = 'l', func = _G.log_func } }
   ]])
@@ -4567,7 +4542,7 @@ T['set_picker_items()']['does not block picker'] = function()
   end
   set_picker_items(items)
   type_keys('l')
-  eq(child.lua_get('_G.log'), { { is_busy = true, items_type = 'nil' } })
+  validate_log('test', { { is_busy = true, items_type = 'nil' } })
 end
 
 T['set_picker_items()']['validates arguments'] = function()
@@ -4599,11 +4574,11 @@ T['set_picker_items_from_cli()']['works'] = function()
   eq(get_picker_items(), { 'abc', 'def', 'ghi' })
 
   -- Should properly call `vim.spawn`
-  validate_spawn_log({ { executable = 'command', options = { args = { 'arg1', 'arg2' } } } })
+  validate_log('spawn', { { executable = 'command', options = { args = { 'arg1', 'arg2' } } } })
 
   -- Should properly handle process and stdout
   --stylua: ignore
-  eq(get_process_log(), { 'Stdout Stdout_1 finished reading.', 'Stdout Stdout_1 was closed.', 'Process Pid_1 was closed.' })
+  validate_log('process', { 'Stdout Stdout_1 finished reading.', 'Stdout Stdout_1 was closed.', 'Process Pid_1 was closed.' })
 
   -- Should return proper data
   eq(out, { pid = 'Pid_1', kill = 'function' })
@@ -4646,8 +4621,8 @@ T['set_picker_items_from_cli()']['correctly detect spawn error'] = function()
   expect.error(function() set_picker_items_from_cli({ 'missing-command' }) end, err_pattern)
 
   eq(is_picker_active(), false)
-  validate_spawn_log({ { executable = 'missing-command', options = { args = {} } } })
-  eq(get_process_log(), {})
+  validate_log('spawn', { { executable = 'missing-command', options = { args = {} } } })
+  validate_log('process', {})
 end
 
 T['set_picker_items_from_cli()']['correctly detects error in stdout feed'] = function()
@@ -4672,13 +4647,13 @@ T['set_picker_items_from_cli()']['fully stops the process if picker is stopped']
         is_active = function() return is_active_indicator end,
         kill = function()
           is_active_indicator = false
-          table.insert(_G.process_log, 'Process Pid_1 was killed.')
+          log('process', 'Process Pid_1 was killed.')
         end,
 
         is_closing = function() return is_closing_indicator end,
         close = function(_)
           is_closing_indicator = true
-          table.insert(_G.process_log, 'Process Pid_1 was closed.')
+          log('process', 'Process Pid_1 was closed.')
         end,
       }
       return process, pid
@@ -4692,7 +4667,7 @@ T['set_picker_items_from_cli()']['fully stops the process if picker is stopped']
   sleep(delay)
   --stylua: ignore
   local ref_log = { 'Stdout Stdout_1 finished reading.', 'Stdout Stdout_1 was closed.', 'Process Pid_1 was killed.', 'Process Pid_1 was closed.' }
-  eq(get_process_log(), ref_log)
+  validate_log('process', ref_log)
 
   -- Should clean possible helper autocommands
   eq(child.cmd_capture('au User'), '--- Autocommands ---')
@@ -4735,19 +4710,19 @@ end
 T['set_picker_items_from_cli()']['respects `opts.spawn_opts`'] = function()
   start_with_items()
   set_picker_items_from_cli({ 'echo', 'arg1', 'arg2' }, { spawn_opts = { env = { HELLO = 'WORLD' } } })
-  validate_spawn_log({
+  eq(get_log('spawn')[1], {
     executable = 'echo',
     options = { args = { 'arg1', 'arg2' }, env = { HELLO = 'WORLD' } },
-  }, 1)
+  })
 end
 
 T['set_picker_items_from_cli()']['forces absolute path of `opts.spawn_opts.cwd`'] = function()
   start_with_items()
   set_picker_items_from_cli({ 'echo', 'arg' }, { spawn_opts = { cwd = 'tests' } })
-  validate_spawn_log({
+  eq(get_log('spawn')[1], {
     executable = 'echo',
     options = { args = { 'arg' }, cwd = full_path('tests') },
-  }, 1)
+  })
 end
 
 T['set_picker_items_from_cli()']['validates arguments'] = function()
@@ -4809,16 +4784,14 @@ T['set_picker_match_inds()']['sets first index as current'] = function()
 end
 
 T['set_picker_match_inds()']['triggers relevant event'] = function()
-  child.lua('_G.log = {}')
-  child.cmd('au User MiniPickMatch lua table.insert(_G.log, MiniPick.get_picker_matches().all)')
+  child.cmd('au User MiniPickMatch lua log("events", MiniPick.get_picker_matches().all)')
 
   start_with_items({ 'a', 'b', 'c' })
   -- Should trigger first during item setting and then after query matching
-  eq(child.lua_get('_G.log'), { { 'a', 'b', 'c' }, { 'a', 'b', 'c' } })
-  child.lua('_G.log = {}')
+  validate_log('events', { { 'a', 'b', 'c' }, { 'a', 'b', 'c' } })
 
   set_picker_match_inds({ 2, 3 })
-  eq(child.lua_get('_G.log'), { { 'b', 'c' } })
+  validate_log('events', { { 'b', 'c' } })
 end
 
 T['set_picker_match_inds()']['can set current match index'] = function()
@@ -4910,19 +4883,19 @@ T['set_picker_opts()']['works'] = function()
 
   -- Can be used to update mappings
   child.lua([[MiniPick.set_picker_opts({
-    mappings = { log = { char = '<C-d>', func = function() _G.log = 'hello' end } },
+    mappings = { log = { char = '<C-d>', func = function() log('test', 'hello') end } },
   })]])
   type_keys('<C-d>')
-  eq(child.lua_get('_G.log'), 'hello')
+  validate_log('test', { 'hello' })
 
   -- Should update present options, not override them
   child.lua([[MiniPick.set_picker_opts({
-    mappings = { log2 = { char = '<C-z>', func = function() _G.log = 'world' end } },
+    mappings = { log2 = { char = '<C-z>', func = function() log('test', 'world') end } },
   })]])
   type_keys('<C-z>')
-  eq(child.lua_get('_G.log'), 'world')
+  validate_log('test', { 'world' })
   type_keys('<C-d>')
-  eq(child.lua_get('_G.log'), 'hello')
+  validate_log('test', { 'hello' })
 
   -- Can be used to update cwd
   child.lua('_G.cwd = ' .. vim.inspect(test_dir))
@@ -5999,38 +5972,28 @@ end
 T['Matching'] = new_set()
 
 local start_with_items_matchlog = function(items)
-  child.lua([[
-    _G.match_log = {}
-    _G.match_with_log = function(...)
-      table.insert(_G.match_log, vim.deepcopy({ ... }))
-      MiniPick.default_match(...)
-    end]])
+  child.lua('_G.match_with_log = _G.with_args_log(MiniPick.default_match, "match")')
   local lua_cmd =
     string.format('MiniPick.start({ source = { items = %s, match = _G.match_with_log } })', vim.inspect(items))
   child.lua_notify(lua_cmd)
 end
 
-local validate_match_log = function(ref) eq(child.lua_get('_G.match_log'), ref) end
-local validate_last_match_log = function(ref) eq(child.lua_get('_G.match_log[#_G.match_log]'), ref) end
-local clean_match_log = function() child.lua('_G.match_log = {}') end
+local validate_last_match_log = function(ref) eq(get_log('match')[child.get_n_log('match')], ref) end
 
 T['Matching']['works'] = function()
   start_with_items_matchlog({ 'a', 'b', 'bb' })
   -- - `match()` should be called on start for empty query
-  validate_match_log({ { { 'a', 'b', 'bb' }, { 1, 2, 3 }, {} } })
-  clean_match_log()
+  validate_log('match', { { { 'a', 'b', 'bb' }, { 1, 2, 3 }, {} } })
 
   -- In regular query increase should use previous match inds (for performance)
   type_keys('b')
-  validate_match_log({ { { 'a', 'b', 'bb' }, { 1, 2, 3 }, { 'b' } } })
-  clean_match_log()
+  validate_log('match', { { { 'a', 'b', 'bb' }, { 1, 2, 3 }, { 'b' } } })
 
   type_keys('b')
-  validate_match_log({ { { 'a', 'b', 'bb' }, { 2, 3 }, { 'b', 'b' } } })
-  clean_match_log()
+  validate_log('match', { { { 'a', 'b', 'bb' }, { 2, 3 }, { 'b', 'b' } } })
 
   type_keys('x')
-  validate_match_log({ { { 'a', 'b', 'bb' }, { 3 }, { 'b', 'b', 'x' } } })
+  validate_log('match', { { { 'a', 'b', 'bb' }, { 3 }, { 'b', 'b', 'x' } } })
 end
 
 T['Matching']['uses stritems'] = function()
@@ -6119,31 +6082,26 @@ T['Matching']['resets matched indexes when needed'] = function()
 end
 
 T['Matching']['triggers dedicated event'] = function()
-  child.lua('_G.log = {}')
-  local validate_log = function(ref_log)
-    eq(child.lua_get('_G.log'), ref_log)
-    child.lua('_G.log = {}')
-  end
-  child.cmd('au User MiniPickMatch lua table.insert(_G.log, MiniPick.get_picker_matches().all)')
+  child.cmd('au User MiniPickMatch lua log("events", MiniPick.get_picker_matches().all)')
 
   start_with_items({ 'ba', 'ab', 'bb' })
   -- - Triggered twice on start: during setting items and empty query matching
-  validate_log({ { 'ba', 'ab', 'bb' }, { 'ba', 'ab', 'bb' } })
+  validate_log('events', { { 'ba', 'ab', 'bb' }, { 'ba', 'ab', 'bb' } })
 
   type_keys('a')
-  validate_log({ { 'ab', 'ba' } })
+  validate_log('events', { { 'ab', 'ba' } })
 
   type_keys('x')
-  validate_log({ {} })
+  validate_log('events', { {} })
 
   type_keys('y')
-  validate_log({ {} })
+  validate_log('events', { {} })
 
   type_keys('<BS>')
-  validate_log({ {} })
+  validate_log('events', { {} })
 
   type_keys('<C-u>')
-  validate_log({ { 'ba', 'ab', 'bb' } })
+  validate_log('events', { { 'ba', 'ab', 'bb' } })
 
   type_keys('<C-c>')
 
@@ -6152,38 +6110,38 @@ T['Matching']['triggers dedicated event'] = function()
     source = { items = { 'ba', 'ab', 'bb' } },
     options = { use_cache = true },
   })]])
-  validate_log({ { 'ba', 'ab', 'bb' }, { 'ba', 'ab', 'bb' } })
+  validate_log('events', { { 'ba', 'ab', 'bb' }, { 'ba', 'ab', 'bb' } })
 
   type_keys('a')
-  validate_log({ { 'ab', 'ba' } })
+  validate_log('events', { { 'ab', 'ba' } })
 
   type_keys('x')
-  validate_log({ {} })
+  validate_log('events', { {} })
 
   type_keys('<BS>')
-  validate_log({ { 'ab', 'ba' } })
+  validate_log('events', { { 'ab', 'ba' } })
 
   type_keys('<BS>')
-  validate_log({ { 'ba', 'ab', 'bb' } })
+  validate_log('events', { { 'ba', 'ab', 'bb' } })
 
   type_keys('a')
-  validate_log({ { 'ab', 'ba' } })
+  validate_log('events', { { 'ab', 'ba' } })
 
   type_keys('<C-c>')
 
   -- Should trigger with custom `source.match`
   child.lua_notify([[
     local match = function()
-      table.insert(_G.log, 'match')
+      log('events', 'match')
       return { 2 }
     end
     MiniPick.start({ source = { items = { 'ba', 'ab', 'bb' }, match = match } })
   ]])
 
-  validate_log({ { 'ba', 'ab', 'bb' }, 'match', { 'ab' } })
+  validate_log('events', { { 'ba', 'ab', 'bb' }, 'match', { 'ab' } })
 
   type_keys('x')
-  validate_log({ 'match', { 'ab' } })
+  validate_log('events', { 'match', { 'ab' } })
 
   type_keys('<C-c>')
 end
@@ -6240,7 +6198,7 @@ T['Matching']["respects 'ignorecase' and 'smartcase'"] = function()
     local ref_stritems = ref_state == 'lowered' and items_lowered or items
     local ref_query = ref_state == 'lowered' and vim.tbl_map(string.lower, query) or query
     validate_last_match_log({ ref_stritems, { 1, 2, 3 }, ref_query })
-    clean_match_log()
+    child.clear_log('match')
     type_keys('<C-u>')
   end
 
@@ -6796,7 +6754,7 @@ T['Stop']['triggers User event'] = function()
     make_event_log()
     start_with_items({ 'a', 'b', 'bb' })
     type_keys('b', key)
-    eq(child.lua_get('_G.event_log'), { 2 })
+    validate_log('events', { 2 })
   end
 
   validate('<Esc>')

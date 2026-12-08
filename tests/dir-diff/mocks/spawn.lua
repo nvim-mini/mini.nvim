@@ -1,8 +1,7 @@
-_G.process_log = {}
-
 local process_id = 1
+clear_log('process')
 local new_process = function(pid)
-  local close = function(_) table.insert(_G.process_log, 'Process ' .. pid .. ' was closed.') end
+  local close = function(_) log('process', 'Process ' .. pid .. ' was closed.') end
   return { pid = pid, close = close }
 end
 
@@ -32,14 +31,14 @@ vim.uv.new_pipe = function()
     end,
     write = function(_, chars)
       local msg = string.format('Stream %s for process %s wrote: %s', cur_io_field, cur_process_id, chars)
-      table.insert(_G.process_log, msg)
+      log('process', msg)
     end,
     shutdown = function()
       local msg = string.format('Stream %s for process %s was shut down.', cur_io_field, cur_process_id)
-      table.insert(_G.process_log, msg)
+      log('process', msg)
     end,
     close = function()
-      table.insert(_G.process_log, string.format('Stream %s for process %s was closed.', cur_io_field, cur_process_id))
+      log('process', string.format('Stream %s for process %s was closed.', cur_io_field, cur_process_id))
     end,
   }
 end
@@ -50,11 +49,11 @@ end
 -- - <duration> `(number|nil)` - how long a process should take. Default: 0.
 -- - <exit_code> `(number|nil)` - exit code. Default: 0.
 _G.process_mock_data = {}
-_G.spawn_log = {}
+clear_log('spawn')
 vim.uv.spawn = function(path, options, on_exit)
   local options_without_callables = vim.deepcopy(options) or {}
   options_without_callables.stdio = nil
-  table.insert(_G.spawn_log, { executable = path, options = options_without_callables })
+  log('spawn', { executable = path, options = options_without_callables })
 
   local pid = process_id
   process_id = process_id + 1

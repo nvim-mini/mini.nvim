@@ -13,6 +13,9 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local get_log = function(...) return child.get_log(...) end
+local validate_log = function(...) return child.validate_log(...) end
+local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 local new_buf = function() return child.api.nvim_create_buf(true, false) end
@@ -72,17 +75,10 @@ local setup_event_log = function()
   child.lua([[
     local suffixes = { 'Start', 'Stop', 'Suspend', 'Resume', 'JumpPre', 'Jump' }
     local au_events = vim.tbl_map(function(s) return 'MiniSnippetsSession' .. s end, suffixes)
-    _G.au_log = {}
-    local log_event = function(args)
-      table.insert(au_log, { buf_id = args.buf, event = args.match, data = args.data })
-    end
-    vim.api.nvim_create_autocmd('User', { pattern = au_events, callback = log_event })
+    local cb = function(args) log('events', { buf_id = args.buf, event = args.match, data = args.data }) end
+    vim.api.nvim_create_autocmd('User', { pattern = au_events, callback = cb })
   ]])
 end
-
-local get_au_log = function() return child.lua_get('_G.au_log') end
-
-local clean_au_log = function() return child.lua('_G.au_log = {}') end
 
 local get_snippet_body = function(session) return (session or get()).insert_args.snippet.body end
 
@@ -117,7 +113,7 @@ local ensure_clean_state = function()
   -- while get() do stop() end
   child.ensure_normal_mode()
   set_lines({})
-  clean_au_log()
+  clear_log('events')
 end
 
 local edit = function(path)
@@ -136,13 +132,12 @@ local T = new_set({
 
       -- Mock `vim.notify()`
       child.lua([[
-        _G.notify_log = {}
         local inverse_levels = {}
         for k, v in pairs(vim.log.levels) do
           inverse_levels[v] = k
         end
         vim.notify = function(msg, lvl, opts)
-          table.insert(_G.notify_log, { msg, inverse_levels[lvl], opts })
+          log('notify', { msg, inverse_levels[lvl], opts })
         end
       ]])
 
@@ -255,10 +250,9 @@ T['expand()'] = new_set({
   hooks = {
     pre_case = function()
       child.lua([[
-        _G.context_log = {}
         MiniSnippets.config.snippets = {
           function(context)
-            table.insert(_G.context_log, context)
+            log('context', context)
             return { { prefix = 'ba', body = 'BA=$1 T0=$0' } }
           end,
           { { prefix = 'aa', body = 'AA=$1 T0=$0' } },
@@ -278,12 +272,12 @@ T['expand()']['works with defaults'] = function()
     -- resolved snippets in prefix's alphabetical order.
     mock_select(2)
     expand()
-    eq(child.lua_get('_G.context_log'), { { buf_id = 2, lang = 'myft' } })
+    validate_log('context', { { buf_id = 2, lang = 'myft' } })
     eq(child.lua_get('_G.select_args.items_formatted'), { 'aa │ AA=$1 T0=$0', 'ba │ BA=$1 T0=$0' })
     validate_active_session()
     validate_state('i', { 'BA= T0=' }, { 1, 3 })
 
-    child.lua('_G.context_log, _G.select_args = {}, nil')
+    child.lua('_G.select_args = nil')
   end
 
   -- Insert mode
@@ -300,10 +294,9 @@ T['expand()']['implements proper order of steps'] = function()
   type_keys('i', 'a')
   mock_select(2)
   child.lua([[
-    _G.steps_log = {}
     local wrap_with_log = function(step_name, f)
       return function(...)
-        table.insert(_G.steps_log, { step = step_name, args = { ... } })
+        log('steps', { step = step_name, args = { ... } })
         return f(...)
       end
     end
@@ -317,7 +310,7 @@ T['expand()']['implements proper order of steps'] = function()
   ]])
 
   local ref_region = { from = { col = 1, line = 1 }, to = { col = 1, line = 1 } }
-  local ref_steps_log = {
+  local ref_log = {
     {
       -- Should be called with raw config snippets
       step = 'prepare',
@@ -357,26 +350,25 @@ T['expand()']['implements proper order of steps'] = function()
       args = { { prefix = 'ba', body = 'BA=$1 T0=$0', desc = 'BA=$1 T0=$0' } },
     },
   }
-  eq(child.lua_get('_G.sanitize_object(_G.steps_log)'), ref_steps_log)
+  eq(child.lua_get('_G.sanitize_object(get_log("steps"))'), ref_log)
 end
 
 T['expand()']['uses config as default for steps'] = function()
   child.lua([[
-    _G.log = {}
     MiniSnippets.config.expand = {
       prepare = function(...)
-        table.insert(_G.log, 'global prepare')
+        log('test', 'global prepare')
         return MiniSnippets.default_prepare(...)
       end,
       match = function(...)
-        table.insert(_G.log, 'global match')
+        log('test', 'global match')
         return MiniSnippets.default_match(...)
       end,
     }
 
     vim.b.minisnippets_config = { expand = {
       match = function(...)
-        table.insert(_G.log, 'buffer-local match')
+        log('test', 'buffer-local match')
         return MiniSnippets.default_match(...)
       end,
     }}
@@ -385,19 +377,18 @@ T['expand()']['uses config as default for steps'] = function()
   mock_select(2)
   expand()
   -- Should prefer buffer-local over global config
-  eq(child.lua_get('_G.log'), { 'global prepare', 'buffer-local match' })
+  validate_log('test', { 'global prepare', 'buffer-local match' })
 end
 
 T['expand()']['prepares for `insert` to be executed at cursor in Insert mode'] = function()
   child.lua([[
-    _G.log = {}
     MiniSnippets.config.expand.insert = function(...)
       local state = {
         mode = vim.fn.mode(),
         line = vim.api.nvim_get_current_line(),
         cursor = vim.api.nvim_win_get_cursor(0),
       }
-      table.insert(_G.log, state)
+      log('test', state)
     end]])
 
   local validate = function(keys, ref_line, ref_cursor)
@@ -405,8 +396,7 @@ T['expand()']['prepares for `insert` to be executed at cursor in Insert mode'] =
     mock_select(1)
     expand()
     -- Should ensure Insert mode, remove matched region, ensure cursor
-    eq(child.lua_get('_G.log'), { { mode = 'i', line = ref_line, cursor = ref_cursor } })
-    child.lua('_G.log = {}')
+    validate_log('test', { { mode = 'i', line = ref_line, cursor = ref_cursor } })
     ensure_clean_state()
   end
 
@@ -437,10 +427,9 @@ T['expand()']['works with `vim.ui.select` which does not restore Insert mode'] =
       vim.api.nvim_feedkeys('\27', 'nx', false)
       vim.schedule(function() on_choice(items[1]) end)
     end
-    _G.log = {}
     MiniSnippets.config.expand.insert = function(...)
       local t = { mode = vim.fn.mode(), line = vim.api.nvim_get_current_line(), cursor = vim.api.nvim_win_get_cursor(0)}
-      table.insert(_G.log, t)
+      log('test', t)
     end
   ]])
 
@@ -450,9 +439,8 @@ T['expand()']['works with `vim.ui.select` which does not restore Insert mode'] =
     -- Poke eventloop because both ensuring Insert mode from Normal mode and
     -- jumping do not happen immediately
     child.poke_eventloop()
-    eq(child.lua_get('_G.log'), { { mode = 'i', line = ref_line, cursor = ref_cursor } })
+    validate_log('test', { { mode = 'i', line = ref_line, cursor = ref_cursor } })
     ensure_clean_state()
-    child.lua('_G.log = {}')
   end
 
   -- With removing region
@@ -520,7 +508,7 @@ T['expand()']['does not warn about no matches if `insert = false`'] = function()
   eq(expand({ match = false, insert = false }), {})
 
   -- In both cases output should be done silently
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 end
 
 T['expand()']['validates correct step output'] = function()
@@ -561,8 +549,7 @@ T['expand()']['validates correct step output'] = function()
   expand()
   validate_state('i', { 't' }, { 1, 1 })
   local ref_log = { { '(mini.snippets) No matches in context:\n{\n  data = "my context"\n}', 'WARN' } }
-  eq(child.lua_get('_G.notify_log'), ref_log)
-  child.lua('_G.notify_log = {}')
+  validate_log('notify', ref_log)
   ensure_clean_state()
 
   -- Should warn about no snippets (as returned by prepare step) at all
@@ -571,8 +558,7 @@ T['expand()']['validates correct step output'] = function()
   expand()
   validate_state('i', { 'a' }, { 1, 1 })
   ref_log = { { '(mini.snippets) No snippets in context:\n{\n  data = "my context"\n}', 'WARN' } }
-  eq(child.lua_get('_G.notify_log'), ref_log)
-  child.lua('_G.notify_log = {}')
+  validate_log('notify', ref_log)
   ensure_clean_state()
 end
 
@@ -612,14 +598,7 @@ T['gen_loader'] = new_set({
   hooks = {
     pre_case = function()
       -- Monkey-patch `read_file()` to test caching
-      child.lua([[
-        local read_file_orig = MiniSnippets.read_file
-        _G.read_args_log = {}
-        MiniSnippets.read_file = function(...)
-          table.insert(_G.read_args_log, { ... })
-          return read_file_orig(...)
-        end
-      ]])
+      child.lua('MiniSnippets.read_file = _G.with_args_log(MiniSnippets.read_file, "read_file")')
     end,
   },
 })
@@ -653,9 +632,9 @@ T['gen_loader']['from_lang()']['works'] = function()
   eq(child.lua_get('_G.loader({ lang = "lua" })'), ref_snippet_data)
 
   -- Should cache output per lang context and thus not call `read_file` again
-  local read_args_log = child.lua_get('_G.read_args_log')
+  local read_file_log = get_log('read_file')
   child.lua('_G.loader({ lang = "lua" })')
-  eq(child.lua_get('_G.read_args_log'), read_args_log)
+  validate_log('read_file', read_file_log)
 end
 
 T['gen_loader']['from_lang()']['respects `opts.lang_patterns`'] = function()
@@ -672,7 +651,7 @@ T['gen_loader']['from_lang()']['works with not typical `lang` context'] = functi
   -- Not string should be silently ignored
   eq(child.lua_get('_G.loader({ lang = 1 })'), {})
   eq(child.lua_get('_G.loader({ lang = nil })'), {})
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 
   -- Empty string
   eq(child.lua_get('_G.loader({ lang = "" })'), {})
@@ -698,11 +677,11 @@ T['gen_loader']['from_lang()']['outputs share cache per pattern'] = function()
   ]])
 
   child.lua_get('_G.loader_1({ lang = "lua" })')
-  local read_args_log = child.lua_get('_G.read_args_log')
+  local read_file_log = get_log('read_file')
   child.lua_get('_G.loader_2({ lang = "lua" })')
   -- It should have read one extra 'subdir/snippets/lua.code-snippets', while
   -- using cache for all 'lua.json' files
-  eq(#child.lua_get('_G.read_args_log'), #read_args_log + 1)
+  eq(child.get_n_log('read_file'), #read_file_log + 1)
 end
 
 T['gen_loader']['from_lang()']['respects `opts.cache`'] = function()
@@ -710,10 +689,10 @@ T['gen_loader']['from_lang()']['respects `opts.cache`'] = function()
   child.lua('_G.loader = MiniSnippets.gen_loader.from_lang({ cache = false })')
 
   child.lua('_G.loader({ lang = "lua" })')
-  local read_args_log = child.lua_get('_G.read_args_log')
-  eq(#read_args_log > 0, true)
+  local read_file_log = get_log('read_file')
+  eq(#read_file_log > 0, true)
   child.lua('_G.loader({ lang = "lua" })')
-  eq(#child.lua_get('_G.read_args_log') > #read_args_log, true)
+  eq(child.get_n_log('read_file') > #read_file_log, true)
 end
 
 T['gen_loader']['from_lang()']['clears cache after `setup()`'] = function()
@@ -721,32 +700,27 @@ T['gen_loader']['from_lang()']['clears cache after `setup()`'] = function()
   child.lua('_G.loader = MiniSnippets.gen_loader.from_lang()')
 
   child.lua('_G.loader({ lang = "lua" })')
-  local read_args_log = child.lua_get('_G.read_args_log')
+  local read_file_log = get_log('read_file')
   child.lua('MiniSnippets.setup()')
   child.lua('_G.loader({ lang = "lua" })')
-  eq(#child.lua_get('_G.read_args_log') > #read_args_log, true)
+  eq(child.get_n_log('read_file') > #read_file_log, true)
 end
 
 T['gen_loader']['from_lang()']['forwards `opts.cache` and `opts.silent` to `from_runtime()`'] = function()
   child.lua([[
-    local from_runtime_orig = MiniSnippets.gen_loader.from_runtime
-    _G.from_runtime_args_log = {}
-    MiniSnippets.gen_loader.from_runtime = function(...)
-      table.insert(_G.from_runtime_args_log, { ... })
-      return from_runtime_orig(...)
-    end
+    MiniSnippets.gen_loader.from_runtime = _G.with_args_log(MiniSnippets.gen_loader.from_runtime, 'from_runtime')
   ]])
 
   child.o.runtimepath = test_dir_absolute
   child.lua([[_G.loader = MiniSnippets.gen_loader.from_lang({ cache = false, silent = true })]])
   child.lua('_G.loader({ lang = "lua" })')
-  local from_runtime_args_log = child.lua_get('_G.from_runtime_args_log')
-  eq(from_runtime_args_log[1][2], { cache = false, silent = true })
-  eq(from_runtime_args_log[2][2], { cache = false, silent = true })
+  local from_runtime_log = get_log('from_runtime')
+  eq(from_runtime_log[1][2], { cache = false, silent = true })
+  eq(from_runtime_log[2][2], { cache = false, silent = true })
 
   -- Should not reuse generate `from_runtime()` loaders
   child.lua('_G.loader({ lang = "lua" })')
-  eq(child.lua_get('_G.from_runtime_args_log'), from_runtime_args_log)
+  eq(get_log('from_runtime'), from_runtime_log)
 end
 
 T['gen_loader']['from_lang()']['validates input'] = function()
@@ -771,15 +745,15 @@ T['gen_loader']['from_runtime()']['works'] = function()
     { { prefix = 'e', body = 'E=$1', desc = 'subdir/snippets/lua/file.json' } },
   }
   eq(child.lua_get('_G.loader()'), ref_snippets)
-  local read_args_log = child.lua_get('_G.read_args_log')
+  local read_file_log = get_log('read_file')
 
   -- Should cache output per pattern and thus not call `read_file` again
   eq(child.lua_get('_G.loader()'), ref_snippets)
-  eq(child.lua_get('_G.read_args_log'), read_args_log)
+  validate_log('read_file', read_file_log)
 
   child.lua([[_G.loader_2 = MiniSnippets.gen_loader.from_runtime('lua/**/snips.lua')]])
   eq(child.lua_get('_G.loader_2()'), { { { prefix = 'd', body = 'D=$1', desc = 'subdir/snippets/lua/snips.lua' } } })
-  eq(#child.lua_get('_G.read_args_log') > #read_args_log, true)
+  eq(child.get_n_log('read_file') > 0, true)
 
   -- Should read all matching files (not just first)
   child.o.runtimepath = (test_dir_absolute .. '/subdir') .. ',' .. test_dir_absolute
@@ -799,10 +773,10 @@ T['gen_loader']['from_runtime()']['outputs share cache'] = function()
   ]])
 
   child.lua_get('_G.loader_1()')
-  local read_args_log = child.lua_get('_G.read_args_log')
-  eq(#read_args_log > 0, true)
+  local read_file_log = get_log('read_file')
+  eq(#read_file_log > 0, true)
   child.lua_get('_G.loader_2()')
-  eq(child.lua_get('_G.read_args_log'), read_args_log)
+  validate_log('read_file', read_file_log)
 end
 
 T['gen_loader']['from_runtime()']['respects `opts.cache`'] = function()
@@ -810,18 +784,17 @@ T['gen_loader']['from_runtime()']['respects `opts.cache`'] = function()
   child.lua([[_G.loader = MiniSnippets.gen_loader.from_runtime('lua.json', { cache = false })]])
 
   child.lua('_G.loader()')
-  local read_args_log = child.lua_get('_G.read_args_log')
+  local read_file_n_log = child.get_n_log('read_file')
   -- Should use `read_file()` again as no caching is done
   child.lua('_G.loader()')
-  eq(#child.lua_get('_G.read_args_log') > #read_args_log, true)
+  eq(child.get_n_log('read_file') > read_file_n_log, true)
 end
 
 T['gen_loader']['from_runtime()']['forwards `opts.cache` and `opts.silent` to `read_file()`'] = function()
   child.o.runtimepath = test_dir_absolute
   child.lua([[_G.loader = MiniSnippets.gen_loader.from_runtime('lua.json', { cache = false, silent = true })]])
   child.lua('_G.loader()')
-  local read_args_log = child.lua_get('_G.read_args_log')
-  eq(read_args_log[1][2], { cache = false, silent = true })
+  eq(get_log('read_file')[1][2], { cache = false, silent = true })
 end
 
 T['gen_loader']['from_runtime()']['respects `opts.all`'] = function()
@@ -836,10 +809,10 @@ T['gen_loader']['from_runtime()']['clears cache after `setup()`'] = function()
   child.lua([[_G.loader = MiniSnippets.gen_loader.from_runtime('lua.lua')]])
 
   child.lua('_G.loader()')
-  local read_args_log = child.lua_get('_G.read_args_log')
+  local read_file_n_log = child.get_n_log('read_file')
   child.lua('MiniSnippets.setup()')
   child.lua('_G.loader()')
-  eq(#child.lua_get('_G.read_args_log') > #read_args_log, true)
+  eq(child.get_n_log('read_file') > read_file_n_log, true)
 end
 
 T['gen_loader']['from_runtime()']['validates input'] = function()
@@ -854,14 +827,14 @@ T['gen_loader']['from_file()']['works'] = function()
 
   -- Should silently return `{}` if file is absent
   eq(child.lua_get('_G.loader()'), {})
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 
   -- Should load file if present and show warnings
   child.fn.chdir(test_dir_absolute)
   local out = child.lua_get('_G.loader()')
   eq(#out, 5)
   eq(out[1], { prefix = 'lua_a', body = 'LUA_A=$1', desc = 'Desc LUA_A' })
-  expect.match(child.lua_get('_G.notify_log')[1][1], 'There were problems')
+  expect.match(get_log('notify')[1][1], 'There were problems')
 
   -- Should work with paths stargin with "~"
   local path_tilde = child.lua([[
@@ -909,7 +882,7 @@ T['gen_loader']['from_file()']['forwards `opts` to `read_file()`'] = function()
   ]])
 
   local full_path = child.fn.fnamemodify('file-array.lua', ':p')
-  eq(child.lua_get('_G.read_args_log'), { { full_path, { cache = false, silent = true } } })
+  validate_log('read_file', { { full_path, { cache = false, silent = true } } })
 end
 
 T['gen_loader']['from_file()']['clears cache after `setup()`'] = function()
@@ -917,10 +890,10 @@ T['gen_loader']['from_file()']['clears cache after `setup()`'] = function()
   child.lua([[_G.loader = MiniSnippets.gen_loader.from_file('file-array.lua')]])
 
   child.lua('_G.loader()')
-  local read_args_log = child.lua_get('_G.read_args_log')
+  local read_file_n_log = child.get_n_log('read_file')
   child.lua('MiniSnippets.setup()')
   child.lua('_G.loader()')
-  eq(#child.lua_get('_G.read_args_log') > #read_args_log, true)
+  eq(child.get_n_log('read_file') > read_file_n_log, true)
 end
 
 T['gen_loader']['from_file()']['validates input'] = function()
@@ -932,7 +905,7 @@ T['read_file()'] = new_set()
 local read_file = forward_lua('MiniSnippets.read_file')
 
 local validate_problems = function(path_pattern, problem_pattern, clean)
-  local log = child.lua_get('_G.notify_log')
+  local log = get_log('notify')
   eq(#log, 1)
   local pattern = '%(mini%.snippets%) There were problems reading file.*'
     .. path_pattern
@@ -940,7 +913,7 @@ local validate_problems = function(path_pattern, problem_pattern, clean)
     .. problem_pattern
   expect.match(log[1][1], pattern)
   expect.match(log[1][2], 'WARN')
-  if clean == nil or clean then child.lua('_G.notify_log = {}') end
+  if clean == nil or clean then clear_log('notify') end
 end
 
 T['read_file()']['works with dict-like content'] = function()
@@ -1141,7 +1114,7 @@ T['read_file()']['respects `opts.silent`'] = function()
   read('bad-file-cant-decode.json')
   read('bad-file-not-dict-object.json')
 
-  eq(child.lua_get('_G.notify_log'), {})
+  validate_log('notify', {})
 end
 
 T['read_file()']['validates input'] = function()
@@ -1152,13 +1125,12 @@ T['default_prepare()'] = new_set({
   hooks = {
     pre_case = function()
       child.lua([[
-        _G.loader_log = {}
         _G.loader_1 = function(context)
-          table.insert(_G.loader_log, { 'loader_1', vim.deepcopy(context) })
+          log('loader', { 'loader_1', vim.deepcopy(context) })
           return { prefix = 'l1', body = 'L1=$1' }
         end
         _G.loader_2 = function(context)
-          table.insert(_G.loader_log, { 'loader_2', vim.deepcopy(context) })
+          log('loader', { 'loader_2', vim.deepcopy(context) })
           return { { prefix = 'l2_1', body = 'L2_1=$1' }, { prefix = 'l2_2', body = 'L2_2=$1' } }
         end
       ]])
@@ -1200,13 +1172,13 @@ T['default_prepare()']['works'] = function()
     { 'loader_1', { buf_id = cur_buf, lang = 'myft' } },
     { 'loader_2', { buf_id = cur_buf, lang = 'myft' } },
   }
-  eq(child.lua_get('_G.loader_log'), ref_loader_log)
+  validate_log('loader', ref_loader_log)
 end
 
 T['default_prepare()']['works with tricky loaders'] = function()
   local out = child.lua([[
     _G.loader_nested = function(context)
-      table.insert(_G.loader_log, { 'loader_nested', vim.deepcopy(context) })
+      log('loader', { 'loader_nested', vim.deepcopy(context) })
       return { { _G.loader_1 }, _G.loader_2 }
     end
     return MiniSnippets.default_prepare({ _G.loader_nested })
@@ -1225,7 +1197,7 @@ T['default_prepare()']['works with tricky loaders'] = function()
     { 'loader_1', { buf_id = cur_buf, lang = 'myft' } },
     { 'loader_2', { buf_id = cur_buf, lang = 'myft' } },
   }
-  eq(child.lua_get('_G.loader_log'), ref_loader_log)
+  validate_log('loader', ref_loader_log)
 end
 
 T['default_prepare()']['silently ignores bad entries'] = function()
@@ -1327,8 +1299,7 @@ T['default_prepare()']['respects `opts.context`'] = function()
     child.lua([[
       MiniSnippets.default_prepare({ _G.loader_1, _G.loader_2 }, { context = _G.context })
     ]])
-    eq(child.lua_get('_G.loader_log'), { { 'loader_1', context }, { 'loader_2', context } })
-    child.lua('_G.loader_log = {}')
+    validate_log('loader', { { 'loader_1', context }, { 'loader_2', context } })
   end
 
   validate({ buf_id = get_buf() })
@@ -1553,7 +1524,7 @@ local default_select = forward_lua('MiniSnippets.default_select')
 T['default_select()']['works'] = function()
   -- Should stop early for empty array of snippets
   default_select({})
-  eq(child.lua_get('_G.notify_log'), { { '(mini.snippets) No snippets to select from', 'WARN' } })
+  validate_log('notify', { { '(mini.snippets) No snippets to select from', 'WARN' } })
 
   -- By default should insert a single snippet
   default_select({ { body = 'T1=$1 T0=$0' } })
@@ -1916,11 +1887,13 @@ T['default_insert()']['triggers start/stop events'] = function()
   local body, cur_buf = 'T1=$1 T0=0', get_buf()
 
   default_insert({ body = body })
-  eq_partial_tbl(get_au_log(), { { event = 'MiniSnippetsSessionStart', data = make_ref_data(body), buf_id = cur_buf } })
-  clean_au_log()
+  local ref_log = { { event = 'MiniSnippetsSessionStart', data = make_ref_data(body), buf_id = cur_buf } }
+  eq_partial_tbl(get_log('events'), ref_log)
+  clear_log('events')
 
   stop()
-  eq_partial_tbl(get_au_log(), { { event = 'MiniSnippetsSessionStop', data = make_ref_data(body), buf_id = cur_buf } })
+  ref_log = { { event = 'MiniSnippetsSessionStop', data = make_ref_data(body), buf_id = cur_buf } }
+  eq_partial_tbl(get_log('events'), ref_log)
 end
 
 T['default_insert()']['respects tab-related options'] = function()
@@ -2319,7 +2292,6 @@ end
 T['session.jump()']['triggers events'] = function()
   child.lua([[
     local events = { 'MiniSnippetsSessionJumpPre', 'MiniSnippetsSessionJump' }
-    _G.au_log = {}
     local track = function(args)
       local entry = {
         event = args.match,
@@ -2327,7 +2299,7 @@ T['session.jump()']['triggers events'] = function()
         data = args.data,
         cur_tabstop = MiniSnippets.session.get().cur_tabstop,
       }
-      table.insert(_G.au_log, entry)
+      log('events', entry)
     end
     vim.api.nvim_create_autocmd('User', { pattern = events, callback = track })
   ]])
@@ -2335,35 +2307,35 @@ T['session.jump()']['triggers events'] = function()
   local cur_buf = get_buf()
   default_insert({ body = 'T1=$1 T0=$0' })
   -- Should not trigger during initial insert
-  eq(get_au_log(), {})
+  eq(get_log('events'), {})
 
   jump('next')
-  local ref_au_log = {
+  local ref_log = {
     -- `*Pre` should be called *before* changing current tabstop
     { event = 'MiniSnippetsSessionJumpPre', cur_tabstop = '1', data = { tabstop_from = '1', tabstop_to = '0' }, buf_id = cur_buf },
     { event = 'MiniSnippetsSessionJump',    cur_tabstop = '0', data = { tabstop_from = '1', tabstop_to = '0' }, buf_id = cur_buf },
   }
-  eq(get_au_log(), ref_au_log)
+  validate_log('events', ref_log)
 
   jump('next')
-  vim.list_extend(ref_au_log, {
+  ref_log = {
     { event = 'MiniSnippetsSessionJumpPre', cur_tabstop = '0', data = { tabstop_from = '0', tabstop_to = '1' }, buf_id = cur_buf },
     { event = 'MiniSnippetsSessionJump',    cur_tabstop = '1', data = { tabstop_from = '0', tabstop_to = '1' }, buf_id = cur_buf },
-  })
-  eq(get_au_log(), ref_au_log)
+  }
+  validate_log('events', ref_log)
 
   stop()
-  clean_au_log()
+  clear_log('events')
 
   -- Should still trigger events if there is only a single tabstop left
   default_insert({ body = 'T1=${1:$0}' })
   type_keys('x')
   jump('next')
-  ref_au_log = {
+  ref_log = {
     { event = 'MiniSnippetsSessionJumpPre', cur_tabstop = '1', data = { tabstop_from = '1', tabstop_to = '1' }, buf_id = cur_buf },
     { event = 'MiniSnippetsSessionJump',    cur_tabstop = '1', data = { tabstop_from = '1', tabstop_to = '1' }, buf_id = cur_buf },
   }
-  eq(get_au_log(), ref_au_log)
+  validate_log('events', ref_log)
 end
 
 T['session.stop()'] = new_set()
@@ -3010,14 +2982,7 @@ T['parse()']['respects `opts.normalize`'] = function()
   validate('${1:${0:text}}', { { tabstop = '1', placeholder = { { tabstop = '0', placeholder = { { text = 'text' } } } } } })
 
   -- Evaluates variable only once
-  child.lua([[
-    _G.log = {}
-    local os_getenv_orig = vim.uv.os_getenv
-    vim.uv.os_getenv = function(...)
-      table.insert(_G.log, { ... })
-      return os_getenv_orig(...)
-    end
-  ]])
+  child.lua('vim.uv.os_getenv = _G.with_args_log(vim.uv.os_getenv, "test")')
   validate(
     '${AA}${AA}${BB}${BB}',
     {
@@ -3026,7 +2991,7 @@ T['parse()']['respects `opts.normalize`'] = function()
       final_tabstop,
     }
   )
-  eq(child.lua_get('_G.log'), { { 'AA' }, { 'BB' } })
+  validate_log('test', { { 'AA' }, { 'BB' } })
 
   -- - But not persistently
   child.fn.setenv('AA', '!')
@@ -3147,16 +3112,15 @@ T['parse()']['can resolve special variables'] = function()
 
   -- - Date/time
   child.lua([[
-    _G.args_log = {}
     vim.fn.strftime = function(...)
-      table.insert(_G.args_log, { ... })
+      log('strftime', { ... })
       return 'datetime'
     end
   ]])
   local validate_datetime = function(var, ref_strftime_format)
-    child.lua('_G.args_log = {}')
+    clear_log('strftime')
     validate(var, { { var = var:sub(2), text = 'datetime' }, final_tabstop })
-    eq(child.lua_get('_G.args_log'), { { ref_strftime_format } })
+    validate_log('strftime', { { ref_strftime_format } })
   end
 
   validate_datetime('$CURRENT_YEAR',             '%Y')
@@ -3200,7 +3164,7 @@ T['parse()']['can resolve special variables'] = function()
   eq(parse('${RANDOM}${RANDOM}${RANDOM_HEX}${RANDOM_HEX}${UUID}${UUID}', random_opts), random_nodes)
 
   -- Should evaluate variable only once
-  child.lua('_G.args_log = {}')
+  clear_log('strftime')
   eq(
     parse('${CURRENT_YEAR}${CURRENT_YEAR}${CURRENT_MONTH}${CURRENT_MONTH}', { normalize = true }),
     {
@@ -3209,7 +3173,7 @@ T['parse()']['can resolve special variables'] = function()
       final_tabstop,
     }
   )
-  eq(child.lua_get('_G.args_log'), { { '%Y' }, { '%m' } })
+  validate_log('strftime', { { '%Y' }, { '%m' } })
 end
 
 T['parse()']['throws informative errors'] = function()
@@ -3299,9 +3263,8 @@ local start_lsp_server = forward_lua('MiniSnippets.start_lsp_server')
 local make_request = function(client_id)
   child.lua('_G.client = vim.lsp.get_client_by_id(...)', { client_id })
   child.lua([[
-    _G.response_log = _G.response_log or {}
     local params = vim.lsp.util.make_position_params(0, 'utf-16')
-    local handler = function(err, result, context) table.insert(_G.response_log, { err = err, result = result, context = context }) end
+    local handler = function(err, result, context) log('response', { err = err, result = result, context = context }) end
     if vim.fn.has('nvim-0.11') == 1 then
       _G.client:request('textDocument/completion', params, handler)
     else
@@ -3348,7 +3311,7 @@ T['start_lsp_server()']['works'] = function()
 
   -- Should properly support 'textDocument/completion' request
   make_request(client_id)
-  local response_log = child.lua_get('_G.response_log')
+  local response_log = get_log('response')
   eq(#response_log, 1)
   eq(response_log[1].err, nil)
 
@@ -3368,7 +3331,7 @@ T['start_lsp_server()']['works'] = function()
   -- Should match via 'mini.snippets' by default
   type_keys('i', 'a')
   make_request(client_id)
-  response_log = child.lua_get('_G.response_log')
+  response_log = get_log('response')
   eq(#response_log, 2)
   eq(response_log[1].err, nil)
 
@@ -3455,7 +3418,7 @@ T['start_lsp_server()']['respects `opts.match`'] = function()
 
   local client_id = start_lsp_server({ match = false })
   make_request(client_id)
-  local response_log = child.lua_get('_G.response_log')
+  local response_log = get_log('response')
   eq(#response_log, 1)
   eq(response_log[1].err, nil)
 
@@ -4355,8 +4318,7 @@ T['Session']['linked tabstops']['validates that session data is valid'] = functi
 
   type_keys('x')
   validate_no_active_session()
-  eq(child.lua_get('_G.notify_log'), { { ref_msg, 'WARN' } })
-  child.lua('_G.notify_log = {}')
+  validate_log('notify', { { ref_msg, 'WARN' } })
   child.expect_screenshot(screen_opts)
 
   ensure_clean_state()
@@ -4365,7 +4327,7 @@ T['Session']['linked tabstops']['validates that session data is valid'] = functi
   start_session('T1=$1\nT0=$0')
   type_keys('<Esc>', 'j', 'dd')
   validate_no_active_session()
-  eq(child.lua_get('_G.notify_log'), { { ref_msg, 'WARN' } })
+  validate_log('notify', { { ref_msg, 'WARN' } })
   child.expect_screenshot()
 end
 
@@ -4534,7 +4496,7 @@ T['Session']['nesting']['works and triggers events'] = function()
     { event = 'MiniSnippetsSessionResume', data = make_ref_data(body_1), buf_id = cur_buf_id },
     { event = 'MiniSnippetsSessionStop',   data = make_ref_data(body_1), buf_id = cur_buf_id },
   }
-  eq_partial_tbl(get_au_log(), ref_au_log_partial)
+  eq_partial_tbl(get_log('events'), ref_au_log_partial)
 end
 
 T['Session']['nesting']['does not nest if no tabstops in new session'] = function()
@@ -4625,7 +4587,7 @@ T['Session']['nesting']['session stack is properly cleaned when buffer is unload
   }
   eq_partial_tbl(get_all(), ref_sessions)
 
-  clean_au_log()
+  child.clear_log('events')
 
   -- Deleting session in the middle of stack should work
   child.api.nvim_buf_delete(buf_id_2, { force = true, unload = true })
@@ -4657,7 +4619,7 @@ T['Session']['nesting']['session stack is properly cleaned when buffer is unload
     { event = 'MiniSnippetsSessionResume', data = make_ref_data(buf_id_1, body_1), buf_id = buf_id_1 },
     { event = 'MiniSnippetsSessionStop',   data = make_ref_data(buf_id_1, body_1), buf_id = get_buf() },
   }
-  eq_partial_tbl(get_au_log(), ref_au_log_partial)
+  eq_partial_tbl(get_log('events'), ref_au_log_partial)
 end
 
 T['Session']['nesting']['handles several non-valid session'] = function()
@@ -5393,12 +5355,7 @@ end
 
 T['Examples']['`default_prepare` with cache'] = function()
   child.lua([[
-    _G.log = {}
-    local prepare_orig = MiniSnippets.default_prepare
-    MiniSnippets.default_prepare = function(...)
-      table.insert(_G.log, { ... })
-      return prepare_orig(...)
-    end
+    MiniSnippets.default_prepare = _G.with_args_log(MiniSnippets.default_prepare, 'test')
 
     local cache = {}
     _G.prepare_cached = function(raw_snippets)
@@ -5413,14 +5370,14 @@ T['Examples']['`default_prepare` with cache'] = function()
 
   child.bo.filetype = 'myft'
   child.lua([[_G.prepare_cached({ { prefix = 'a', body = 'a=$1' } })]])
-  eq(child.lua_get('#_G.log'), 2)
+  eq(child.get_n_log('test'), 2)
   local out = child.lua_get([[_G.prepare_cached({ { prefix = 'x', body = 'x=$1' } })]])
   eq(out, { { prefix = 'a', body = 'a=$1', desc = 'a=$1' } })
-  eq(child.lua_get('#_G.log'), 3)
+  eq(child.get_n_log('test'), 3)
 
   child.bo.filetype = 'myft2'
   child.lua([[_G.prepare_cached({ { prefix = 'a', body = 'a=$1' } })]])
-  eq(child.lua_get('#_G.log'), 5)
+  eq(child.get_n_log('test'), 5)
 end
 
 return T

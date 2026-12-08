@@ -1,13 +1,12 @@
 local new_set = MiniTest.new_set
 
-_G.log = {}
 local logging = function(msg)
-  return function() table.insert(_G.log, msg) end
+  return function() log('hooks', msg) end
 end
 
 local T = new_set()
 
--- Track order of hook execution via adding to `_G.log`
+-- Track order of hook execution via logging
 T['order'] = new_set({
   hooks = {
     pre_once = logging('pre_once_1'),

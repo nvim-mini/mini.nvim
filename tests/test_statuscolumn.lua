@@ -354,8 +354,7 @@ T['gen_content']['main()']['respects `opts.click`'] = function()
   -- fssllS (fold, sign, lnum, sep)
   child.o.numberwidth = 2
   child.lua([[
-    _G.log = {}
-    local click = function(...) table.insert(_G.log, { ... }) end
+    local click = function(...) log('test', { ... }) end
     local spec = { { sep = "|" }, { ltype = 'virt', lnum = '!' }, { ltype = 'wrap', lnum = '?' } }
     local content = MiniStatuscolumn.gen_content.main(spec, { click = click })
     MiniStatuscolumn.setup({ content = content })
@@ -365,8 +364,7 @@ T['gen_content']['main()']['respects `opts.click`'] = function()
   local validate_single = function(button, action, modifier, row, col)
     child.api.nvim_input_mouse(button, action, modifier, 0, row, col)
     ref_data.mousepos = child.fn.getmousepos()
-    eq(child.lua_get('_G.log'), { { ref_data } })
-    child.lua('_G.log = {}')
+    child.validate_log('test', { { ref_data } })
   end
 
   local validate_line = function(lnum, ltype)
@@ -407,7 +405,7 @@ T['gen_content']['main()']['respects `opts.click`'] = function()
     { { button = 'l', modifiers = '    ', mousepos = mousepos, n_clicks = 1, ltype = 'text', section = 'fold' } },
     { { button = 'l', modifiers = '    ', mousepos = mousepos, n_clicks = 2, ltype = 'text', section = 'fold' } },
   }
-  eq(child.lua_get('_G.log'), ref_log)
+  child.validate_log('test', ref_log)
 end
 
 T['gen_content']['main()']['validates input'] = function()
