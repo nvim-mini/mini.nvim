@@ -41,10 +41,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest ]
-        neovim_version: [ 'v0.10.4', 'v0.11.7', 'v0.12.7', 'nightly' ]
+        neovim_version: [ 'v0.10.4', 'v0.11.7', 'v0.12.7', 'v0.13.0', 'nightly' ]
         include:
         - os: windows-latest
-          neovim_version: v0.12.7
+          neovim_version: v0.13.0
         - os: windows-latest
           neovim_version: nightly
     runs-on: ${{ matrix.os }}
@@ -72,7 +72,7 @@ jobs:
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: v0.12.7
+          version: v0.13.0
 
       - name: Generate documentation
         run: make --silent gendoc
@@ -123,7 +123,7 @@ jobs:
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: v0.12.7
+          version: v0.13.0
 
       - name: Lint new commits
         run: make --silent lintcommit-ci
