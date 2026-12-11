@@ -76,8 +76,6 @@ local mock_state = function(incomplete_state)
   ]])
 end
 
-local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
-
 local mock_tracking_default_handlers = function()
   child.lua([[
     local copy_tables
@@ -263,7 +261,6 @@ end
 
 T['setup()']['adjusts `vim.paste`'] = function()
   child.setup()
-  mock_notify()
 
   child.lua('vim.paste = function(lines, phase) log("paste", { lines, phase }) end')
 
@@ -299,7 +296,7 @@ T['setup()']['adjusts `vim.paste`'] = function()
   validate_log('paste', {})
   validate_log('handlers', {})
   local notify_msg = '(mini.input) There is no streaming paste support. Use `<C-r>+` or `<C-r>*`.'
-  child.validate_log('notify', { { notify_msg, child.lua_get('vim.log.levels.WARN') } })
+  child.validate_log('notify', { { notify_msg, 'WARN' } })
 
   -- Should still work as expected outside of active input
   type_keys('<C-c>')
@@ -1879,7 +1876,6 @@ T['gen_view']['uiline()']['reacts to `state.opts` change'] = function()
   expect_screenshot()
 
   -- Hide
-  child.lua('vim.notify = function() end')
   type_keys('<C-x>')
   expect_screenshot()
   local ref =
@@ -2233,7 +2229,6 @@ T['gen_view']['virtual()']['reacts to `state.opts` change'] = function()
   expect_screenshot()
 
   -- Hide
-  child.lua('vim.notify = function() end')
   type_keys('<C-x>')
   expect_screenshot()
   local hidden_chunks = {
@@ -2692,7 +2687,6 @@ T['default_key()']['can complete'] = new_set(
 )
 
 T['default_key()']['can change input scope'] = function()
-  mock_notify()
   local validate = function(scope, ref_scope)
     validate_key({ opts = { scope = scope } }, '<C-o>', { opts = { scope = ref_scope } })
     child.validate_log('notify', { { '(mini.input) Changed scope to ' .. vim.inspect(ref_scope) } })
@@ -2708,7 +2702,6 @@ T['default_key()']['can change input scope'] = function()
 end
 
 T['default_key()']['can change view style'] = function()
-  mock_notify()
   local validate = function(style, ref_style)
     local state = { data = { all_styles = { 'one', 'two' }, style = style } }
     validate_key(state, '<C-s>', { data = { new_style = ref_style } })
@@ -2720,7 +2713,6 @@ T['default_key()']['can change view style'] = function()
 end
 
 T['default_key()']['can toggle hidden'] = function()
-  mock_notify()
   local validate = function(hide)
     validate_key({ opts = { hide = hide } }, '<C-x>', { opts = { hide = not hide } })
     child.validate_log('notify', { { '(mini.input) Input is ' .. (hide and 'not ' or '') .. 'hidden' } })

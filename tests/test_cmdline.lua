@@ -1092,14 +1092,10 @@ T['Autocorrect']['respects `config.autocorrect.func`'] = function()
   validate_no_change(nil)
 
   -- Handles improper output
-  child.lua([[
-    vim.notify = function(...) log('notify', { ... }) end
-    MiniCmdline.config.autocorrect.func = function() return 1 end
-  ]])
+  child.lua('MiniCmdline.config.autocorrect.func = function() return 1 end')
   type_keys(':', 'srot', ' ')
   validate_cmdline('srot ')
-  local warn_level = child.lua_get('vim.log.levels.WARN')
-  validate_log('notify', { { '(mini.cmdline) Can not autocorrect for "srot"', warn_level } })
+  validate_log('notify', { { '(mini.cmdline) Can not autocorrect for "srot"', 'WARN' } })
 end
 
 T['Autocorrect']['works just before final <CR>'] = function()

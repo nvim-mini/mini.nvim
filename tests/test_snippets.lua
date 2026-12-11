@@ -130,17 +130,6 @@ local T = new_set({
       child.set_size(8, 40)
       set_buf(new_buf())
 
-      -- Mock `vim.notify()`
-      child.lua([[
-        local inverse_levels = {}
-        for k, v in pairs(vim.log.levels) do
-          inverse_levels[v] = k
-        end
-        vim.notify = function(msg, lvl, opts)
-          log('notify', { msg, inverse_levels[lvl], opts })
-        end
-      ]])
-
       -- Add helper for easier RPC communication
       child.lua([[
         _G.sanitize_object = function(x)

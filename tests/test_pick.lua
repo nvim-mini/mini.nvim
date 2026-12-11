@@ -394,10 +394,7 @@ end
 
 T['setup()']['adjusts `vim.paste`'] = function()
   child.setup()
-  child.lua([[
-    vim.paste = function(lines, phase) log('paste', { lines, phase }) end
-    vim.notify = _G.with_args_log(function() end, "notify")
-  ]])
+  child.lua('vim.paste = function(lines, phase) log("paste", { lines, phase }) end')
 
   load_module()
   start_with_items({ 'uabcv', 'uabv' })
@@ -417,7 +414,7 @@ T['setup()']['adjusts `vim.paste`'] = function()
   eq(get_picker_state().caret, 5)
   validate_log('paste', {})
   local notify_msg = '(mini.pick) There is no streaming paste support. Use `mappings.paste` with "*" or "+" register.'
-  validate_log('notify', { { notify_msg, child.lua_get('vim.log.levels.WARN') } })
+  validate_log('notify', { { notify_msg, 'WARN' } })
 
   -- Should still work as expected outside of active input
   stop()
@@ -936,7 +933,6 @@ end
 
 T['start()']['warns about duplicating mappings'] = function()
   child.lua_notify([[
-    vim.notify = _G.with_args_log(function() end, 'notify')
     MiniPick.start({
       source = { 'a' },
       -- This is duplicating among themselves (since <C-i> and <Tab> are the
@@ -959,7 +955,7 @@ T['start()']['warns about duplicating mappings'] = function()
       or out[1]:find('toggle_preview') ~= nil
     eq(does_match, true)
 
-    eq(out[2], child.lua_get('vim.log.levels.WARN'))
+    eq(out[2], 'WARN')
   end
 
   local log = get_log('notify')
@@ -1007,7 +1003,7 @@ T['start()']['properly not starts in command line window'] = function()
   start_with_items({ 'a' })
   eq(is_picker_active(), false)
   if child.fn.has('nvim-0.11') == 1 then
-    eq(child.cmd_capture('messages'), '(mini.pick) Can not open a picker with active command window')
+    validate_log('notify', { { '(mini.pick) Can not open a picker with active command window', 'WARN' } })
   end
 
   -- Should not have side effects

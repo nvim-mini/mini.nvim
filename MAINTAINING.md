@@ -19,6 +19,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to generate help files, run tests
     - Reuse logging logic and validation:
         - Use helpers inside child process (created in 'scripts/minimal_init.lua') to add to some named log. Like `log('log-name', ...)` to add to log named `log-name` and `vim.uv.os_getenv = _G.with_args_log(vim.uv.os_getenv, "test")` to track usage of `vim.uv.os_getenv`.
         - Use helpers in test cases (defined in 'tests/helpers.lua') to validate logs. Like `child.validate_log('log-name', { ... })`  to validate-and-clear the log, `child.clear_log('log-name')` to clear it, etc. If helpers are used considerable number of times within the test file, create `local validate_log = ...` at the top, as in some other test files.
+        - There is a pre set up `vim.notify` mock that logs to a "notify" log. Use `child.validate_log('notify', { ... })` to see how `vim.notify` was used.
 
 ## Writing help annotations
 

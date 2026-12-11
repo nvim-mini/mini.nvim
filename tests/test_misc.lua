@@ -334,7 +334,6 @@ end
 T['log_clear()'] = new_set()
 
 T['log_clear()']['works'] = function()
-  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('_G.small_time = ' .. vim.inspect(small_time))
   local log = child.lua([[
     MiniMisc.log_add('desc 1', 1)
@@ -455,38 +454,18 @@ T['resize_window()']['correctly computes default `text_width` argument'] = funct
   eq(child.api.nvim_win_get_width(0), 40 + 4)
 end
 
-T['safely()'] = new_set({
-  hooks = {
-    pre_case = function()
-      -- Mock `vim.notify()`
-      child.lua([[
-        local inverse_levels = {}
-        for k, v in pairs(vim.log.levels) do
-          inverse_levels[v] = k
-        end
-        vim.notify = function(msg, lvl, opts)
-          log('notify', { msg, inverse_levels[lvl], opts })
-        end
-      ]])
-    end,
-  },
-})
+T['safely()'] = new_set()
 
 local safely = function(when, f_string)
   local lua_cmd = string.format('MiniMisc.safely(%s, %s)', vim.inspect(when), f_string)
   child.lua(lua_cmd)
 end
 
-local validate_notify_log = function(ref_log)
-  local log = child.get_log('notify')
-  eq(#log, #ref_log)
-  for i = 1, #log do
-    -- Validate notification message by pattern matching
-    expect.match(log[i][1], ref_log[i][1])
-    eq(log[i][2], ref_log[i][2])
-    eq(log[i][3], ref_log[i][3])
-  end
-
+local validate_single_warn = function(msg_pattern)
+  local notify_log = child.get_log('notify')
+  eq(#notify_log, 1)
+  expect.match(notify_log[1][1], msg_pattern)
+  eq(notify_log[1][2], 'WARN')
   child.clear_log('notify')
 end
 
@@ -511,7 +490,7 @@ T['safely()']['works with "now"'] = function()
   ]])
 
   -- Should execute, report error as a warning with useful traceback
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
 
   -- Should not block next code
   validate_log('safely', { { 'now' }, 'Should be still executed' })
@@ -526,7 +505,7 @@ T['safely()']['works with "later"'] = function()
 
   sleep(micro_time)
 
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
   validate_log('safely', { 'Should be executed first', { 'later' } })
 end
 
@@ -552,24 +531,24 @@ T['safely()']['works with "delay"'] = function()
   child.lua('_G.outer_fun()')
 
   sleep(delay - small_time)
-  validate_notify_log({})
+  validate_log('notify', {})
   sleep(2 * small_time)
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
   validate_log('safely', { { 'delay:' .. delay } })
 end
 
 T['safely()']['works with "event" without patterns'] = function()
   populate_nested_funs('event:InsertEnter,CmdlineEnter')
   child.lua('_G.outer_fun()')
-  validate_notify_log({})
+  validate_log('notify', {})
 
   -- Should execute exactly once on whichever event triggers first
   type_keys('i')
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
   validate_log('safely', { { 'event:InsertEnter,CmdlineEnter' } })
 
   type_keys('<Esc>', ':')
-  validate_notify_log({})
+  validate_log('notify', {})
 
   -- Should not block triggering other events (even nested) inside callback
   child.lua([[
@@ -593,57 +572,57 @@ T['safely()']['works with "event" with patterns'] = function()
   local setup = function(when)
     populate_nested_funs(when)
     child.lua('_G.outer_fun()')
-    validate_notify_log({})
+    validate_log('notify', {})
   end
 
   -- Should execute exactly once on whichever combo triggers first
   local when_cmdline = 'event:CmdlineEnter,CmdlineLeave~:,/'
   setup(when_cmdline)
   type_keys(':')
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
   validate_log('safely', { { when_cmdline } })
   type_keys('<Esc>')
-  validate_notify_log({})
+  validate_log('notify', {})
   validate_log('safely', {})
 
   setup(when_cmdline)
   type_keys('/')
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
   validate_log('safely', { { when_cmdline } })
   type_keys('<Esc>')
-  validate_notify_log({})
+  validate_log('notify', {})
   validate_log('safely', {})
 
   -- Order of events in `when` should not matter
   local when_cmdline_2 = 'event:CmdlineLeave,CmdlineEnter~/,:'
   setup(when_cmdline_2)
   type_keys(':')
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
   validate_log('safely', { { when_cmdline_2 } })
   type_keys('<Esc>')
-  validate_notify_log({})
+  validate_log('notify', {})
   validate_log('safely', {})
 end
 
 T['safely()']['works with "filetype"'] = function()
   populate_nested_funs('filetype:aaa,bbb')
   child.lua('_G.outer_fun()')
-  validate_notify_log({})
+  validate_log('notify', {})
 
   local buf_id = child.api.nvim_create_buf(false, true)
   child.api.nvim_set_current_buf(buf_id)
-  validate_notify_log({})
+  validate_log('notify', {})
 
   -- Should execute exactly once and only on relevant filetypes
   child.bo.filetype = 'xxx'
-  validate_notify_log({})
+  validate_log('notify', {})
 
   child.bo.filetype = 'aaa'
-  validate_notify_log({ { 'My custom error.*inner_fun.*safely.*outer_fun', 'WARN' } })
+  validate_single_warn('My custom error.*inner_fun.*safely.*outer_fun')
   validate_log('safely', { { 'filetype:aaa,bbb' } })
 
   child.bo.filetype = 'bbb'
-  validate_notify_log({})
+  validate_log('notify', {})
   validate_log('safely', {})
 end
 
@@ -1102,7 +1081,6 @@ T['setup_termbg_sync()']['does nothing if there is no proper stdout'] = function
 end
 
 T['setup_termbg_sync()']['handles no response from terminal emulator'] = function()
-  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('MiniMisc.setup_termbg_sync()')
   validate_termbg_augroup(true)
 
@@ -1111,15 +1089,11 @@ T['setup_termbg_sync()']['handles no response from terminal emulator'] = functio
   validate_termbg_augroup(false)
 
   -- Should show informative notification
-  local ref_notify = {
-    '(mini.misc) `setup_termbg_sync()` did not get proper response from terminal emulator',
-    child.lua_get('vim.log.levels.WARN'),
-  }
-  validate_log('notify', { ref_notify })
+  local warn_msg = '(mini.misc) `setup_termbg_sync()` did not get proper response from terminal emulator'
+  validate_log('notify', { { warn_msg, 'WARN' } })
 end
 
 T['setup_termbg_sync()']['handles bad response from terminal emulator'] = function()
-  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('MiniMisc.setup_termbg_sync()')
 
   -- Should not delete augroup/autocommand or show notification yet, because
@@ -1135,16 +1109,12 @@ T['setup_termbg_sync()']['handles bad response from terminal emulator'] = functi
   -- After timeout delay it should cleanup and show all bad responses
   child.uv.sleep(no_term_response_delay + small_time)
   validate_termbg_augroup(false)
-  local ref_notify = {
-    '(mini.misc) `setup_termbg_sync()` did not get proper response from terminal emulator,'
-      .. ' only these: { "something-bad", "other-bad" }',
-    child.lua_get('vim.log.levels.WARN'),
-  }
-  validate_log('notify', { ref_notify })
+  local warn_msg = '(mini.misc) `setup_termbg_sync()` did not get proper response from terminal emulator,'
+    .. ' only these: { "something-bad", "other-bad" }'
+  validate_log('notify', { { warn_msg, 'WARN' } })
 end
 
 T['setup_termbg_sync()']['handles parallel unrelated `TermResponse` events'] = function()
-  child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
   child.lua('MiniMisc.setup_termbg_sync()')
 
   local validate_n_termresponse = function(ref_n)

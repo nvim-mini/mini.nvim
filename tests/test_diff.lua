@@ -130,26 +130,6 @@ local validate_git_spawn_log = function(ref_log)
   end
 end
 
--- - Notifications
-local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
-
-local validate_notifications = function(ref_log, msg_pattern)
-  local notify_log = child.get_log('notify')
-  local n = math.max(#notify_log, #ref_log)
-  for i = 1, n do
-    local real, ref = notify_log[i], ref_log[i]
-    if real == nil then
-      eq('Real notify log does not have entry for present reference log entry', ref)
-    elseif ref == nil then
-      eq(real, 'Reference does not have entry for present notify log entry')
-    else
-      local expect_msg = msg_pattern and expect.match or eq
-      expect_msg(real[1], ref[1])
-      eq(real[2], child.lua_get('vim.log.levels.' .. ref[2]))
-    end
-  end
-end
-
 -- Module helpers
 local setup_enabled_buffer = function()
   -- Usually used to make tests on not initial (kind of special) buffer
@@ -197,7 +177,6 @@ local T = new_set({
     pre_case = function()
       child.setup()
       child.set_size(10, 15)
-      mock_notify()
       setup_with_dummy_source()
       clear_log('dummy')
     end,
@@ -1354,19 +1333,19 @@ T['do_hunks()']['works with no hunks'] = function()
   -- Apply
   do_hunks(0, 'apply')
   validate_log('dummy', {})
-  validate_notifications({ { '(mini.diff) No hunks to apply', 'INFO' } })
+  validate_log('notify', { { '(mini.diff) No hunks to apply', 'INFO' } })
   clear_log('notify')
 
   -- Yank
   do_hunks(0, 'yank')
   eq(child.fn.getreg('"'), '')
-  validate_notifications({ { '(mini.diff) No hunks to yank', 'INFO' } })
+  validate_log('notify', { { '(mini.diff) No hunks to yank', 'INFO' } })
   clear_log('notify')
 
   -- Reset
   do_hunks(0, 'reset')
   eq(get_lines(), { 'aaa' })
-  validate_notifications({ { '(mini.diff) No hunks to reset', 'INFO' } })
+  validate_log('notify', { { '(mini.diff) No hunks to reset', 'INFO' } })
   clear_log('notify')
 end
 
@@ -1685,7 +1664,7 @@ T['goto_hunk()']['allows too big `opts.n_times`'] = function()
     set_cursor(4, 0)
     goto_hunk(direction, { n_times = 1000 })
     eq(get_cursor(), ref_cursor)
-    validate_notifications({})
+    validate_log('notify', {})
   end
 
   -- Should partially go until reaches the end
@@ -1722,8 +1701,7 @@ T['goto_hunk()']['respects `opts.wrap`'] = function()
     set_cursor(unpack(init_cursor))
     goto_hunk(direction, { n_times = n_times })
     eq(get_cursor(), ref_cursor)
-    validate_notifications({ { '(mini.diff) Wrapped around edge in direction "' .. direction .. '"', 'INFO' } })
-    clear_log('notify')
+    validate_log('notify', { { '(mini.diff) Wrapped around edge in direction "' .. direction .. '"', 'INFO' } })
   end
 
   validate('prev', { 1, 0 }, { 7, 0 })
@@ -1755,7 +1733,7 @@ T['goto_hunk()']['does not wrap around edges by default'] = function()
     set_cursor(unpack(init_cursor))
     goto_hunk(direction)
     eq(get_cursor(), init_cursor)
-    validate_notifications({ { '(mini.diff) No hunk ranges in direction "' .. direction .. '"', 'INFO' } })
+    validate_log('notify', { { '(mini.diff) No hunk ranges in direction "' .. direction .. '"', 'INFO' } })
     clear_log('notify')
   end
 
@@ -1770,7 +1748,7 @@ T['goto_hunk()']['works with no hunks'] = function()
   local cursor = get_cursor()
   goto_hunk('next')
   eq(get_cursor(), cursor)
-  validate_notifications({ { '(mini.diff) No hunks to go to', 'INFO' } })
+  validate_log('notify', { { '(mini.diff) No hunks to go to', 'INFO' } })
 end
 
 T['goto_hunk()']['correctly computes contiguous ranges'] = function()
@@ -2960,7 +2938,7 @@ T['Operator']['apply']['works on not proper textobject'] = function()
   set_ref_text(0, { 'aaa', 'ccc' })
 
   type_keys('G', 'ghgh')
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.diff) No hunk range under cursor', 'INFO' },
     { '(mini.diff) Not a proper textobject', 'INFO' },
   })
@@ -3099,7 +3077,7 @@ T['Operator']['reset']['works on not proper textobject'] = function()
   set_ref_text(0, { 'aaa', 'ccc' })
 
   type_keys('G', 'gHgh')
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.diff) No hunk range under cursor', 'INFO' },
     { '(mini.diff) Not a proper textobject', 'INFO' },
   })
@@ -3182,7 +3160,7 @@ T['Textobject']['works when not inside hunk range'] = function()
   set_cursor(1, 0)
   type_keys('d', 'gh')
   eq(get_lines(), { 'aaa', 'bbb' })
-  validate_notifications({ { '(mini.diff) No hunk range under cursor', 'INFO' } })
+  validate_log('notify', { { '(mini.diff) No hunk range under cursor', 'INFO' } })
 end
 
 T['Textobject']['allows dot-repeat across buffers'] = function()
