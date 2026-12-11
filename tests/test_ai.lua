@@ -272,7 +272,7 @@ T['find_textobject()']['respects custom textobjects'] = function()
   local line, column = 'aabbcc', 0
 
   validate_find1d(line, column, { 'a', 'c' }, nil)
-  child.lua([[MiniAi.config.custom_textobjects = { c = { '()c()' } }]])
+  child.lua['MiniAi.config.custom_textobjects'] = { c = { '()c()' } }
   validate_find1d(line, column, { 'a', 'c' }, { 5, 5 })
 end
 
@@ -370,32 +370,32 @@ end
 
 T['find_textobject()']['handles function as textobject spec']['returns region'] = function()
   -- Should take arguments from corresponding `find_textobject()` call
-  child.lua([[_G.full_buffer = function(ai_type, id, opts)
+  child.lua.full_buffer = function(ai_type, id, opts)
     local from = { line = 1, col = 1 }
     local to = { line = vim.fn.line('$'), col = vim.fn.getline('$'):len() }
     if ai_type == 'i' then to.col = to.col - 1 end
     return { from = from, to = to }
-  end]])
+  end
   child.lua([[MiniAi.config.custom_textobjects = { g = _G.full_buffer }]])
   validate_find({ 'aaaaa', 'bbbb', 'ccc' }, { 2, 0 }, { 'a', 'g' }, { { 1, 1 }, { 3, 3 } })
   validate_find({ 'aaaaa', 'bbbb', 'ccc' }, { 2, 0 }, { 'i', 'g' }, { { 1, 1 }, { 3, 2 } })
 
   -- Should return region as is (taking precedence over options)
-  child.lua('MiniAi.config.n_lines = 0')
-  child.lua([[MiniAi.config.search_method = 'next']])
+  child.lua['MiniAi.config.n_lines'] = 0
+  child.lua['MiniAi.config.search_method'] = 'next'
   validate_find({ 'aaaaa', 'bbbb', 'ccc' }, { 2, 0 }, { 'a', 'g' }, { { 1, 1 }, { 3, 3 } })
 end
 
 T['find_textobject()']['handles function as textobject spec']['returns array of regions'] = function()
   -- Should take arguments from corresponding `find_textobject()` call
-  child.lua([[_G.fixed_regions = function(_, _, _)
+  child.lua.fixed_regions = function(_, _, _)
     local res = {}
     res[1] = { from = { line = 1, col = 1 }, to = { line = 1, col = 2 } }
     res[2] = { from = { line = 1, col = 1 }, to = { line = 1, col = 4 } }
     res[3] = { from = { line = 2, col = 1 }, to = { line = 2, col = 2 } }
     res[4] = { from = { line = 2, col = 1 }, to = { line = 2, col = 4 } }
     return res
-  end]])
+  end
   child.lua([[MiniAi.config.custom_textobjects = { r = _G.fixed_regions }]])
 
   local lines = { 'aaaaa', 'bbbb', 'ccc' }
@@ -405,20 +405,20 @@ T['find_textobject()']['handles function as textobject spec']['returns array of 
   validate_find(lines, { 3, 0 }, { 'a', 'r' }, nil)
 
   -- Should pick best region according to options
-  child.lua([[MiniAi.config.n_lines = 0]])
+  child.lua['MiniAi.config.n_lines'] = 0
   validate_find(lines, { 1, 4 }, { 'a', 'r' }, nil)
 
-  child.lua([[MiniAi.config.n_lines = 10]])
-  child.lua([[MiniAi.config.search_method = 'cover']])
+  child.lua['MiniAi.config.n_lines'] = 10
+  child.lua['MiniAi.config.search_method'] = 'cover'
   validate_find(lines, { 1, 4 }, { 'a', 'r' }, nil)
 
   -- Should account for region `vis_mode`
-  child.lua([[_G.line_regions = function(_, _, _)
+  child.lua.line_regions = function(_, _, _)
     return {
       { from = { line = 1, col = 1 }, to = { line = 2, col = 1 }, vis_mode = 'V' },
       { from = { line = 3, col = 1 }, to = { line = 4, col = 1 }, vis_mode = 'V' },
     }
-  end]])
+  end
   child.lua([[MiniAi.config.custom_textobjects = { m = _G.line_regions }]])
 
   local ref_region_1 = { { 1, 1 }, { 2, 1 }, vis_mode = 'V' }
@@ -428,12 +428,11 @@ T['find_textobject()']['handles function as textobject spec']['returns array of 
 end
 
 T['find_textobject()']['handles function as specification item'] = function()
-  child.lua([[_G.c_spec = {
-    '%b()',
-    function(s, init) if init > 1 then return end; return 2, s:len() end,
-    '^().*().$'
-  }]])
-  child.lua([[MiniAi.config.custom_textobjects = { c = _G.c_spec }]])
+  child.lua.f = function(s, init)
+    if init > 1 then return end
+    return 2, s:len()
+  end
+  child.lua('MiniAi.config.custom_textobjects = { c = { "%b()", _G.f, "^().*().$" } }')
   validate_find1d('aa(bb)', 0, { 'a', 'c' }, { 4, 6 })
   validate_find1d('aa(bb)', 0, { 'i', 'c' }, { 4, 5 })
 end
@@ -449,12 +448,11 @@ T['find_textobject()']['handles callable table']['as textobject spec'] = functio
 end
 
 T['find_textobject()']['handles callable table']['as specification item'] = function()
-  child.lua([[_G.c_spec = {
-    '%b()',
-    setmetatable({}, {__call = function(_, s, init) if init > 1 then return end; return 2, s:len() end}),
-    '^().*().$'
-  }]])
-  child.lua([[MiniAi.config.custom_textobjects = { c = _G.c_spec }]])
+  child.lua.f = function(_, s, init)
+    if init > 1 then return end
+    return 2, s:len()
+  end
+  child.lua('MiniAi.config.custom_textobjects = { c = { "%b()", setmetatable({}, { __call = _G.f }), "^().*().$" } }')
   validate_find1d('aa(bb)', 0, { 'a', 'c' }, { 4, 6 })
   validate_find1d('aa(bb)', 0, { 'i', 'c' }, { 4, 5 })
 end
@@ -484,7 +482,7 @@ T['find_textobject()']['shows message if no region is found'] = function()
 end
 
 T['find_textobject()']['respects `config.silent`'] = function()
-  child.lua('MiniAi.config.silent = true')
+  child.lua['MiniAi.config.silent'] = true
 
   validate_find1d('aa', 0, { 'a', ')' }, nil)
   eq(get_latest_message(), '')
@@ -588,10 +586,9 @@ end
 
 T['move_cursor()']['handles function as textobject spec'] = function()
   -- Should call it only once
-  child.lua('_G.n = 0')
-  child.lua([[MiniAi.config.custom_textobjects = { c = function() _G.n = _G.n + 1; return { '()c()' } end }]])
+  child.lua('MiniAi.config.custom_textobjects = { c = _G.with_args_log(function() return { "()c()" } end, "test") }')
   validate_move1d('aabbcc', 0, { 'left', 'a', 'c' }, 4)
-  eq(child.lua_get('_G.n'), 1)
+  eq(child.get_n_log('test'), 1)
 end
 
 T['move_cursor()']['works with empty region'] = function()
@@ -609,14 +606,14 @@ T['gen_spec'] = new_set()
 T['gen_spec']['argument()'] = new_set()
 
 T['gen_spec']['argument()']['works'] = function()
-  child.lua([[MiniAi.config.custom_textobjects = { A = MiniAi.gen_spec.argument() }]])
+  child.lua('MiniAi.config.custom_textobjects = { A = MiniAi.gen_spec.argument() }')
 
   validate_find1d('f(aa, bb)', 0, { 'a', 'A' }, { 3, 5 })
   validate_find1d('f(aa, bb)', 0, { 'i', 'A' }, { 3, 4 })
 end
 
 T['gen_spec']['argument()']['respects `opts.brackets`'] = function()
-  child.lua([[MiniAi.config.custom_textobjects = { A = MiniAi.gen_spec.argument({ brackets = { '%b()' } }) }]])
+  child.lua('MiniAi.config.custom_textobjects = { A = MiniAi.gen_spec.argument({ brackets = { "%b()" } }) }')
 
   validate_find1d('(aa, bb)', 0, { 'a', 'A' }, { 2, 4 })
   validate_find1d('[aa, bb]', 0, { 'a', 'A' }, nil)
@@ -666,14 +663,14 @@ end
 T['gen_spec']['function_call()'] = new_set()
 
 T['gen_spec']['function_call()']['works'] = function()
-  child.lua([[MiniAi.config.custom_textobjects = { F = MiniAi.gen_spec.function_call() }]])
+  child.lua('MiniAi.config.custom_textobjects = { F = MiniAi.gen_spec.function_call() }')
 
   validate_find1d('f.g_h(x)', 0, { 'a', 'F' }, { 1, 8 })
   validate_find1d('f.g_h(x)', 0, { 'i', 'F' }, { 7, 7 })
 end
 
 T['gen_spec']['function_call()']['respects `opts.name_pattern`'] = function()
-  child.lua([[MiniAi.config.custom_textobjects = { F = MiniAi.gen_spec.function_call({ name_pattern = '[%w_]' }) }]])
+  child.lua('MiniAi.config.custom_textobjects = { F = MiniAi.gen_spec.function_call({ name_pattern = "[%w_]" }) }')
 
   validate_find1d('f.g_h(x)', 0, { 'a', 'F' }, { 3, 8 })
   validate_find1d('f.g_h(x)', 0, { 'i', 'F' }, { 7, 7 })
@@ -682,7 +679,7 @@ end
 T['gen_spec']['pair()'] = new_set()
 
 T['gen_spec']['pair()']['works'] = function()
-  child.lua([[MiniAi.config.custom_textobjects = { x = MiniAi.gen_spec.pair('x', 'y') }]])
+  child.lua('MiniAi.config.custom_textobjects = { x = MiniAi.gen_spec.pair("x", "y") }')
 
   validate_find1d('aaxbbycc', 3, { 'a', 'x' }, { 3, 6 })
   validate_find1d('aaxbbycc', 3, { 'i', 'x' }, { 4, 5 })
@@ -862,12 +859,12 @@ T['gen_spec']['treesitter()']['respects plugin options'] = function()
   local lines = get_lines()
 
   -- `opts.n_lines`
-  child.lua('MiniAi.config.n_lines = 0')
+  child.lua['MiniAi.config.n_lines'] = 0
   validate_find(lines, { 9, 0 }, { 'a', 'F' }, nil)
 
   -- `opts.search_method`
-  child.lua('MiniAi.config.n_lines = 50')
-  child.lua('MiniAi.config.search_method = "next"')
+  child.lua['MiniAi.config.n_lines'] = 50
+  child.lua['MiniAi.config.search_method'] = 'next'
   validate_find(lines, { 9, 0 }, { 'a', 'F' }, nil)
 end
 
@@ -1042,16 +1039,13 @@ end
 
 T['select_textobject()']['respects `vis_mode` from textobject region'] = function()
   -- Should respect `vis_mode` in a region
-  local validate = function(tobj_vis_mode, type_vis_mode)
-    local lua_cmd = string.format(
-      [[_G.cur_line = function(ai_type, id, opts)
-        return { from = { line = vim.fn.line('.'), col = 1 }, vis_mode = '%s' }
-      end]],
-      tobj_vis_mode
-    )
-    child.lua(lua_cmd)
-    child.lua([[MiniAi.config.custom_textobjects = { c = _G.cur_line }]])
+  child.lua.cur_line = function(ai_type, id, opts)
+    return { from = { line = vim.fn.line('.'), col = 1 }, vis_mode = _G.tobj_vis_mode }
+  end
+  child.lua('MiniAi.config.custom_textobjects = { c = _G.cur_line }')
 
+  local validate = function(tobj_vis_mode, type_vis_mode)
+    child.lua.tobj_vis_mode = tobj_vis_mode
     set_lines({ 'aaaa', 'bbbb' })
     type_keys(type_vis_mode, 'ac')
     eq(child.fn.mode(), tobj_vis_mode)
@@ -1106,7 +1100,7 @@ T['Search method']['works with "cover"'] = function()
 end
 
 T['Search method']['works with "cover" in Operator-pending mode'] = function()
-  child.lua([[MiniAi.config.search_method = 'cover']])
+  child.lua['MiniAi.config.search_method'] = 'cover'
 
   for i = 3, 6 do
     validate_edit1d('(aa(bb))', i, 'ca)', '(aa)', 3)
@@ -1164,7 +1158,7 @@ T['Search method']['works with "cover_or_next"'] = function()
 end
 
 T['Search method']['works with "cover_or_next" in Operator-pending mode'] = function()
-  child.lua([[MiniAi.config.search_method = 'cover_or_next']])
+  child.lua['MiniAi.config.search_method'] = 'cover_or_next'
 
   for i = 4, 10 do
     validate_edit1d('(aa)bbb(cc)', i, 'ca)', '(aa)bbb', 7)
@@ -1222,7 +1216,7 @@ T['Search method']['works with "cover_or_prev"'] = function()
 end
 
 T['Search method']['works with "cover_or_prev" in Operator-pending mode'] = function()
-  child.lua([[MiniAi.config.search_method = 'cover_or_prev']])
+  child.lua['MiniAi.config.search_method'] = 'cover_or_prev'
 
   for i = 0, 6 do
     validate_edit1d('(aa)bbb(cc)', i, 'ca)', 'bbb(cc)', 0)
@@ -1301,7 +1295,7 @@ T['Search method']['works with "cover_or_nearest"'] = function()
 end
 
 T['Search method']['works with "cover_or_nearest" in Operator-pending mode'] = function()
-  child.lua([[MiniAi.config.search_method = 'cover_or_nearest']])
+  child.lua['MiniAi.config.search_method'] = 'cover_or_nearest'
 
   for i = 0, 5 do
     validate_edit1d('(aa)bbb(cc)', i, 'ca)', 'bbb(cc)', 0)
@@ -1366,7 +1360,7 @@ T['Search method']['works with "next"'] = function()
 end
 
 T['Search method']['works with "next" in Operator-pending mode'] = function()
-  child.lua([[MiniAi.config.search_method = 'next']])
+  child.lua['MiniAi.config.search_method'] = 'next'
 
   for i = 4, 8 do
     validate_edit1d('(aa)(bbb)(cc)', i, 'ca)', '(aa)(bbb)', 9)
@@ -1421,7 +1415,7 @@ T['Search method']['works with "prev"'] = function()
 end
 
 T['Search method']['works with "prev" in Operator-pending mode'] = function()
-  child.lua([[MiniAi.config.search_method = 'prev']])
+  child.lua['MiniAi.config.search_method'] = 'prev'
 
   for i = 4, 8 do
     validate_edit1d('(aa)(bbb)(cc)', i, 'ca)', '(bbb)(cc)', 0)
@@ -1503,7 +1497,7 @@ T['Search method']['works with "nearest"'] = function()
 end
 
 T['Search method']['works with "nearest" in Operator-pending mode'] = function()
-  child.lua([[MiniAi.config.search_method = 'nearest']])
+  child.lua['MiniAi.config.search_method'] = 'nearest'
 
   for i = 4, 6 do
     validate_edit1d('(aa)(bbb)(cc)', i, 'ca)', '(bbb)(cc)', 0)
@@ -1551,7 +1545,7 @@ end
 T['Textobject']['works with multicursor'] = function()
   if child.fn.has('nvim-0.13') == 0 then MiniTest.skip('Multicursor is available in Neovim>=0.13') end
 
-  child.lua('MiniAi.config.search_method = "cover"')
+  child.lua['MiniAi.config.search_method'] = 'cover'
 
   local validate_one = function(keys, lines_after, cursor_after, multicursor_after)
     local lines = { '(aa) (bbb)', '(ccc) (dddd)' }
@@ -1918,12 +1912,12 @@ T['Textobject']['opens just enough folds'] = function()
 end
 
 T['Textobject']['does not trigger extra `ModeChanged` events'] = function()
-  child.lua([[_G.line = function(ai_type, id, opts)
+  child.lua.line = function(_, _, _)
     local line = vim.fn.line('.')
     local from = { line = line, col = 1 }
     local to = { line = line, col = vim.fn.getline('.'):len() }
     return { from = from, to = to, vis_mode = 'V' }
-  end]])
+  end
   child.lua('MiniAi.config.custom_textobjects = { g = _G.line }')
 
   child.cmd('au ModeChanged * lua log("events", { vim.v.event.old_mode, vim.v.event.new_mode })')
@@ -1995,16 +1989,14 @@ T['Textobject']['shows message if no textobject is found'] = function()
     eq(get_latest_message(), msg)
   end
 
-  validate(
-    'a)',
+  local msg =
     [[(mini.ai) No textobject "a)" found covering region within 50 lines and `search_method = 'cover_or_next'`.]]
-  )
+  validate('a)', msg)
 
-  child.lua([[MiniAi.config.n_lines = 1; MiniAi.config.search_method = 'cover']])
-  validate(
-    '2i]',
-    [[(mini.ai) No textobject "i]" found covering region 2 times within 1 line and `search_method = 'cover'`.]]
-  )
+  child.lua['MiniAi.config.n_lines'] = 1
+  child.lua['MiniAi.config.search_method'] = 'cover'
+  msg = [[(mini.ai) No textobject "i]" found covering region 2 times within 1 line and `search_method = 'cover'`.]]
+  validate('2i]', msg)
 end
 
 T['Textobject']['shows message for empty textobject in Operator-pending mode'] = function()
@@ -2037,7 +2029,7 @@ T['Textobject']['respects `config.silent`'] = function()
   child.set_size(5, 40)
   child.tweak_visual_guicursor()
   child.o.showcmd = false
-  child.lua('MiniAi.config.silent = true')
+  child.lua['MiniAi.config.silent'] = true
 
   child.o.timeoutlen = 2 * small_time
   local total_wait_time = reminder_delay + child.o.timeoutlen + small_time
@@ -2100,7 +2092,7 @@ end
 T['Textobject next/last']['works with multicursor'] = function()
   if child.fn.has('nvim-0.13') == 0 then MiniTest.skip('Multicursor is available in Neovim>=0.13') end
 
-  child.lua('MiniAi.config.search_method = "cover"')
+  child.lua['MiniAi.config.search_method'] = 'cover'
 
   local validate_one = function(keys, lines_after, cursor_after, multicursor_after)
     local lines = { '(aa) (bbb) (cccc)', '(ddd) (eeee) (fffff)' }
@@ -2240,7 +2232,7 @@ end
 T['Motion']['works with multicursor'] = function()
   if child.fn.has('nvim-0.13') == 0 then MiniTest.skip('Multicursor is available in Neovim>=0.13') end
 
-  child.lua('MiniAi.config.search_method = "cover"')
+  child.lua['MiniAi.config.search_method'] = 'cover'
 
   -- Normal mode
   local lines = { '(aa) (bbb)', '(ccc) (dddd)' }
@@ -2730,7 +2722,7 @@ T['Builtin']['Argument']['works with whitespace argument'] = function()
 end
 
 T['Builtin']['Argument']['does not match with cursor on covering bracket'] = function()
-  child.lua([[MiniAi.config.search_method = 'cover']])
+  child.lua['MiniAi.config.search_method'] = 'cover'
 
   validate_no_tobj1d('f(a)', 1, 'aa')
   validate_no_tobj1d('f(a)', 1, 'ia')
@@ -3189,7 +3181,7 @@ T['Builtin']['User prompt']['works with multicursor'] = new_set({ parametrize = 
     if child.fn.has('nvim-0.13') == 0 then MiniTest.skip('Multicursor is available in Neovim>=0.13') end
     if use_miniinput then child.lua('require("mini.input").setup()') end
 
-    child.lua('MiniAi.config.search_method = "cover"')
+    child.lua['MiniAi.config.search_method'] = 'cover'
     local lines_before, cursor_before = { '%*aa*% %*bbb*%', '%*ccc*% %*dddd*%' }, { 1, 0 }
     local keys = { 'Qj', 'd', 'i?', '%*', '<CR>', '*%', '<CR>', 'W', '.' }
     local lines_after, cursor_after = { '%**% %*bbb*%', '%**% %**%' }, { 2, 7 }
@@ -3290,13 +3282,13 @@ T['Builtin']['Default']['detects covering with smallest width'] = function()
   validate_edit1d('_a_b_c_b_a_', 5, 'di_', '_a_b__b_a_', 5)
 end
 
-local set_custom_tobj = function(tbl) child.lua('MiniAi.config.custom_textobjects = ' .. vim.inspect(tbl)) end
+local set_custom_tobj = function(tbl) child.lua['MiniAi.config.custom_textobjects'] = tbl end
 
 T['Custom textobject'] = new_set()
 
 T['Custom textobject']['works'] = function()
   -- From `MiniAi.config`
-  child.lua([[MiniAi.config.custom_textobjects = { x = { 'x()x()x' } }]])
+  child.lua['MiniAi.config.custom_textobjects'] = { x = { 'x()x()x' } }
   validate_tobj1d('aaxxxbb', 0, 'ax', { 3, 5 })
   validate_tobj1d('aaxxxbb', 0, 'ix', { 4, 4 })
 
@@ -3396,18 +3388,18 @@ T['Custom textobject']['handles function as textobject spec'] = function()
 
   -- Function which returns region. Should take arguments from corresponding
   -- `find_textobject()` call.
-  child.lua([[_G.full_buffer = function(ai_type, id, opts)
+  child.lua.full_buffer = function(ai_type, id, opts)
     local from = { line = 1, col = 1 }
     local to = { line = vim.fn.line('$'), col = vim.fn.getline('$'):len() }
     if ai_type == 'i' then to.col = to.col - 1 end
     return { from = from, to = to }
-  end]])
-  child.lua([[MiniAi.config.custom_textobjects = { g = _G.full_buffer }]])
+  end
+  child.lua('MiniAi.config.custom_textobjects = { g = _G.full_buffer }')
   validate_tobj({ 'aaaaa', 'bbbb', 'ccc' }, { 2, 0 }, 'ag', { { 1, 1 }, { 3, 3 } })
   validate_tobj({ 'aaaaa', 'bbbb', 'ccc' }, { 2, 0 }, 'ig', { { 1, 1 }, { 3, 2 } })
 
   -- Function which returns region array
-  child.lua([[_G.long_lines = function(_, _, _)
+  child.lua.long_lines = function(_, _, _)
     local res = {}
     for i = 1, vim.api.nvim_buf_line_count(0) do
       local cur_line = vim.fn.getline(i)
@@ -3417,28 +3409,28 @@ T['Custom textobject']['handles function as textobject spec'] = function()
       end
     end
     return res
-  end]])
+  end
   child.lua('MiniAi.config.custom_textobjects = { L = _G.long_lines }')
 
   local lines = { string.rep('a', 80), string.rep('b', 81), string.rep('c', 80), string.rep('d', 81) }
   validate_tobj(lines, { 1, 0 }, 'aL', { { 2, 1 }, { 2, 81 } })
   validate_tobj(lines, { 2, 0 }, 'aL', { { 2, 1 }, { 2, 81 } })
 
-  child.lua([[MiniAi.config.search_method = 'next']])
+  child.lua['MiniAi.config.search_method'] = 'next'
   validate_tobj(lines, { 2, 0 }, 'aL', { { 4, 1 }, { 4, 81 } })
 
-  child.lua('MiniAi.config.n_lines = 0')
+  child.lua['MiniAi.config.n_lines'] = 0
   validate_no_tobj(lines, { 2, 0 }, 'aL')
 
   -- Function which returns region array with `vis_mode` set
-  child.lua([[MiniAi.config.search_method = 'cover']])
-  child.lua('MiniAi.config.n_lines = 50')
-  child.lua([[_G.line_regions = function(_, _, _)
+  child.lua['MiniAi.config.search_method'] = 'cover'
+  child.lua['MiniAi.config.n_lines'] = 50
+  child.lua.line_regions = function(_, _, _)
     return {
       { from = { line = 1, col = 1 }, to = { line = 2, col = 1 }, vis_mode = 'V' },
       { from = { line = 3, col = 1 }, to = { line = 4, col = 1 }, vis_mode = 'V' },
     }
-  end]])
+  end
   child.lua('MiniAi.config.custom_textobjects = { m = _G.line_regions }')
 
   set_lines({ 'aaa', 'bbb', 'ccc', 'ddd' })
@@ -3448,12 +3440,11 @@ T['Custom textobject']['handles function as textobject spec'] = function()
 end
 
 T['Custom textobject']['handles function as specification item'] = function()
-  child.lua([[_G.c_spec = {
-    '%b()',
-    function(s, init) if init > 1 then return end; return 2, s:len() end,
-    '^().*().$'
-  }]])
-  child.lua([[MiniAi.config.custom_textobjects = { c = _G.c_spec }]])
+  child.lua.f = function(s, init)
+    if init > 1 then return end
+    return 2, s:len()
+  end
+  child.lua('MiniAi.config.custom_textobjects = { c = { "%b()", _G.f, "^().*().$" } }')
   validate_tobj1d('aa(bb)', 0, 'ac', { 4, 6 })
   validate_tobj1d('aa(bb)', 0, 'ic', { 4, 5 })
 end
@@ -3536,10 +3527,10 @@ end
 T['Custom textobject']['documented examples'] = new_set()
 
 T['Custom textobject']['documented examples']['function call with name from user input'] = function()
-  child.lua([[_G.fun_prompt = function()
+  child.lua.fun_prompt = function()
     local left_edge = vim.pesc(vim.fn.input('Function name: '))
     return { string.format('%s+%%b()', left_edge), '^.-%(().*()%)$' }
-  end]])
+  end
   child.lua('MiniAi.config.custom_textobjects = { F = _G.fun_prompt }')
 
   validate_tobj1d('aa(xx) bb(xx)', 0, 'aFbb<CR>', { 8, 13 })
@@ -3547,11 +3538,11 @@ T['Custom textobject']['documented examples']['function call with name from user
 end
 
 T['Custom textobject']['documented examples']['full buffer'] = function()
-  child.lua([[_G.full_buffer = function()
+  child.lua.full_buffer = function()
     local from = { line = 1, col = 1 }
     local to = { line = vim.fn.line('$'), col = math.max(vim.fn.getline('$'):len(), 1) }
     return { from = from, to = to, vis_mode = 'V' }
-  end]])
+  end
   child.lua('MiniAi.config.custom_textobjects = { g = _G.full_buffer }')
 
   validate_tobj({ 'aaaa', 'bbb', 'cc' }, { 2, 0 }, 'ag', { 1, 3 }, 'V')
@@ -3559,7 +3550,7 @@ T['Custom textobject']['documented examples']['full buffer'] = function()
 end
 
 T['Custom textobject']['documented examples']['wide lines'] = function()
-  child.lua([[_G.long_lines = function(_, _, _)
+  child.lua.long_lines = function(_, _, _)
     local res = {}
     for i = 1, vim.api.nvim_buf_line_count(0) do
       local cur_line = vim.fn.getline(i)
@@ -3569,30 +3560,26 @@ T['Custom textobject']['documented examples']['wide lines'] = function()
       end
     end
     return res
-  end]])
+  end
   child.lua('MiniAi.config.custom_textobjects = { L = _G.long_lines }')
 
   local lines = { string.rep('a', 80), string.rep('b', 81), string.rep('c', 80), string.rep('d', 81) }
   validate_tobj(lines, { 1, 0 }, 'aL', { { 2, 1 }, { 2, 81 } })
   validate_tobj(lines, { 2, 0 }, 'aL', { { 2, 1 }, { 2, 81 } })
 
-  child.lua([[MiniAi.config.search_method = 'next']])
+  child.lua['MiniAi.config.search_method'] = 'next'
   validate_tobj(lines, { 2, 0 }, 'aL', { { 4, 1 }, { 4, 81 } })
 
-  child.lua([[MiniAi.config.n_lines = 0]])
+  child.lua['MiniAi.config.n_lines'] = 0
   validate_no_tobj(lines, { 2, 0 }, 'aL')
 end
 
 T['Custom textobject']['documented examples']['balanced parenthesis with big enough width'] = function()
-  child.lua([[_G.wide_parens_spec = {
-    '%b()',
-    function(s, init)
-      if init > 1 or s:len() < 5 then return end
-      return 1, s:len()
-    end,
-    '^.().*().$'
-  }]])
-  child.lua('MiniAi.config.custom_textobjects = { p = _G.wide_parens_spec }')
+  child.lua.f = function(s, init)
+    if init > 1 or s:len() < 5 then return end
+    return 1, s:len()
+  end
+  child.lua('MiniAi.config.custom_textobjects = { p = { "%b()", _G.f, "^.().*().$" } }')
 
   validate_tobj1d('() (a) (aa) (aaa)', 0, 'ap', { 13, 17 })
 end

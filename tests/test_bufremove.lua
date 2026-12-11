@@ -157,7 +157,7 @@ local validate_disable = function(var_type, fun_name, layout)
 end
 
 local validate_silent = function(fun_name)
-  child.lua('MiniBufremove.config.silent = true')
+  child.lua['MiniBufremove.config.silent'] = true
 
   local command = ('MiniBufremove.%s(-1)'):format(fun_name)
   eq(child.lua_get(command), false)

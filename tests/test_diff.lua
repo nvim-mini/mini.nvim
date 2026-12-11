@@ -73,7 +73,7 @@ local is_buf_enabled = function(buf_id) return get_buf_data(buf_id) ~= vim.NIL e
 -- - Dummy source, which is set by default in most tests
 local setup_with_dummy_source = function(text_change_delay)
   text_change_delay = text_change_delay or dummy_text_change_delay
-  child.lua('_G.text_change_delay = ' .. text_change_delay)
+  child.lua.text_change_delay = text_change_delay
   child.lua([[
     _G.dummy_source = {
       name = 'dummy',
@@ -673,7 +673,7 @@ T['get_buf_data()']['returns copy of underlying data'] = function()
 end
 
 T['get_buf_data()']['correctly computes summary numbers'] = function()
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   local buf_id = new_buf()
   set_buf(buf_id)
   enable(buf_id)
@@ -769,7 +769,8 @@ T['set_ref_text()']['enables not enabled buffer'] = function()
   eq(is_buf_enabled(buf_id), true)
 
   -- Give informative error if could not enable
-  child.lua('MiniDiff.config.source = { attach = function() return false end }')
+  child.lua['MiniDiff.config.source'] = {}
+  child.lua['MiniDiff.config.source.attach'] = function() return false end
   local new_buf_id = new_buf()
   expect.error(function() set_ref_text(new_buf_id, { 'bbb' }) end, 'not enabled')
 end
@@ -801,7 +802,7 @@ T['gen_source']['git()'] = new_set({
       mock_spawn()
 
       -- Set some data in child process
-      child.lua('_G.git_dir = ' .. vim.inspect(git_git_dir))
+      child.lua.git_dir = git_git_dir
     end,
     post_case = function()
       -- Ensure no changes in reference git repo
@@ -813,12 +814,10 @@ T['gen_source']['git()'] = new_set({
 })
 
 T['gen_source']['git()']['works'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { { 'out', _G.git_dir } },         -- Get path to repo's Git dir
-      { { 'out', 'Line 1\nLine 2\n' } }, -- Get reference text
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { { 'out', git_git_dir } }, -- Get path to repo's Git dir
+    { { 'out', 'Line 1\nLine 2\n' } }, -- Get reference text
+  }
 
   edit(git_file_path)
   eq(is_buf_enabled(0), true)
@@ -845,15 +844,13 @@ T['gen_source']['git()']['works'] = function()
 end
 
 T['gen_source']['git()']['can apply hunks'] = function()
-  child.lua([[
-    local ref_text = table.concat({ 'Line -1', 'Line 0', 'Line 1', 'Line 22', 'Line 33', 'Line 4' }, '\n')
-    _G.stdio_queue = {
-      { { 'out', _G.git_dir } },              -- Get path to repo's Git dir
-      { { 'out', ref_text } },                -- Get reference text
-      { { 'out', '100644 lf file-in-git' } }, -- Get path data for the patch
-      { { 'in' } },                           -- Apply patch
-    }
-  ]])
+  local ref_text = table.concat({ 'Line -1', 'Line 0', 'Line 1', 'Line 22', 'Line 33', 'Line 4' }, '\n')
+  child.lua.stdio_queue = {
+    { { 'out', git_git_dir } }, -- Get path to repo's Git dir
+    { { 'out', ref_text } }, -- Get reference text
+    { { 'out', '100644 lf file-in-git' } }, -- Get path data for the patch
+    { { 'in' } }, -- Apply patch
+  }
 
   edit(git_file_path)
   eq(is_buf_enabled(0), true)
@@ -926,14 +923,12 @@ end
 
 T['gen_source']['git()']['handles "crlf" line endings in index'] = function()
   -- Computing reference text
-  child.lua([[
-    _G.stdio_queue = {
-      { { 'out', _G.git_dir } },                   -- Get path to repo's Git dir
-      { { 'out', 'Line 1\r\nLINE 2\r\nLine 3' } }, -- Get reference text
-      { { 'out', '100644 crlf file-in-git' } },    -- Get path data for the patch
-      { { 'in' } },                                -- Apply patch
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { { 'out', git_git_dir } }, -- Get path to repo's Git dir
+    { { 'out', 'Line 1\r\nLINE 2\r\nLine 3' } }, -- Get reference text
+    { { 'out', '100644 crlf file-in-git' } }, -- Get path data for the patch
+    { { 'in' } }, -- Apply patch
+  }
 
   edit(git_file_path)
   eq(is_buf_enabled(0), true)
@@ -985,13 +980,11 @@ end
 T['gen_source']['git()']["reacts to change in 'index' Git file"] = function()
   helpers.skip_if_slow()
 
-  child.lua([[
-    _G.stdio_queue = {
-      { { 'out', _G.git_dir } },          -- Get path to repo's Git dir
-      { { 'out', 'Line 1\nLine 2\n' } },  -- Get reference text
-      { { 'out', 'Line 1\nLine 22\n' } }, -- Get reference text after 'index' update
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { { 'out', git_git_dir } }, -- Get path to repo's Git dir
+    { { 'out', 'Line 1\nLine 2\n' } }, -- Get reference text
+    { { 'out', 'Line 1\nLine 22\n' } }, -- Get reference text after 'index' update
+  }
 
   edit(git_file_path)
   eq(is_buf_enabled(0), true)
@@ -1055,21 +1048,19 @@ end
 
 T['gen_source']['git()']['works with errors during attach'] = function()
   -- Like if file is not in Git repo or there is no `git` executable
-  child.lua([[
-    _G.stdio_queue = {
-      { {} }, -- Get path to repo's Git dir
-    }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = {
+    { {} }, -- Get path to repo's Git dir
+  }
+  child.lua.process_mock_data = { { exit_code = 1 } }
 
   edit(git_file_path)
   eq(is_buf_enabled(0), false)
 end
 
 T['gen_source']['git()']['works with wiped out target buffer'] = function()
-  child.lua([[_G.stdio_queue = { { { 'out', _G.git_dir } } }]])
+  child.lua.stdio_queue = { { { 'out', git_git_dir } } }
 
-  child.lua('_G.path = ' .. vim.inspect(git_file_path))
+  child.lua.path = git_file_path
   local buf_id = child.lua([[
     vim.cmd('edit ' .. vim.fn.fnameescape(_G.path))
     local buf_id = vim.api.nvim_get_current_buf()
@@ -1090,13 +1081,11 @@ end
 
 T['gen_source']['git()']['works with errors during getting reference text'] = function()
   -- Should attach but reset ref text (to react if it *gets* in index)
-  child.lua([[
-    _G.stdio_queue = {
-      { { 'out', _G.git_dir } }, -- Get path to repo's Git dir
-      { {} },                    -- Get reference text
-    }
-    _G.process_mock_data = { [2] = { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = {
+    { { 'out', git_git_dir } }, -- Get path to repo's Git dir
+    { {} }, -- Get reference text
+  }
+  child.lua.process_mock_data = { {}, { exit_code = 1 } }
 
   edit(git_file_path)
   eq(is_buf_enabled(0), true)
@@ -1111,14 +1100,12 @@ end
 
 T['gen_source']['git()']['reacts to file rename'] = function()
   -- Should disable/enable file because it might have changed Git repo
-  child.lua([[
-    _G.stdio_queue = {
-      { { 'out', _G.git_dir } },         -- Get path to repo's Git dir
-      { { 'out', 'Line 1\nLine 2\n' } }, -- Get reference text
-      { { 'out', vim.fn.getcwd() } },    -- Get path to repo's Git dir after rename
-      { { 'out', 'Hello\nWorld\n' } },   -- Get reference text after rename
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { { 'out', git_git_dir } }, -- Get path to repo's Git dir
+    { { 'out', 'Line 1\nLine 2\n' } }, -- Get reference text
+    { { 'out', vim.fn.getcwd() } }, -- Get path to repo's Git dir after rename
+    { { 'out', 'Hello\nWorld\n' } }, -- Get reference text after rename
+  }
 
   edit(git_file_path)
   eq(is_buf_enabled(0), true)
@@ -1142,12 +1129,10 @@ T['gen_source']['git()']['should try autoattaching exactly once'] = function()
   -- If buffer was not attached on `BufEnter` after it tried, then it should
   -- stop trying. This is an example of when buffer's file is not in Git repo
   -- or a normal buffer not for a file.
-  child.lua([[
-    _G.stdio_queue = {
-      { {} }, -- Get path to repo's Git dir
-    }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = {
+    { {} }, -- Get path to repo's Git dir
+  }
+  child.lua.process_mock_data = { { exit_code = 1 } }
 
   edit(test_file_path)
   local init_buf = get_buf()
@@ -1177,14 +1162,12 @@ T['gen_source']['git()']['should try autoattaching exactly once'] = function()
 end
 
 T['gen_source']['git()']['tries to reattach on `:edit`'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { {} },                            -- Get path to repo's Git dir first time
-      { { 'out', _G.git_dir } },         -- Get path to repo's Git dir second time
-      { { 'out', 'Line 1\nLine 2\n' } }, -- Get reference text
-    }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = {
+    { {} }, -- Get path to repo's Git dir first time
+    { { 'out', git_git_dir } }, -- Get path to repo's Git dir second time
+    { { 'out', 'Line 1\nLine 2\n' } }, -- Get reference text
+  }
+  child.lua.process_mock_data = { { exit_code = 1 } }
 
   edit(test_file_path)
   eq(is_buf_enabled(0), false)
@@ -1692,7 +1675,7 @@ end
 
 T['goto_hunk()']['respects `opts.wrap`'] = function()
   -- Should use `config.options.wrap_goto` as default value
-  child.lua('MiniDiff.config.options.wrap_goto = true')
+  child.lua['MiniDiff.config.options.wrap_goto'] = true
 
   set_lines({ 'uuu', 'aaa', 'vvv', 'bbb', 'www', 'ccc', 'xxx' })
   set_ref_text(0, { 'aaa', 'bbb', 'ccc' })
@@ -2039,8 +2022,8 @@ T['Visualization']['does not appear if there is no gutter'] = function()
 end
 
 T['Visualization']['can be visually disabled'] = function()
-  child.lua('MiniDiff.config.view.style = "sign"')
-  child.lua('MiniDiff.config.view.signs = { add = "", change = "", delete = "" }')
+  child.lua['MiniDiff.config.view.style'] = 'sign'
+  child.lua['MiniDiff.config.view.signs'] = { add = '', change = '', delete = '' }
   disable()
   enable()
 
@@ -2172,7 +2155,7 @@ T['Visualization']['forces redraw when it is needed'] = function()
 end
 
 T['Visualization']['respects `view.style`'] = function()
-  child.lua([[MiniDiff.config.view.style = 'number']])
+  child.lua['MiniDiff.config.view.style'] = 'number'
   child.o.number = true
   disable()
   enable()
@@ -2206,7 +2189,7 @@ T['Visualization']['shows signcolumn even if hunks are outside of view'] = funct
   child.cmd('hi CursrLineSign guibg=Red ctermbg=Red')
   child.cmd('hi SignColumn guibg=Blue ctermbg=Blue')
 
-  child.lua('MiniDiff.config.delay.text_change = ' .. small_time)
+  child.lua['MiniDiff.config.delay.text_change'] = small_time
   disable()
   enable()
 
@@ -2229,7 +2212,7 @@ T['Visualization']['shows signcolumn even if hunks are outside of view'] = funct
 end
 
 T['Visualization']['respects `view.signs`'] = function()
-  child.lua([[MiniDiff.config.view.signs = { add = '+', change = '~', delete = '-' }]])
+  child.lua['MiniDiff.config.view.signs'] = { add = '+', change = '~', delete = '-' }
   disable()
   enable()
 
@@ -2246,7 +2229,7 @@ T['Visualization']['respects `view.signs`'] = function()
 end
 
 T['Visualization']['respects `view.priority`'] = function()
-  child.lua('MiniDiff.config.view.priority = 100')
+  child.lua['MiniDiff.config.view.priority'] = 100
   disable()
   enable()
 
@@ -2301,7 +2284,7 @@ T['Overlay']['works with "add" hunks'] = function()
 end
 
 T['Overlay']['works with "change" hunks'] = function()
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
 
   -- When number of added and deleted lines are the same, reference lines
   -- should be shown next to the corresponding buffer lines
@@ -2348,7 +2331,7 @@ T['Overlay']['scrolls along with buffer lines'] = function()
   child.expect_screenshot()
 
   -- Should also scroll virtual lines for change hunks without linematch
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   set_cursor(1, 0)
   set_ref_text(0, ref_lines)
   type_keys('zL')
@@ -2373,7 +2356,7 @@ T['Overlay']['wraps along with buffer lines'] = function()
   child.expect_screenshot()
 
   -- Should also wrap virtual lines for change hunks without linematch
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   set_cursor(1, 0)
   set_ref_text(0, ref_lines)
   child.expect_screenshot()
@@ -2427,11 +2410,11 @@ T['Overlay']['highlights parts of hunks immediately'] = function()
   -- Change with word diff
   validate({ 'aaa', 'BBB', 'CCC', 'DDD', 'eee' })
 
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   validate({ 'aaa', 'BBB', 'CCC', 'DDD', 'eee' })
 
   -- Change without word diff
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   validate({ 'aaa', 'BBB', 'CCC', 'eee' })
 
   -- NOTE: no test for "Delete" hunk since it has no buffer lines highlighted
@@ -2456,11 +2439,11 @@ T['Overlay']['highlights parts of hunks when scrolling up'] = function()
   -- Change with word diff
   validate({ 'aaa', 'BBB', 'CCC', 'DDD', 'eee' })
 
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   validate({ 'aaa', 'BBB', 'CCC', 'DDD', 'eee' })
 
   -- Change without word diff
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   validate({ 'aaa', 'BBB', 'CCC', 'eee' })
 
   -- NOTE: no test for "Delete" hunk since it has no buffer lines highlighted
@@ -2512,7 +2495,7 @@ T['Overlay']['uses correct highlight groups'] = function()
 end
 
 T['Overlay']['uses correct highlight groups in uneven change hunks'] = function()
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   set_lines({ 'aaa', 'eee', 'fff', 'ggg', 'ddd' })
   set_ref_text(0, { 'aaa', 'bbb', 'ccc', 'ddd' })
   local extmarks = get_overlay_extmarks(0, 1, 5)
@@ -2691,7 +2674,7 @@ T['Diff']['sets proper summary buffer-local variables'] = function()
 end
 
 T['Diff']['respects `options.algorithm`'] = function()
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   local ref_lines = { '[', ']', 'AAA', 'CCC', 'BBB', '[', ']' }
 
   set_lines({ '[', 'AAA', ']', 'CCC', '[', 'BBB', ']' })
@@ -2702,7 +2685,7 @@ T['Diff']['respects `options.algorithm`'] = function()
   }
   eq(get_buf_hunks(0), histogram_hunks)
 
-  child.lua([[MiniDiff.config.options.algorithm = 'myers']])
+  child.lua['MiniDiff.config.options.algorithm'] = 'myers'
   set_ref_text(0, ref_lines)
   local myers_hunks = {
     { buf_start = 1, buf_count = 0, ref_start = 2, ref_count = 1, type = 'delete' },
@@ -2720,7 +2703,7 @@ T['Diff']['respects `options.indent_heuristic`'] = function()
   set_ref_text(0, ref_lines)
   eq(get_buf_hunks(0), { { buf_start = 2, buf_count = 4, ref_start = 1, ref_count = 0, type = 'add' } })
 
-  child.lua('MiniDiff.config.options.indent_heuristic = false')
+  child.lua['MiniDiff.config.options.indent_heuristic'] = false
   set_ref_text(0, ref_lines)
   eq(get_buf_hunks(0), { { buf_start = 3, buf_count = 4, ref_start = 2, ref_count = 0, type = 'add' } })
 end
@@ -2736,7 +2719,7 @@ T['Diff']['respects `options.linematch`'] = function()
   }
   eq(get_buf_hunks(0), linematch_hunks)
 
-  child.lua('MiniDiff.config.options.linematch = 0')
+  child.lua['MiniDiff.config.options.linematch'] = 0
   set_ref_text(0, ref_lines)
   local nolinematch_hunks = {
     { buf_start = 2, buf_count = 2, ref_start = 2, ref_count = 1, type = 'change' },
@@ -2746,7 +2729,7 @@ end
 
 T['Diff']['works with BOM bytes'] = function()
   local small_text_change_delay = 3 * small_time
-  child.lua('MiniDiff.config.delay.text_change = ' .. small_text_change_delay)
+  child.lua['MiniDiff.config.delay.text_change'] = small_text_change_delay
   local lines = { 'aaa', 'bbb' }
 
   local validate_bom_buffer = function(fileencoding, bytes)
@@ -3413,7 +3396,7 @@ T['Goto']['respects [count]'] = function()
 end
 
 T['Goto']['respects `options.wrap_goto`'] = function()
-  child.lua('MiniDiff.config.options.wrap_goto = true')
+  child.lua['MiniDiff.config.options.wrap_goto'] = true
 
   set_lines({ 'uuu', 'aaa', 'vvv', 'bbb', 'www', 'ccc', 'xxx' })
   set_ref_text(0, { 'aaa', 'bbb', 'ccc' })
@@ -3465,9 +3448,9 @@ end
 T['Array of sources'] = new_set()
 
 local setup_array_sources = function(n_attach_fails, fail_delay, text_change_delay)
-  child.lua('_G.n_attach_fails = ' .. (n_attach_fails or 2))
-  child.lua('_G.fail_delay = ' .. (fail_delay or (2 * small_time)))
-  child.lua('_G.text_change_delay = ' .. (text_change_delay or (3 * small_time)))
+  child.lua.n_attach_fails = n_attach_fails or 2
+  child.lua.fail_delay = fail_delay or (2 * small_time)
+  child.lua.text_change_delay = text_change_delay or (3 * small_time)
 
   child.lua([[
     local make_source = function(id, do_attach, fail)
@@ -3644,21 +3627,16 @@ end
 
 T['Array of sources']['works with built-in sources'] = function()
   mock_spawn()
-  child.lua([[
-    -- Fails to attach
-    _G.stdio_queue = {
-      { {} }, -- Get path to repo's Git dir
-    }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  -- Fails to attach
+  child.lua.stdio_queue = {
+    { {} }, -- Get path to repo's Git dir
+  }
+  child.lua.process_mock_data = { { exit_code = 1 } }
 
   local text_change_delay = 3 * small_time
-  child.lua('_G.text_change_delay = ' .. text_change_delay)
+  child.lua['MiniDiff.config.delay.text_change'] = text_change_delay
 
-  child.lua([[
-    MiniDiff.config.source = { MiniDiff.gen_source.git(), MiniDiff.gen_source.save() }
-    MiniDiff.config.delay.text_change = _G.text_change_delay
-  ]])
+  child.lua('MiniDiff.config.source = { MiniDiff.gen_source.git(), MiniDiff.gen_source.save() }')
   edit(git_file_path)
   local init_lines = get_lines()
   MiniTest.finally(function() child.fn.writefile(init_lines, git_file_path) end)

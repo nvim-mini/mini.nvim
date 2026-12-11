@@ -52,7 +52,7 @@ local mock_finished_input = function(input, prompt, scope)
 end
 
 local mock_state = function(incomplete_state)
-  child.lua('_G.mock_state = ' .. vim.inspect(incomplete_state))
+  child.lua.mock_state = incomplete_state
   child.lua([[
     _G.mock_state.input = _G.mock_state.input or ''
     _G.mock_state.caret = _G.mock_state.caret or (vim.fn.strchars(_G.mock_state.input) + 1)
@@ -154,9 +154,9 @@ compute_changed_values = function(left, right)
 end
 
 local validate_default_handler = function(name, state, arg, ref_state_changes)
-  child.lua('_G.handler_name = ' .. vim.inspect(name))
+  child.lua.handler_name = name
   mock_state(state)
-  child.lua('_G.arg = ' .. vim.inspect(arg))
+  child.lua.arg = arg
   child.lua('_G.handler = MiniInput.default_' .. name)
 
   local old_state = get_state('mock_state')
@@ -523,7 +523,8 @@ T['get()']['stops']['when triggered during waiting for user input'] = function()
   child.lua_notify('_G.input_res = MiniInput.get()')
   type_keys('A')
   clear_log('handlers')
-  child.lua('_G.outside_stop = "accept"; MiniInput.refresh()')
+  child.lua.outside_stop = 'accept'
+  child.lua('MiniInput.refresh()')
 
   eq(child.lua_get('_G.input_res'), 'A')
   eq(get_state(), vim.NIL)
@@ -771,7 +772,7 @@ end
 
 T['get()']['sets input options right away'] = function()
   local ref_init_opts = { completion = 'cmdline', hide = true, init_keys = { 's' }, prompt = 'A', scope = 'cursor' }
-  child.lua('_G.opts = ' .. vim.inspect(ref_init_opts))
+  child.lua.opts = ref_init_opts
 
   child.lua_notify([[
     local dummy_handler = function() _G.dummy_handler_visit = true end
@@ -878,7 +879,7 @@ T['get()']['validates arguments'] = function()
 end
 
 T['get()']['respects `vim.b.miniinput_config`'] = function()
-  child.lua('MiniInput.config.scope = "editor"')
+  child.lua['MiniInput.config.scope'] = 'editor'
   child.b.miniinput_config = { scope = 'cursor' }
 
   get()
@@ -1038,7 +1039,7 @@ T['get_history()']['works'] = function()
   eq(get_history(), { ref_1 })
 
   -- Should append new entries
-  child.lua('MiniInput.config.scope = "window"')
+  child.lua['MiniInput.config.scope'] = 'window'
   get({ prompt = 'Two' })
   type_keys('x', '<C-u>', '<CR>')
   local ref_2 = { cwd = cwd, input = '', prompt = 'Two', scope = 'window' }
@@ -1112,12 +1113,12 @@ T['refresh()']['works'] = function()
   validate_log('handlers', { { 'key', 0, 'start' }, { 'highlight' }, { 'view' } })
 
   -- Should call all handlers with `key=nil`
-  child.lua('_G.track = true')
+  child.lua.track = true
   refresh()
   validate_log('handlers', { { 'key', 0, 'progress', true }, { 'highlight' }, { 'view' } })
 
   -- Should react to ending the input
-  child.lua('_G.track = nil')
+  child.lua.track = nil
   refresh()
   validate_no_input()
   --stylua: ignore
@@ -1134,7 +1135,7 @@ T['gen_highlight']['treesitter()'] = new_set()
 
 T['gen_highlight']['treesitter()']['works'] = function()
   local validate = function(lang, input, hl_ranges)
-    child.lua('_G.lang = ' .. vim.inspect(lang))
+    child.lua.lang = lang
     mock_state({ input = input })
     child.lua('_G.mock_state.opts.handlers.highlight = MiniInput.gen_highlight.treesitter(_G.lang)')
     child.lua('_G.new_state = MiniInput.apply_handler(vim.deepcopy(_G.mock_state), "highlight")')
@@ -1233,9 +1234,9 @@ T['gen_view']['floatwin()']['uses scope and style for config'] =
   new_set({ hooks = { pre_case = function() child.set_size(15, 30) end } })
 
 local validate_floatwin_scope_style = function(scope, style, prompt, screenshot_path)
-  child.lua('_G.style = ' .. vim.inspect(style))
-  child.lua('_G.scope = ' .. vim.inspect(scope))
-  child.lua('_G.prompt = ' .. vim.inspect(prompt))
+  child.lua.style = style
+  child.lua.scope = scope
+  child.lua.prompt = prompt
   child.lua_notify([[
     local view = MiniInput.gen_view.floatwin({ style = _G.style })
     MiniInput.get({ prompt = _G.prompt or _G.style, scope = scope, handlers = { view = view } })
@@ -1590,7 +1591,7 @@ T['gen_view']['floatwin()']['respects `opts.to_chunks`'] = function()
   ]])
 
   local validate = function(chunks, ref_log)
-    child.lua('_G.chunks = ' .. vim.inspect(chunks))
+    child.lua.chunks = chunks
     get({ prompt = 'A' })
     child.expect_screenshot()
     type_keys('a')
@@ -1611,7 +1612,7 @@ T['gen_view']['floatwin()']['respects `opts.to_chunks`'] = function()
 
   -- Should validate `to_chunks` output
   local validate_error = function(chunks, err_pattern)
-    child.lua('_G.chunks = ' .. vim.inspect(chunks))
+    child.lua.chunks = chunks
     expect.error(function() child.lua('MiniInput.get()') end, err_pattern)
   end
   validate_error(1, '`opts%.to_chunks%(state, nil%)`.*array')
@@ -1673,7 +1674,7 @@ T['gen_view']['floatwin()']['works with floating current window'] = function()
   set_cursor(2, 2)
 
   local validate = function(scope, style, keys)
-    child.lua('_G.style = ' .. vim.inspect(style))
+    child.lua.style = style
     child.lua('MiniInput.config.handlers.view = MiniInput.gen_view.floatwin({ style = _G.style })')
 
     get({ prompt = 'Prompt', scope = scope })
@@ -1731,7 +1732,7 @@ T['gen_view']['uiline()'] = new_set({
 })
 
 local validate_uiline = function(style)
-  child.lua('_G.style = ' .. vim.inspect(style))
+  child.lua.style = style
   child.lua('MiniInput.config.handlers.view = MiniInput.gen_view.uiline({ style = _G.style })')
 
   -- Should handle characters that are special for UI lines
@@ -1813,8 +1814,8 @@ T['gen_view']['uiline()']['respects `opts.to_chunks`'] = function()
   ]])
 
   local validate = function(style, chunks, ref_log)
-    child.lua('_G.style = ' .. vim.inspect(style))
-    child.lua('_G.chunks = ' .. vim.inspect(chunks))
+    child.lua.style = style
+    child.lua.chunks = chunks
     child.lua([[
       local opts = { style = _G.style, to_chunks = _G.to_chunks }
       MiniInput.config.handlers.view = MiniInput.gen_view.uiline(opts)
@@ -1838,7 +1839,7 @@ T['gen_view']['uiline()']['respects `opts.to_chunks`'] = function()
 
   -- Should validate `to_chunks` output
   local validate_error = function(chunks, err_pattern)
-    child.lua('_G.chunks = ' .. vim.inspect(chunks))
+    child.lua.chunks = chunks
     expect.error(function() child.lua('MiniInput.get()') end, err_pattern)
   end
   validate_error(1, '`opts%.to_chunks%(state, 17%)`.*array')
@@ -1914,7 +1915,7 @@ T['gen_view']['uiline()']['works with floating current window'] = function()
   child.o.laststatus = 2
 
   local validate = function(style)
-    child.lua('_G.style = ' .. vim.inspect(style))
+    child.lua.style = style
     child.lua('MiniInput.config.handlers.view = MiniInput.gen_view.uiline({ style = _G.style })')
 
     get({ prompt = 'Prompt' })
@@ -1976,7 +1977,7 @@ local validate_single_extmark = function(ref_position, ref_details)
 end
 
 local validate_virtual = function(style, ref_details_1, ref_details_2)
-  child.lua('_G.style = ' .. vim.inspect(style))
+  child.lua.style = style
   child.lua('MiniInput.config.handlers.view = MiniInput.gen_view.virtual({ style = _G.style })')
 
   local lines = get_lines()
@@ -2003,7 +2004,7 @@ local validate_virtual = function(style, ref_details_1, ref_details_2)
   child.expect_screenshot()
   eq(child.api.nvim_buf_get_extmarks(0, -1, 0, -1, {}), {})
 
-  child.lua('MiniInput.config.handlers.view = nil')
+  child.lua['MiniInput.config.handlers.view'] = nil
 end
 
 local validate_virtual_lines = function(above)
@@ -2044,7 +2045,7 @@ T['gen_view']['virtual()']['works when at the edge of the window'] = function()
   local n_lines = child.api.nvim_buf_line_count(0)
 
   local validate = function(style, pos)
-    child.lua('_G.style = ' .. vim.inspect(style))
+    child.lua.style = style
     child.lua('MiniInput.config.handlers.view = MiniInput.gen_view.virtual({ style = _G.style })')
     set_cursor(unpack(pos))
     child.cmd('normal! ' .. (style == 'above' and 'zt' or 'zb'))
@@ -2115,7 +2116,7 @@ T['gen_view']['virtual()']['works if all extmarks were cleared'] = function()
   child.set_size(10, 20)
 
   local validate = function(style)
-    child.lua('_G.style = ' .. vim.inspect(style))
+    child.lua.style = style
     child.lua('MiniInput.config.handlers.view = MiniInput.gen_view.virtual({ style = _G.style })')
 
     get({ prompt = 'AAA', init_keys = { 'abc' } })
@@ -2144,8 +2145,8 @@ T['gen_view']['virtual()']['respects `opts.to_chunks`'] = function()
   ]])
 
   local validate = function(style, chunks, ref_log)
-    child.lua('_G.style = ' .. vim.inspect(style))
-    child.lua('_G.chunks = ' .. vim.inspect(chunks))
+    child.lua.style = style
+    child.lua.chunks = chunks
     child.lua([[
       local opts = { style = _G.style, to_chunks = _G.to_chunks }
       MiniInput.config.handlers.view = MiniInput.gen_view.virtual(opts)
@@ -2188,7 +2189,7 @@ T['gen_view']['virtual()']['respects `opts.to_chunks`'] = function()
 
   -- Should validate `to_chunks` output
   local validate_error = function(chunks, err_pattern)
-    child.lua('_G.chunks = ' .. vim.inspect(chunks))
+    child.lua.chunks = chunks
     expect.error(function() child.lua('MiniInput.get()') end, err_pattern)
   end
   validate_error(1, '`opts%.to_chunks%(state, 19%)`.*array')
@@ -2252,7 +2253,7 @@ T['gen_view']['virtual()']['works with floating current window'] = function()
   set_lines({ 'ddd', 'eee', 'fff' })
 
   local validate = function(style, pos)
-    child.lua('_G.style = ' .. vim.inspect(style))
+    child.lua.style = style
     child.lua('MiniInput.config.handlers.view = MiniInput.gen_view.virtual({ style = _G.style })')
 
     set_cursor(unpack(pos))
@@ -2466,13 +2467,14 @@ local validate_key_with_extra_keys = function(input, caret, keys, ref_state_chan
   local old_state = get_state('mock_state')
 
   local first, extra = keys[1], vim.list_slice(keys, 2)
-  child.lua('_G.key = vim.api.nvim_replace_termcodes(' .. vim.inspect(first) .. ', true, true, true)')
+  child.lua.key = child.api.nvim_replace_termcodes(first, true, true, true)
   child.lua_notify('_G.new_state = MiniInput.default_key(_G.mock_state, _G.key) or _G.mock_state')
   type_keys(unpack(extra))
   local new_state = get_state('new_state')
   eq(compute_changed_values(old_state, new_state), ref_state_changes)
 
-  child.lua('_G.mock_state, _G.new_state = nil, nil')
+  child.lua.mock_state = nil
+  child.lua.new_state = nil
 end
 
 T['default_key()']['supports <C-k>'] = function()
@@ -2756,7 +2758,7 @@ end
 T['default_key()']['respects `opts.autopair`'] = function()
   local validate = function(state, key, ref_state_changes)
     mock_state(state)
-    child.lua('_G.key = ' .. vim.inspect(child.api.nvim_replace_termcodes(key, true, true, true)))
+    child.lua.key = child.api.nvim_replace_termcodes(key, true, true, true)
 
     local old_state = get_state('mock_state')
     child.lua('_G.new_state = MiniInput.default_key(_G.mock_state, _G.key, { autopair = true }) or _G.mock_state')
@@ -3137,7 +3139,7 @@ T['default_complete()']['respects `opts.precise_history`'] = function()
   local state = { input = '', opts = { prompt = 'A', scope = 'editor' } }
   local validate = function(precise_history, ref_items)
     mock_state(state)
-    child.lua('_G.precise_history = ' .. vim.inspect(precise_history))
+    child.lua.precise_history = precise_history
 
     child.lua([[
       local opts = { precise_history = _G.precise_history }
@@ -3163,7 +3165,7 @@ T['default_complete()']['respects `opts.precise_history`'] = function()
 end
 
 T['default_complete()']['works with method="cmdline"'] = function()
-  child.lua('_G.n_modechanged = 0')
+  child.lua.n_modechanged = 0
   child.cmd('au ModeChanged *:* lua _G.n_modechanged = _G.n_modechanged + 1')
   child.o.wildoptions = 'pum'
 
@@ -3283,7 +3285,7 @@ T['default_complete()']['works with file system methods'] = function()
 end
 
 T['default_complete()']['works with built-in methods'] = function()
-  child.lua('_G.n_modechanged = 0')
+  child.lua.n_modechanged = 0
   child.cmd('au ModeChanged *:* lua _G.n_modechanged = _G.n_modechanged + 1')
 
   -- Should forward to |getcompletion()| for computing items
@@ -3336,8 +3338,8 @@ T['state_to_chunks()'] = new_set()
 
 local state_to_chunks = function(state, max_width, opts)
   mock_state(state)
-  child.lua('_G.max_width = ' .. vim.inspect(max_width))
-  child.lua('_G.opts = ' .. vim.inspect(opts))
+  child.lua.max_width = max_width
+  child.lua.opts = opts
   return child.lua_get('MiniInput.state_to_chunks(_G.mock_state, _G.max_width, _G.opts)')
 end
 
@@ -3419,7 +3421,7 @@ T['state_to_chunks()']['works with `state.highlight`'] = function()
   -- Should allow `to = math.huge`
   mock_state({ input = 'abc', caret = 4 })
   -- NOTE: Set `math.huge` explicitly as `vim.inspect()` translates it into `info`
-  child.lua('_G.mock_state.highlight = { { from = 2, to = math.huge, hl = "AA" } }')
+  child.lua['mock_state.highlight'] = { { from = 2, to = math.huge, hl = 'AA' } }
   ref = with_prompt_chunks({ { 'a', 'MiniInputNormal' }, { 'bc', 'AA' }, caret_ch })
   eq(child.lua_get('MiniInput.state_to_chunks(_G.mock_state)'), ref)
 end
@@ -3939,8 +3941,8 @@ local mock_state_with_returning_handlers = function(state)
 end
 
 local apply_handler_to_mock_state = function(name, ...)
-  child.lua('_G.name = ' .. vim.inspect(name))
-  child.lua('_G.args = ' .. vim.inspect({ ... }))
+  child.lua.name = name
+  child.lua.args = { ... }
   child.lua('_G.new_state = MiniInput.apply_handler(vim.deepcopy(_G.mock_state), _G.name, unpack(_G.args))')
 end
 

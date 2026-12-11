@@ -771,7 +771,7 @@ T['set_mapping_desc()']['prefers buffer-local mapping'] = function()
   validate_mapping_desc('n', '<Space>a', 'New desc')
 
   child.api.nvim_buf_del_keymap(0, 'n', '<Space>a')
-  child.lua([[_G.map_data = vim.fn.maparg('<Space>a', 'n', false, true)]])
+  child.lua.map_data = child.fn.maparg('<Space>a', 'n', false, true)
   eq(child.lua_get('_G.map_data.desc'), vim.NIL)
   eq(child.lua_get('_G.map_data.buffer'), 0)
 end
@@ -781,7 +781,7 @@ T['set_mapping_desc()']['works for mapping with callback'] = function()
 
   load_module()
   set_mapping_desc('n', '<Space>a', 'New desc')
-  child.lua([[_G.map_data = vim.fn.maparg('<Space>a', 'n', false, true)]])
+  child.lua('_G.map_data = vim.fn.maparg("<Space>a", "n", false, true)')
   eq(child.lua_get('_G.map_data.desc'), 'New desc')
   eq(child.lua_get('type(_G.map_data.callback)'), 'function')
 end
@@ -1360,12 +1360,12 @@ T['Showing keys']["respects 'winborder' option"] = function()
   validate('rounded')
 
   -- Should prefer explicitly configured value over 'winborder'
-  child.lua('MiniClue.config.window.config.border = "double"')
+  child.lua['MiniClue.config.window.config.border'] = 'double'
   validate('rounded')
 
   -- Should work with "string array" 'winborder'
   if child.fn.has('nvim-0.12') == 0 then MiniTest.skip("String array 'winborder' is present on Neovim>=0.12") end
-  child.lua('MiniClue.config.window.config.border = nil')
+  child.lua['MiniClue.config.window.config.border'] = nil
   validate('+,-,+,|,+,-,+,|')
 end
 
@@ -1386,10 +1386,10 @@ T['Showing keys']['can have callable `config.window.config`'] = function()
   load_module({ triggers = { { mode = 'n', keys = '<Space>' } }, window = { delay = 0 } })
 
   -- Should be called with buffer identifier with already set lines
-  child.lua([[MiniClue.config.window.config = function(buf_id)
+  child.lua['MiniClue.config.window.config'] = function(buf_id)
     -- Should also allow special non-built-in values
     return { height = vim.api.nvim_buf_line_count(buf_id) + 2, width = 'auto' }
-  end]])
+  end
   type_keys(' ')
   child.expect_screenshot()
 end
@@ -1406,17 +1406,17 @@ T['Showing keys']['can have "auto" for `row` and `col` in window config'] = func
   child.expect_screenshot()
 
   type_keys('<Esc>')
-  child.lua('MiniClue.config.window.config.anchor = "SW"')
+  child.lua['MiniClue.config.window.config.anchor'] = 'SW'
   type_keys(' ')
   child.expect_screenshot()
 
   type_keys('<Esc>')
-  child.lua('MiniClue.config.window.config.anchor = "NW"')
+  child.lua['MiniClue.config.window.config.anchor'] = 'NW'
   type_keys(' ')
   child.expect_screenshot()
 
   type_keys('<Esc>')
-  child.lua('MiniClue.config.window.config.anchor = "NE"')
+  child.lua['MiniClue.config.window.config.anchor'] = 'NE'
   type_keys(' ')
   child.expect_screenshot()
 end
@@ -1515,9 +1515,11 @@ T['Showing keys']['respects `scroll_down` and `scroll_up` in `config.window`'] =
   child.expect_screenshot()
 
   -- Should not change `'scroll'` window option
-  child.lua('_G.clue_win_id = math.max(unpack(vim.api.nvim_list_wins()))')
-  local clue_win_scroll_value = child.lua_get('vim.wo[_G.clue_win_id].scroll')
-  local validate_scroll_opt = function() eq(child.lua_get('vim.wo[_G.clue_win_id].scroll'), clue_win_scroll_value) end
+  local clue_win_id = math.max(unpack(child.api.nvim_list_wins()))
+  local clue_win_scroll_value = child.api.nvim_get_option_value('scroll', { win = clue_win_id })
+  local validate_scroll_opt = function()
+    eq(child.api.nvim_get_option_value('scroll', { win = clue_win_id }), clue_win_scroll_value)
+  end
 
   type_keys('<C-d>')
   child.expect_screenshot()
@@ -1536,8 +1538,8 @@ T['Showing keys']['respects `scroll_down` and `scroll_up` in `config.window`'] =
   type_keys('<Esc>')
 
   -- With different keys
-  child.lua([[MiniClue.config.window.scroll_down = '<C-f>']])
-  child.lua([[MiniClue.config.window.scroll_up = '<C-b>']])
+  child.lua['MiniClue.config.window.scroll_down'] = '<C-f>'
+  child.lua['MiniClue.config.window.scroll_up'] = '<C-b>'
 
   type_keys(' ')
   child.expect_screenshot()
@@ -1551,8 +1553,8 @@ T['Showing keys']['respects `scroll_down` and `scroll_up` in `config.window`'] =
   type_keys('<Esc>')
 
   -- With empty string (should disable special treatment)
-  child.lua([[MiniClue.config.window.scroll_down = '']])
-  child.lua([[MiniClue.config.window.scroll_up = '']])
+  child.lua['MiniClue.config.window.scroll_down'] = ''
+  child.lua['MiniClue.config.window.scroll_up'] = ''
 
   type_keys('<Space>', '<C-d>')
   child.expect_screenshot()
@@ -1821,7 +1823,7 @@ T['Clues'] = new_set({ hooks = { pre_case = function() child.set_size(10, 40) en
 
 T['Clues']['can be configured after load'] = function()
   load_module({ triggers = { { mode = 'n', keys = '<Space>' } }, window = { delay = 0 } })
-  child.lua([[MiniClue.config.clues = { { mode = 'n', keys = '<Space>a' } }]])
+  child.lua['MiniClue.config.clues'] = { { mode = 'n', keys = '<Space>a' } }
 
   type_keys(' ')
   child.expect_screenshot()
@@ -1957,51 +1959,50 @@ T['Clues']['can have nested subarrays'] = function()
 end
 
 T['Clues']['can have callables'] = function()
-  child.lua([[
-    _G.callable_clue_direct = function() return { mode = 'n', keys = '<Space>a' } end
-    _G.callable_clue_direct_with_callable_desc = function()
-      return { mode = 'n', keys = '<Space>b', desc = function() return 'From <Space>b callable' end }
-    end
-    _G.callable_clue_array = function()
-      return {
-        { mode = 'n', keys = '<Space>c' },
-        { mode = 'n', keys = '<Space>d', desc = function() return 'From <Space>d callable' end },
-      }
-    end
-  ]])
   load_module({ triggers = { { mode = 'n', keys = '<Space>' } }, window = { delay = 0 } })
 
   local validate = function()
+    child.lua('MiniClue.config.clues = _G.clues')
     type_keys(' ')
     child.expect_screenshot()
     type_keys('<Esc>')
   end
 
   -- Direct
-  child.lua([[MiniClue.config.clues = { _G.callable_clue_direct }]])
+  child.lua.f = function() return { mode = 'n', keys = '<Space>a' } end
+  child.lua('_G.clues = { _G.f }')
   validate()
 
   -- Nested in subarray
-  child.lua([[MiniClue.config.clues = { { _G.callable_clue_direct } }]])
+  child.lua('_G.clues = { { _G.f } }')
   validate()
 
   -- With callable description
-  child.lua([[MiniClue.config.clues = { _G.callable_clue_direct_with_callable_desc }]])
+  child.lua.f = function()
+    return { mode = 'n', keys = '<Space>b', desc = function() return 'From <Space>b callable' end }
+  end
+  child.lua('_G.clues = { _G.f }')
   validate()
 
   -- Returns array of clues with normal and callable descriptions
-  child.lua([[MiniClue.config.clues = { _G.callable_clue_array }]])
+  child.lua.f = function()
+    return {
+      { mode = 'n', keys = '<Space>c' },
+      { mode = 'n', keys = '<Space>d', desc = function() return 'From <Space>d callable' end },
+    }
+  end
+  child.lua('_G.clues = { _G.f }')
   validate()
 end
 
 T['Clues']['can have callable description'] = function()
-  child.lua([[
-    require('mini.clue').setup({
-      clues = { { mode = 'n', keys = '<Space>a', desc = function() return 'From callable desc' end } },
-      triggers = { { mode = 'n', keys = '<Space>' } },
-      window = { delay = 0 },
-    })
-  ]])
+  child.lua.config = {
+    clues = { { mode = 'n', keys = '<Space>a' } },
+    triggers = { { mode = 'n', keys = '<Space>' } },
+    window = { delay = 0 },
+  }
+  child.lua['config.clues[1].desc'] = function() return 'From callable desc' end
+  child.lua('require("mini.clue").setup(_G.config)')
 
   type_keys(' ')
   child.expect_screenshot()
@@ -2833,12 +2834,14 @@ T['Reproducing keys']['Operator-pending mode']['gU'] = function()
 end
 
 T['Reproducing keys']['Operator-pending mode']['gq'] = function()
-  child.lua([[_G.formatexpr = function()
+  child.lua.formatexpr = function()
     local from, to = vim.v.lnum, vim.v.lnum + vim.v.count - 1
     local new_lines = {}
-    for _ = 1, vim.v.count do table.insert(new_lines, 'xxx') end
+    for _ = 1, vim.v.count do
+      table.insert(new_lines, 'xxx')
+    end
     vim.api.nvim_buf_set_lines(0, from - 1, to, false, new_lines)
-  end]])
+  end
   child.bo.formatexpr = 'v:lua.formatexpr()'
 
   validate_edit({ 'aa', 'aa', '', 'bb' }, { 1, 0 }, { 'gq', 'i', 'p' }, { 'xxx', 'xxx', '', 'bb' }, { 1, 0 })
@@ -3018,12 +3021,12 @@ T['Reproducing keys']['Operator-pending mode']['g@'] = function()
   child.o.operatorfunc = 'v:lua.operatorfunc'
 
   -- Charwise
-  child.lua([[_G.operatorfunc = function()
+  child.lua.operatorfunc = function()
     local from, to = vim.fn.col("'["), vim.fn.col("']")
     local line = vim.fn.line('.')
 
     vim.api.nvim_buf_set_text(0, line - 1, from - 1, line - 1, to, { 'xx' })
-  end]])
+  end
 
   validate_edit1d('aa bb cc', 3, { 'g@', 'i', 'w' }, 'aa xx cc', 3)
 
@@ -3037,7 +3040,7 @@ T['Reproducing keys']['Operator-pending mode']['g@'] = function()
   validate_edit1d('aa bb cc', 0, { 'g@3', 'i', 'w' }, 'xx cc', 0)
 
   -- Linewise
-  child.lua([[_G.operatorfunc = function() vim.cmd("'[,']sort") end]])
+  child.lua.operatorfunc = function() vim.cmd("'[,']sort") end
 
   validate_edit({ 'cc', 'bb', '', 'aa' }, { 1, 0 }, { 'g@', 'i', 'p' }, { 'bb', 'cc', '', 'aa' }, { 1, 0 })
 
@@ -3072,7 +3075,7 @@ T['Reproducing keys']['Operator-pending mode']['works with operator and textobje
   validate_edit1d('aa bb', 0, { 'g~', 'i', 'w' }, 'AA bb', 0)
 
   -- `g@`
-  child.lua([[_G.operatorfunc = function() vim.cmd("'[,']sort") end]])
+  child.lua.operatorfunc = function() vim.cmd("'[,']sort") end
   child.o.operatorfunc = 'v:lua.operatorfunc'
 
   validate_edit({ 'cc', 'bb', '', 'aa' }, { 1, 0 }, { 'g@', 'i', 'p' }, { 'bb', 'cc', '', 'aa' }, { 1, 0 })

@@ -146,7 +146,7 @@ T['toggle()']['explicitly calls `split()` or `join()`'] = function()
   }
 
   -- Split
-  child.lua('MiniSplitjoin.split = function(...) _G.split_args = {...} end')
+  child.lua('MiniSplitjoin.split = _G.with_args_log(function() end, "split")')
 
   set_lines({ '(aa, b)' })
   set_cursor(1, 1)
@@ -156,10 +156,10 @@ T['toggle()']['explicitly calls `split()` or `join()`'] = function()
   ref_split_args.position = { line = 1, col = 2 }
   ref_split_args.region = { from = { line = 1, col = 1 }, to = { line = 1, col = 7 } }
 
-  eq(child.lua_get('_G.split_args'), { ref_split_args })
+  child.validate_log('split', { { ref_split_args } })
 
   -- Join
-  child.lua('MiniSplitjoin.join = function(...) _G.join_args = {...} end')
+  child.lua('MiniSplitjoin.join = _G.with_args_log(function() end, "join")')
 
   set_lines({ '(', 'aa', 'b)' })
   set_cursor(2, 1)
@@ -169,7 +169,7 @@ T['toggle()']['explicitly calls `split()` or `join()`'] = function()
   ref_join_args.position = { line = 2, col = 2 }
   ref_join_args.region = { from = { line = 1, col = 1 }, to = { line = 3, col = 2 } }
 
-  eq(child.lua_get('_G.join_args'), { ref_join_args })
+  child.validate_log('join', { { ref_join_args } })
 end
 
 T['toggle()']['respects `opts.position`'] = function()
@@ -388,11 +388,8 @@ T['split()']['respects `opts.detect.exclude_regions`'] = function()
 end
 
 T['split()']['respects `opts.split.hooks_pre`'] = function()
-  child.lua('_G.hook_pre_1 = function(...) _G.hook_pre_1_args = { ... }; return ... end')
-  child.lua([[_G.hook_pre_2 = function(positions)
-    _G.hook_pre_2_positions = positions
-    return { positions[1] } end
-  ]])
+  child.lua('_G.hook_pre_1 = _G.with_args_log(function(...) return ... end, "pre_1")')
+  child.lua('_G.hook_pre_2 = _G.with_args_log(function(positions) return { positions[1] } end, "pre_2")')
 
   local positions_ref = { { line = 1, col = 1 }, { line = 1, col = 4 } }
 
@@ -401,23 +398,20 @@ T['split()']['respects `opts.split.hooks_pre`'] = function()
   set_lines({ '(aaa)' })
   split()
   eq(get_lines(), { '(', 'aaa)' })
-  eq(child.lua_get('_G.hook_pre_1_args'), vim.NIL)
-  eq(child.lua_get('_G.hook_pre_2_positions'), positions_ref)
+  child.validate_log('pre_1', {})
+  child.validate_log('pre_2', { { positions_ref } })
 
   -- Local
   set_lines({ '(aaa)' })
   child.lua('MiniSplitjoin.split({ split = { hooks_pre = { _G.hook_pre_1, _G.hook_pre_2 } } })')
   eq(get_lines(), { '(', 'aaa)' })
-  eq(child.lua_get('_G.hook_pre_1_args'), { positions_ref })
-  eq(child.lua_get('_G.hook_pre_2_positions'), positions_ref)
+  child.validate_log('pre_1', { { positions_ref } })
+  child.validate_log('pre_2', { { positions_ref } })
 end
 
 T['split()']['respects `opts.split.hooks_post`'] = function()
-  child.lua('_G.hook_post_1 = function(...) _G.hook_post_1_args = { ... }; return ... end')
-  child.lua([[_G.hook_post_2 = function(positions)
-    _G.hook_post_2_positions = positions
-    return { positions[1] } end
-  ]])
+  child.lua('_G.hook_post_1 = _G.with_args_log(function(...) return ... end, "post_1")')
+  child.lua('_G.hook_post_2 = _G.with_args_log(function(positions) return { positions[1] } end, "post_2")')
 
   local positions_ref = { { line = 1, col = 1 }, { line = 2, col = 4 }, { line = 3, col = 1 } }
 
@@ -428,8 +422,8 @@ T['split()']['respects `opts.split.hooks_post`'] = function()
   eq(out, { { line = 1, col = 1 } })
 
   eq(get_lines(), { '(', '\taaa', ')' })
-  eq(child.lua_get('_G.hook_post_1_args'), vim.NIL)
-  eq(child.lua_get('_G.hook_post_2_positions'), positions_ref)
+  child.validate_log('post_1', {})
+  child.validate_log('post_2', { { positions_ref } })
 
   -- Local
   set_lines({ '(aaa)' })
@@ -437,8 +431,8 @@ T['split()']['respects `opts.split.hooks_post`'] = function()
   eq(out, { { line = 1, col = 1 } })
 
   eq(get_lines(), { '(', '\taaa', ')' })
-  eq(child.lua_get('_G.hook_post_1_args'), { positions_ref })
-  eq(child.lua_get('_G.hook_post_2_positions'), positions_ref)
+  child.validate_log('post_1', { { positions_ref } })
+  child.validate_log('post_2', { { positions_ref } })
 end
 
 T['split()']['respects `vim.{g,b}.minisplitjoin_disable`'] = new_set({
@@ -574,11 +568,8 @@ T['join()']['respects `opts.detect.exclude_regions`'] = function()
 end
 
 T['join()']['respects `opts.join.hooks_pre`'] = function()
-  child.lua('_G.hook_pre_1 = function(...) _G.hook_pre_1_args = { ... }; return ... end')
-  child.lua([[_G.hook_pre_2 = function(positions)
-    _G.hook_pre_2_positions = positions
-    return { positions[1] } end
-  ]])
+  child.lua('_G.hook_pre_1 = _G.with_args_log(function(...) return ... end, "pre_1")')
+  child.lua('_G.hook_pre_2 = _G.with_args_log(function(positions) return { positions[1] } end, "pre_2")')
 
   local positions_ref = { { line = 1, col = 1 }, { line = 2, col = 3 } }
 
@@ -587,23 +578,20 @@ T['join()']['respects `opts.join.hooks_pre`'] = function()
   set_lines({ '(', 'aaa', ')' })
   join()
   eq(get_lines(), { '(aaa', ')' })
-  eq(child.lua_get('_G.hook_pre_1_args'), vim.NIL)
-  eq(child.lua_get('_G.hook_pre_2_positions'), positions_ref)
+  child.validate_log('pre_1', {})
+  child.validate_log('pre_2', { { positions_ref } })
 
   -- Local
   set_lines({ '(', 'aaa', ')' })
   child.lua('MiniSplitjoin.join({ join = { hooks_pre = { _G.hook_pre_1, _G.hook_pre_2 } } })')
   eq(get_lines(), { '(aaa', ')' })
-  eq(child.lua_get('_G.hook_pre_1_args'), { positions_ref })
-  eq(child.lua_get('_G.hook_pre_2_positions'), positions_ref)
+  child.validate_log('pre_1', { { positions_ref } })
+  child.validate_log('pre_2', { { positions_ref } })
 end
 
 T['join()']['respects `opts.join.hooks_post`'] = function()
-  child.lua('_G.hook_post_1 = function(...) _G.hook_post_1_args = { ... }; return ... end')
-  child.lua([[_G.hook_post_2 = function(positions)
-    _G.hook_post_2_positions = positions
-    return { positions[1] } end
-  ]])
+  child.lua('_G.hook_post_1 = _G.with_args_log(function(...) return ... end, "post_1")')
+  child.lua('_G.hook_post_2 = _G.with_args_log(function(positions) return { positions[1] } end, "post_2")')
 
   local positions_ref = { { line = 1, col = 1 }, { line = 1, col = 4 }, { line = 1, col = 5 } }
 
@@ -614,8 +602,8 @@ T['join()']['respects `opts.join.hooks_post`'] = function()
   eq(out, { { line = 1, col = 1 } })
 
   eq(get_lines(), { '(aaa)' })
-  eq(child.lua_get('_G.hook_post_1_args'), vim.NIL)
-  eq(child.lua_get('_G.hook_post_2_positions'), positions_ref)
+  child.validate_log('post_1', {})
+  child.validate_log('post_2', { { positions_ref } })
 
   -- Local
   set_lines({ '(', 'aaa', ')' })
@@ -623,8 +611,8 @@ T['join()']['respects `opts.join.hooks_post`'] = function()
   eq(out, { { line = 1, col = 1 } })
 
   eq(get_lines(), { '(aaa)' })
-  eq(child.lua_get('_G.hook_post_1_args'), { positions_ref })
-  eq(child.lua_get('_G.hook_post_2_positions'), positions_ref)
+  child.validate_log('post_1', { { positions_ref } })
+  child.validate_log('post_2', { { positions_ref } })
 end
 
 T['join()']['respects `vim.{g,b}.minisplitjoin_disable`'] = new_set({

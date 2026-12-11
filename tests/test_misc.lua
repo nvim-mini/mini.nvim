@@ -89,7 +89,7 @@ end
 T['bench_time()'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('_G.small_time = ' .. small_time)
+      child.lua.small_time = small_time
       child.lua('_G.f = function(ms) ms = ms or _G.small_time; vim.uv.sleep(ms); return ms end')
     end,
   },
@@ -224,7 +224,7 @@ T['log_add()']['works'] = function()
   eq(fun_in_log, { 1, 2, 'userdata', 'userdata', { 'b' }, { 'd' }, { 'f' }, { 'h' } })
 
   -- Should properly set timestamps
-  child.lua('_G.small_time = ' .. vim.inspect(small_time))
+  child.lua.small_time = small_time
   local diff = child.lua([[
     MiniMisc.log_add('ts 1', 1)
     vim.uv.sleep(10 * _G.small_time)
@@ -334,7 +334,7 @@ end
 T['log_clear()'] = new_set()
 
 T['log_clear()']['works'] = function()
-  child.lua('_G.small_time = ' .. vim.inspect(small_time))
+  child.lua.small_time = small_time
   local log = child.lua([[
     MiniMisc.log_add('desc 1', 1)
     vim.uv.sleep(10 * _G.small_time)
@@ -382,14 +382,15 @@ end
 T['put()/put_text()']['allows several arguments'] = function(put_name)
   local validate = validate_put[put_name]
 
-  child.lua('_G.a = 1; _G.b = true')
+  child.lua.a = 1
+  child.lua.b = true
   validate('_G.a, _G.b', { '1', 'true' })
 end
 
 T['put()/put_text()']['handles tuple function output'] = function(put_name)
   local validate = validate_put[put_name]
 
-  child.lua('_G.f = function() return 1, true end')
+  child.lua.f = function() return 1, true end
   validate('_G.f()', { '1', 'true' })
 end
 
@@ -471,7 +472,7 @@ end
 
 -- Helper for populating functions that use `safely` to test proper traceback
 local populate_nested_funs = function(safely_when)
-  child.lua('_G.safely_when = ' .. vim.inspect(safely_when))
+  child.lua.safely_when = safely_when
   child.lua([[
     _G.inner_fun = function(arg) error('My custom error') end
     _G.outer_fun = function()
@@ -735,7 +736,7 @@ end
 
 T['safely()']['can be nested'] = function()
   local delay = 5 * small_time
-  child.lua('_G.delay = ' .. delay)
+  child.lua.delay = delay
   child.lua([[
     MiniMisc.safely('now', function()
       log('safely', 'now 1')
@@ -833,7 +834,7 @@ end
 
 T['setup_auto_root()']['allows callable `names`'] = function()
   init_mock_git('directory')
-  child.lua([[_G.find_aaa = function(x) return x == 'aaa.lua' end]])
+  child.lua.find_aaa = function(x) return x == 'aaa.lua' end
   child.lua('MiniMisc.setup_auto_root(_G.find_aaa)')
 
   -- Should not stop on git repo directory, but continue going up
@@ -870,8 +871,8 @@ T['setup_auto_root()']['works only for current buffer'] = function()
   setup_auto_root()
   init_mock_git('file')
 
-  child.lua('_G.path_1 = ' .. vim.inspect(test_file_makefile))
-  child.lua('_G.path_2 = ' .. vim.inspect(test_file_git))
+  child.lua.path_1 = test_file_makefile
+  child.lua.path_2 = test_file_git
   child.cmd('autocmd DirChanged * lua log("test", vim.fn.getcwd())')
 
   child.lua([[
@@ -943,7 +944,7 @@ T['find_root()']['allows callable `names`'] = function()
   init_mock_git('directory')
   child.cmd('edit ' .. test_file_git)
 
-  child.lua([[_G.find_aaa = function(x) return x == 'aaa.lua' end]])
+  child.lua.find_aaa = function(x) return x == 'aaa.lua' end
   eq(child.lua_get('MiniMisc.find_root(0, _G.find_aaa)'), dir_misc_path)
 end
 
@@ -963,7 +964,7 @@ T['find_root()']['respects `fallback` argument'] = function()
     eq(child.lua_get('_G.path_arg'), child.fs.normalize(child.api.nvim_buf_get_name(0)))
 
     -- Cleanup
-    child.lua('_G.path_arg = nil')
+    child.lua.path_arg = nil
   end
 
   child.cmd('edit ' .. test_file_git)

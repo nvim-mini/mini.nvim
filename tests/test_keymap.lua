@@ -12,7 +12,6 @@ local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
 local validate_log = function(...) return child.validate_log(...) end
-local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 local validate_edit = function(...) return child.validate_edit(...) end
@@ -134,45 +133,45 @@ T['map_multistep()']['works'] = function()
   eq(get_lines(), { '\t' })
 
   -- Can handle an action returning nothing
-  child.lua('_G.step_1_cond = true')
+  child.lua.step_1_cond = true
   type_keys('<Tab>')
   validate_log('steps', { 'cond 1', 'action 1' })
   -- - Do nothing
   eq(get_lines(), { '\t' })
-  child.lua('_G.step_1_cond = false')
+  child.lua.step_1_cond = false
 
   -- Can emulate returned keys
-  child.lua('_G.step_2_cond = true')
+  child.lua.step_2_cond = true
   type_keys('<Tab>')
   validate_log('steps', { 'cond 1', 'cond 2', 'action 2' })
   -- - Emulate pressing returned keys
   eq(get_lines(), { '\tdd' })
-  child.lua('_G.step_2_cond = false')
+  child.lua.step_2_cond = false
 
   -- Can execute `<Cmd>...<CR>` string
-  child.lua('_G.step_3_cond = true')
+  child.lua.step_3_cond = true
   type_keys('<Tab>')
   validate_log('steps', { 'cond 1', 'cond 2', 'cond 3', 'action 3' })
   -- - Execute `<Cmd>...<CR>` string
   eq(get_lines(), { 'From step 3' })
-  child.lua('_G.step_3_cond = false')
+  child.lua.step_3_cond = false
 
   -- Respects action returning `false` to indicate processing further steps
-  child.lua('_G.step_4_cond = true')
+  child.lua.step_4_cond = true
   set_cursor(1, 11)
   type_keys('<Tab>')
   validate_log('steps', { 'cond 1', 'cond 2', 'cond 3', 'cond 4', 'action 4', 'cond 5' })
   -- - Respect `false` action return as "pass through"
   eq(get_lines(), { 'From step 3\t' })
-  child.lua('_G.step_4_cond = false')
+  child.lua.step_4_cond = false
 
   -- Can execute callable returned from action
-  child.lua('_G.step_5_cond = true')
+  child.lua.step_5_cond = true
   type_keys('<Tab>')
   validate_log('steps', { 'cond 1', 'cond 2', 'cond 3', 'cond 4', 'cond 5', 'action 5' })
   -- - Execute callable returned from action
   eq(get_lines(), { 'From step 5 with upvalue' })
-  child.lua('_G.step_5_cond = false')
+  child.lua.step_5_cond = false
   -- - Should not create side effects
   eq(child.lua_get('type(_G.MiniKeymap)'), 'nil')
 end
@@ -204,24 +203,24 @@ T['map_multistep()']['works with multicursor'] = function()
   child.ensure_normal_mode()
 
   -- Action returning nothing
-  child.lua('_G.step_1_cond = true')
+  child.lua.step_1_cond = true
   child.validate_mc_edit({ '', '' }, { 1, 0 }, { 'Qj', 'i', '<Tab>' }, { '', '' }, { 2, 0 }, { { 1, 0 } })
-  child.lua('_G.step_1_cond = false')
+  child.lua.step_1_cond = false
 
   -- Emulate returned keys
-  child.lua('_G.step_2_cond = true')
+  child.lua.step_2_cond = true
   child.validate_mc_edit({ '', '' }, { 1, 0 }, { 'Qj', 'i', '<Tab>' }, { 'dd', 'dd' }, { 2, 2 }, { { 1, 2 } })
-  child.lua('_G.step_2_cond = false')
+  child.lua.step_2_cond = false
 
   -- `<Cmd>...<CR>` mapping
-  child.lua('_G.step_3_cond = true')
+  child.lua.step_3_cond = true
   child.validate_mc_edit({ '', '' }, { 1, 0 }, { 'Qj', 'i', '<Tab>' }, { '33', '33' }, { 2, 2 }, { { 1, 2 } })
-  child.lua('_G.step_3_cond = false')
+  child.lua.step_3_cond = false
 
   -- Callable
-  child.lua('_G.step_5_cond = true')
+  child.lua.step_5_cond = true
   child.validate_mc_edit({ '', '' }, { 1, 0 }, { 'Qj', 'i', '<Tab>' }, { '55', '55' }, { 2, 2 }, { { 1, 2 } })
-  child.lua('_G.step_5_cond = false')
+  child.lua.step_5_cond = false
 end
 
 T['map_multistep()']['respects `opts`'] = function()
@@ -248,7 +247,8 @@ T['map_multistep()']['respects `opts`'] = function()
   validate_mapping(true, 'My multi')
 
   -- Should be independent and actually use only buffer-local mapping
-  child.lua('_G.step_3_cond, _G.step_5_cond = true, true')
+  child.lua.step_3_cond = true
+  child.lua.step_5_cond = true
   type_keys('i', '<Tab>')
   eq(get_lines(), { 'From step 5 with upvalue' })
   validate_log('steps', { 'cond 5', 'action 5' })
@@ -890,7 +890,7 @@ T['map_multistep()']['built-in steps']['cmp_next'] = function()
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'cmp.visible' })
 
-  child.lua('_G.cmp_visible_res = true')
+  child.lua.cmp_visible_res = true
   type_keys('<Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
@@ -912,7 +912,7 @@ T['map_multistep()']['built-in steps']['cmp_prev'] = function()
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'cmp.visible' })
 
-  child.lua('_G.cmp_visible_res = true')
+  child.lua.cmp_visible_res = true
   type_keys('<S-Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
@@ -934,7 +934,7 @@ T['map_multistep()']['built-in steps']['cmp_accept'] = function()
   eq(get_lines(), { '', '', '' })
   validate_log('steps', { 'cmp.get_selected_entry' })
 
-  child.lua('_G.cmp_get_selected_entry_res = {}')
+  child.lua.cmp_get_selected_entry_res = {}
   type_keys('<CR>')
   -- - Should not modify text
   eq(get_lines(), { '', '', '' })
@@ -956,7 +956,7 @@ T['map_multistep()']['built-in steps']['blink_next'] = function()
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'blink.is_menu_visible' })
 
-  child.lua('_G.blink_is_menu_visible_res = true')
+  child.lua.blink_is_menu_visible_res = true
   type_keys('<Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
@@ -978,7 +978,7 @@ T['map_multistep()']['built-in steps']['blink_prev'] = function()
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'blink.is_menu_visible' })
 
-  child.lua('_G.blink_is_menu_visible_res = true')
+  child.lua.blink_is_menu_visible_res = true
   type_keys('<S-Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
@@ -996,12 +996,12 @@ T['map_multistep()']['built-in steps']['blink_accept'] = function()
   mock_plugin('blink.cmp')
 
   -- Should pass through if there is no selected blink.cmp item
-  child.lua('_G.blink_is_menu_visible_res = true')
+  child.lua.blink_is_menu_visible_res = true
   type_keys('<CR>')
   eq(get_lines(), { '', '', '' })
   validate_log('steps', { 'blink.is_menu_visible', 'blink.get_selected_item' })
 
-  child.lua('_G.blink_get_selected_item_res = {}')
+  child.lua.blink_get_selected_item_res = {}
   type_keys('<CR>')
   -- - Should not modify text
   eq(get_lines(), { '', '', '' })
@@ -1023,7 +1023,7 @@ T['map_multistep()']['built-in steps']['luasnip_next'] = function()
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'luasnip.jumpable' })
 
-  child.lua('_G.luasnip_jumpable_res = true')
+  child.lua.luasnip_jumpable_res = true
   type_keys('<Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
@@ -1045,7 +1045,7 @@ T['map_multistep()']['built-in steps']['luasnip_prev'] = function()
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'luasnip.jumpable' })
 
-  child.lua('_G.luasnip_jumpable_res = true')
+  child.lua.luasnip_jumpable_res = true
   type_keys('<S-Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
@@ -1067,13 +1067,13 @@ T['map_multistep()']['built-in steps']['luasnip_expand'] = function()
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'luasnip.jumpable', 'luasnip.expandable' })
 
-  child.lua('_G.luasnip_expandable_res = true')
+  child.lua.luasnip_expandable_res = true
   type_keys('<Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
   validate_log('steps', { 'luasnip.jumpable', 'luasnip.expandable', 'luasnip.expand' })
 
-  child.lua('_G.luasnip_jumpable_res = true')
+  child.lua.luasnip_jumpable_res = true
   type_keys('<Tab>')
   -- - Should not modify text
   eq(get_lines(), { '\t\t' })
@@ -1283,7 +1283,7 @@ T['map_combo()']['works with string RHS'] = function()
 end
 
 T['map_combo()']['works with callable RHS'] = function()
-  child.lua('_G.delay = ' .. test_combo_delay)
+  child.lua.delay = test_combo_delay
   -- Output string should be mimicked as if supplied as right hand side
   child.lua([[
     local rhs = function() log('combo', "rhs"); return 'yy' end
@@ -1458,7 +1458,7 @@ T['map_combo()']['creates namespaces with informative names'] = function()
 end
 
 T['map_combo()']['separate combos act independently'] = function()
-  child.lua('_G.delay = ' .. test_combo_delay)
+  child.lua.delay = test_combo_delay
   child.lua([[
     local combo = function(lhs, rhs)
       require("mini.keymap").map_combo('i', lhs, rhs, { delay = _G.delay })
@@ -1476,7 +1476,7 @@ T['map_combo()']['separate combos act independently'] = function()
 end
 
 T['map_combo()']['allows several combos for the same mode-lhs pair'] = function()
-  child.lua('_G.delay = ' .. test_combo_delay)
+  child.lua.delay = test_combo_delay
   child.lua([[
     local combo = function(lhs, rhs)
       require("mini.keymap").map_combo('i', lhs, rhs, { delay = _G.delay })

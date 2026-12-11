@@ -56,7 +56,7 @@ local validate_state = function(mode, lines, cursor)
 end
 
 local mock_select = function(user_chosen_id)
-  child.lua('_G.user_chosen_id = ' .. user_chosen_id)
+  child.lua.user_chosen_id = user_chosen_id
   child.lua([[
     vim.ui.select = function(items, opts, on_choice)
       local format_item = opts.format_item or function(x) return tostring(x) end
@@ -266,7 +266,7 @@ T['expand()']['works with defaults'] = function()
     validate_active_session()
     validate_state('i', { 'BA= T0=' }, { 1, 3 })
 
-    child.lua('_G.select_args = nil')
+    child.lua.select_args = nil
   end
 
   -- Insert mode
@@ -493,7 +493,7 @@ T['expand()']['does not warn about no matches if `insert = false`'] = function()
   eq(expand({ insert = false }), {})
 
   -- No snippets at all
-  child.lua('MiniSnippets.config.snippets = {}')
+  child.lua['MiniSnippets.config.snippets'] = {}
   eq(expand({ match = false, insert = false }), {})
 
   -- In both cases output should be done silently
@@ -502,15 +502,15 @@ end
 
 T['expand()']['validates correct step output'] = function()
   local validate_bad_out = function(step_name, bad_output)
-    child.lua('_G.step_name, _G.bad_output = ' .. vim.inspect(step_name) .. ', ' .. vim.inspect(bad_output))
-    child.lua('_G.bad_step = function() return _G.bad_output end')
+    child.lua.step_name = step_name
+    child.lua.bad_output = bad_output
+    child.lua.bad_step = function() return _G.bad_output end
     local err_pattern = '`' .. step_name .. '`.*array of snippets'
     expect.error(function() child.lua('MiniSnippets.expand({ [_G.step_name] = _G.bad_step })') end, err_pattern)
   end
 
   -- Should error about not proper `prepare` output
   validate_bad_out('prepare', 1)
-  validate_bad_out('prepare', { 1 })
   validate_bad_out('prepare', { 1 })
   validate_bad_out('prepare', { { body = 1 } })
   validate_bad_out('prepare', { { body = 'T1=$1', prefix = 1 } })
@@ -519,7 +519,6 @@ T['expand()']['validates correct step output'] = function()
 
   -- Should error about not proper `match` output
   validate_bad_out('match', 1)
-  validate_bad_out('match', { 1 })
   validate_bad_out('match', { 1 })
   validate_bad_out('match', { { body = 1 } })
   validate_bad_out('match', { { body = 'T1=$1', prefix = 1 } })
@@ -542,7 +541,7 @@ T['expand()']['validates correct step output'] = function()
   ensure_clean_state()
 
   -- Should warn about no snippets (as returned by prepare step) at all
-  child.lua('_G.prepare_res = {}')
+  child.lua.prepare_res = {}
   type_keys('i', 'a')
   expand()
   validate_state('i', { 'a' }, { 1, 1 })
@@ -635,7 +634,7 @@ end
 
 T['gen_loader']['from_lang()']['works with not typical `lang` context'] = function()
   child.o.runtimepath = test_dir_absolute
-  child.lua([[_G.loader = MiniSnippets.gen_loader.from_lang() ]])
+  child.lua('_G.loader = MiniSnippets.gen_loader.from_lang() ')
 
   -- Not string should be silently ignored
   eq(child.lua_get('_G.loader({ lang = 1 })'), {})
@@ -714,7 +713,7 @@ end
 
 T['gen_loader']['from_lang()']['validates input'] = function()
   local validate_lang_patterns_error = function(lang_patterns, err_pattern)
-    child.lua('_G.lang_patterns = ' .. vim.inspect(lang_patterns))
+    child.lua.lang_patterns = lang_patterns
     local lua_cmd = 'MiniSnippets.gen_loader.from_lang({ lang_patterns = _G.lang_patterns })'
     expect.error(function() child.lua(lua_cmd) end, err_pattern)
   end
@@ -836,7 +835,7 @@ T['gen_loader']['from_file()']['works'] = function()
 end
 
 T['gen_loader']['from_file()']['works with function items'] = function()
-  child.lua('_G.file_dynamic_path = ' .. vim.inspect(test_dir_absolute .. '/file-dynamic-snippets.lua'))
+  child.lua.file_dynamic_path = test_dir_absolute .. '/file-dynamic-snippets.lua'
   local dyn_snippets = child.lua([[
     MiniSnippets.config.snippets = { MiniSnippets.gen_loader.from_file(_G.file_dynamic_path) }
     return MiniSnippets.expand({ match = false, insert = false })
@@ -957,7 +956,7 @@ T['read_file()']['works with array-like content'] = function()
 end
 
 T['read_file()']['works with function items'] = function()
-  child.lua('_G.file_dynamic_path = ' .. vim.inspect(test_dir_absolute .. '/file-dynamic-snippets.lua'))
+  child.lua.file_dynamic_path = test_dir_absolute .. '/file-dynamic-snippets.lua'
   local dyn_snippets = child.lua([[
     MiniSnippets.config.snippets = {
       function() return MiniSnippets.read_file(_G.file_dynamic_path) end
@@ -1284,10 +1283,8 @@ end
 
 T['default_prepare()']['respects `opts.context`'] = function()
   local validate = function(context)
-    child.lua('_G.context = ' .. vim.inspect(context))
-    child.lua([[
-      MiniSnippets.default_prepare({ _G.loader_1, _G.loader_2 }, { context = _G.context })
-    ]])
+    child.lua.context = context
+    child.lua('MiniSnippets.default_prepare({ _G.loader_1, _G.loader_2 }, { context = _G.context })')
     validate_log('loader', { { 'loader_1', context }, { 'loader_2', context } })
   end
 
@@ -3250,14 +3247,15 @@ T['start_lsp_server()'] = new_set({
 local start_lsp_server = forward_lua('MiniSnippets.start_lsp_server')
 
 local make_request = function(client_id)
-  child.lua('_G.client = vim.lsp.get_client_by_id(...)', { client_id })
+  child.lua.client_id = client_id
   child.lua([[
+    local client = vim.lsp.get_client_by_id(_G.client_id)
     local params = vim.lsp.util.make_position_params(0, 'utf-16')
     local handler = function(err, result, context) log('response', { err = err, result = result, context = context }) end
     if vim.fn.has('nvim-0.11') == 1 then
-      _G.client:request('textDocument/completion', params, handler)
+      client:request('textDocument/completion', params, handler)
     else
-      _G.client.request('textDocument/completion', params, handler)
+      client.request('textDocument/completion', params, handler)
     end
   ]])
 end
@@ -3280,7 +3278,7 @@ local validate_lsp_items = function(out, ref)
 end
 
 local validate_attached_clients = function(buf_id, ref_client_ids)
-  child.lua('_G.buf_id = ' .. buf_id)
+  child.lua.buf_id = buf_id
   eq(child.lua_get('vim.tbl_keys(vim.lsp.get_clients({ bufnr = _G.buf_id }))'), ref_client_ids)
 end
 
@@ -3371,11 +3369,11 @@ T['start_lsp_server()']['sets up auto-attach'] = function()
   -- Should auto-attach to buffers on explicit `BufEnter`
   local buf_id_new = child.api.nvim_create_buf(true, false)
   validate_attached_clients(buf_id_new, {})
-  child.lua('_G.buf_id_new = ' .. buf_id_new)
+  child.lua.buf_id_new = buf_id_new
   local buf_id_tmp = child.lua([[
     local buf_id_tmp = vim.api.nvim_create_buf(true, false)
     vim.api.nvim_set_current_buf(buf_id_tmp)
-    vim.api.nvim_set_current_buf(buf_id_new)
+    vim.api.nvim_set_current_buf(_G.buf_id_new)
     return buf_id_tmp
   ]])
   validate_attached_clients(buf_id_new, { client_id })
@@ -5011,10 +5009,10 @@ end
 T['Mappings'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua([[MiniSnippets.config.snippets = {
-      { prefix = "tt", body = "T1=$1 T0=$0" },
-      { prefix = "uu", body = "U1=$1 U0=$0" },
-    }]])
+      child.lua['MiniSnippets.config.snippets'] = {
+        { prefix = 'tt', body = 'T1=$1 T0=$0' },
+        { prefix = 'uu', body = 'U1=$1 U0=$0' },
+      }
     end,
   },
 })
@@ -5358,14 +5356,14 @@ T['Examples']['`default_prepare` with cache'] = function()
   ]])
 
   child.bo.filetype = 'myft'
-  child.lua([[_G.prepare_cached({ { prefix = 'a', body = 'a=$1' } })]])
+  child.lua('_G.prepare_cached({ { prefix = "a", body = "a=$1" } })')
   eq(child.get_n_log('test'), 2)
   local out = child.lua_get([[_G.prepare_cached({ { prefix = 'x', body = 'x=$1' } })]])
   eq(out, { { prefix = 'a', body = 'a=$1', desc = 'a=$1' } })
   eq(child.get_n_log('test'), 3)
 
   child.bo.filetype = 'myft2'
-  child.lua([[_G.prepare_cached({ { prefix = 'a', body = 'a=$1' } })]])
+  child.lua('_G.prepare_cached({ { prefix = "a", body = "a=$1" } })')
   eq(child.get_n_log('test'), 5)
 end
 

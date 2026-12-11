@@ -360,7 +360,7 @@ T['section_diagnostics()']['respects `args.signs`'] = function()
 end
 
 T['section_diagnostics()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get([[MiniStatusline.section_diagnostics({})]]), 'Diag E4 W3 I2 H1')
 
   -- Should also use buffer local config
@@ -416,7 +416,7 @@ T['section_lsp()']['respects `args.icon`'] = function()
 end
 
 T['section_lsp()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get('MiniStatusline.section_lsp({})'), 'LSP +')
 
   -- Should also use buffer local config
@@ -454,7 +454,7 @@ T['section_fileinfo()']['respects `config.use_icons`'] = function()
   mock_buffer_size(10)
   child.bo.filetype = 'text'
 
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   validate_fileinfo('', '^text...')
 
   -- Should also use buffer local config
@@ -463,7 +463,7 @@ T['section_fileinfo()']['respects `config.use_icons`'] = function()
 end
 
 T['section_fileinfo()']["can fall back to 'nvim-web-devicons'"] = function()
-  child.lua('_G.MiniIcons = nil')
+  child.lua.MiniIcons = nil
   reload_module()
 
   -- Mock 'nvim-web-devicons'
@@ -575,7 +575,7 @@ T['section_git()']['respects `args.icon`'] = function()
 end
 
 T['section_git()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get([[MiniStatusline.section_git({})]]), 'Git main|bisect (MM)')
 
   -- Should also use buffer local config
@@ -625,7 +625,7 @@ T['section_diff()']['respects `args.icon`'] = function()
 end
 
 T['section_diff()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get([[MiniStatusline.section_diff({})]]), 'Diff #4 +3 ~2 -1')
 
   -- Should also use buffer local config
@@ -744,7 +744,7 @@ end
 
 T['section_searchcount()']['respects `args.options`'] = function()
   -- Disable recomputation from section in default content
-  child.lua([[MiniStatusline.config.content.active = function() return '%f' end]])
+  child.lua['MiniStatusline.config.content.active'] = function() return '%f' end
   set_lines({ '', 'a a a ' })
   type_keys('/', 'a', '<CR>')
 

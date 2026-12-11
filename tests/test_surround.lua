@@ -324,7 +324,7 @@ T['gen_spec']['input']['treesitter()']['works'] = function()
   validate_no_find(lines, { 13, 0 }, type_keys, 'sf', 'F')
 
   -- Should prefer match on current line over multiline covering
-  child.lua('MiniSurround.config.search_method = "cover_or_next"')
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
   validate_find(lines, { 4, 0 }, { { 4, 9 }, { 4, 19 }, { 4, 34 }, { 4, 37 } }, type_keys, 'sf', 'F')
 end
 
@@ -493,12 +493,12 @@ T['gen_spec']['input']['treesitter()']['respects plugin options'] = function()
   local lines = get_lines()
 
   -- `opts.n_lines`
-  child.lua('MiniSurround.config.n_lines = 0')
+  child.lua['MiniSurround.config.n_lines'] = 0
   validate_no_find(lines, { 1, 0 }, type_keys, 'sf', 'F')
 
   -- `opts.search_method`
-  child.lua('MiniSurround.config.n_lines = 50')
-  child.lua('MiniSurround.config.search_method = "next"')
+  child.lua['MiniSurround.config.n_lines'] = 50
+  child.lua['MiniSurround.config.search_method'] = 'next'
   validate_no_find(lines, { 9, 0 }, type_keys, 'sf', 'F')
 end
 
@@ -610,7 +610,7 @@ end
 
 --stylua: ignore
 T['Add surrounding']['respects `config.respect_selection_type` in linewise mode'] = function()
-  child.lua('MiniSurround.config.respect_selection_type = true')
+  child.lua['MiniSurround.config.respect_selection_type'] = true
 
   local validate = function(before_lines, before_cursor, after_lines, after_cursor, selection_keys)
     validate_edit(before_lines, before_cursor, { selection_keys, 'sa', ')' }, after_lines, after_cursor)
@@ -649,7 +649,7 @@ end
 T['Add surrounding']['respects `config.respect_selection_type` in blockwise mode'] = function()
   -- NOTE: this doesn't work with mix of multibyte and normal characters,
   -- as well as outside of text lines.
-  child.lua('MiniSurround.config.respect_selection_type = true')
+  child.lua['MiniSurround.config.respect_selection_type'] = true
 
   local validate = function(before_lines, before_cursor, after_lines, after_cursor, selection_keys)
     validate_edit(before_lines, before_cursor, { selection_keys, 'sa', ')' }, after_lines, after_cursor)
@@ -751,9 +751,9 @@ T['Add surrounding']['works on multiple lines'] = function()
 end
 
 T['Add surrounding']['works with multiline output surroundings'] = function()
-  child.lua([[MiniSurround.config.custom_surroundings = {
-    a = { output = { left = '\n(\n', right = '\n)\n' } }
-  }]])
+  child.lua['MiniSurround.config.custom_surroundings'] = {
+    a = { output = { left = '\n(\n', right = '\n)\n' } },
+  }
   validate_edit({ '  xxx' }, { 1, 3 }, { 'sa', 'iw', 'a' }, { '  ', '(', 'xxx', ')', '' }, { 1, 1 })
 end
 
@@ -886,7 +886,7 @@ T['Add surrounding']['respects `vim.{g,b}.minisurround_disable`'] = new_set({
 })
 
 T['Add surrounding']['respects `config.silent`'] = function()
-  child.lua('MiniSurround.config.silent = true')
+  child.lua['MiniSurround.config.silent'] = true
   child.set_size(10, 20)
 
   set_lines({ ' aaa ' })
@@ -927,7 +927,7 @@ end
 
 --stylua: ignore
 T['Delete surrounding']['respects `config.respect_selection_type` in linewise mode'] = function()
-  child.lua('MiniSurround.config.respect_selection_type = true')
+  child.lua['MiniSurround.config.respect_selection_type'] = true
 
   local validate = function(before_lines, before_cursor, after_lines, after_cursor)
     validate_edit(before_lines, before_cursor, { 'sd', ')' }, after_lines, after_cursor)
@@ -1106,12 +1106,12 @@ T['Delete surrounding']['works on multiple lines'] = function()
 end
 
 T['Delete surrounding']['works with multiline input surroundings'] = function()
-  child.lua([[MiniSurround.config.custom_surroundings = {
+  child.lua['MiniSurround.config.custom_surroundings'] = {
     a = { input = { '%(\na().-()a\n%)' } },
     b = { input = { '%(\n().-()\n%)' } },
     c = { input = { '\na().-()a\n' } },
     d = { input = { '\n().-()\n' } },
-  }]])
+  }
   local lines = { 'xxx(', 'aaa', ')xxx' }
 
   validate_edit(lines, { 1, 3 }, { 'sd', 'a' }, { 'xxxaxxx' }, { 1, 3 })
@@ -1163,7 +1163,7 @@ T['Delete surrounding']['respects `v:count` for input surrounding'] = function()
   has_message_about_not_found(')', nil, nil, 2)
 
   -- Should respect search method
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
   validate_edit({ '(aa) (bb) (cc)' }, { 1, 1 }, { '2sd', ')' }, { '(aa) bb (cc)' }, { 1, 5 })
 end
 
@@ -1184,7 +1184,7 @@ T['Delete surrounding']['respects `vim.{g,b}.minisurround_disable`'] = new_set({
 })
 
 T['Delete surrounding']['respects `config.silent`'] = function()
-  child.lua('MiniSurround.config.silent = true')
+  child.lua['MiniSurround.config.silent'] = true
   child.set_size(10, 20)
 
   child.o.timeoutlen = 5 * small_time
@@ -1384,12 +1384,12 @@ T['Replace surrounding']['works on multiple lines'] = function()
 end
 
 T['Replace surrounding']['works with multiline input surroundings'] = function()
-  child.lua([[MiniSurround.config.custom_surroundings = {
+  child.lua['MiniSurround.config.custom_surroundings'] = {
     a = { input = { '%(\na().-()a\n%)' } },
     b = { input = { '%(\n().-()\n%)' } },
     c = { input = { '\na().-()a\n' } },
     d = { input = { '\n().-()\n' } },
-  }]])
+  }
   local lines = { 'xxx(', 'aaa', ')xxx' }
 
   validate_edit(lines, { 1, 3 }, { 'sr', 'a', '>' }, { 'xxx<a>xxx' }, { 1, 4 })
@@ -1411,9 +1411,9 @@ T['Replace surrounding']['works with multiline input surroundings'] = function()
 end
 
 T['Replace surrounding']['works with multiline output surroundings'] = function()
-  child.lua([[MiniSurround.config.custom_surroundings = {
-    a = { output = { left = '\n(\n', right = '\n)\n' } }
-  }]])
+  child.lua['MiniSurround.config.custom_surroundings'] = {
+    a = { output = { left = '\n(\n', right = '\n)\n' } },
+  }
   validate_edit({ '  [xxx]' }, { 1, 3 }, { 'sr', ']', 'a' }, { '  ', '(', 'xxx', ')', '' }, { 1, 1 })
 end
 
@@ -1456,7 +1456,7 @@ T['Replace surrounding']['respects `v:count` for input surrounding'] = function(
   has_message_about_not_found(')', nil, nil, 2)
 
   -- Should respect search method
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
   validate_edit({ '(aa) (bb) (cc)' }, { 1, 1 }, { '2sr', ')', '>' }, { '(aa) <bb> (cc)' }, { 1, 6 })
 end
 
@@ -1477,7 +1477,7 @@ T['Replace surrounding']['respects `vim.{g,b}.minisurround_disable`'] = new_set(
 })
 
 T['Replace surrounding']['respects `config.silent`'] = function()
-  child.lua('MiniSurround.config.silent = true')
+  child.lua['MiniSurround.config.silent'] = true
   child.set_size(10, 20)
 
   child.o.timeoutlen = 5 * small_time
@@ -1818,12 +1818,12 @@ T['Find surrounding']['works on multiple lines'] = function()
 end
 
 T['Find surrounding']['works with multiline input surroundings'] = function()
-  child.lua([[MiniSurround.config.custom_surroundings = {
+  child.lua['MiniSurround.config.custom_surroundings'] = {
     a = { input = { '%(\na().-()a\n%)' } },
     b = { input = { '%(\n().-()\n%)' } },
     c = { input = { '\na().-()a\n' } },
     d = { input = { '\n().-()\n' } },
-  }]])
+  }
   local lines = { 'xxx(', 'aaa', ')xxx' }
 
   validate_find(lines, { 2, 1 }, { { 2, 2 }, { 3, 0 }, { 1, 3 }, { 2, 0 } }, type_keys, 'sf', 'a')
@@ -1883,10 +1883,10 @@ T['Find surrounding']['respects `v:count` for input surrounding'] = function()
   has_message_about_not_found(')', nil, nil, 2)
 
   -- Should respect search method
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
   validate_edit({ '(aa) (bb) (cc)' }, { 1, 1 }, { '2sf', ')' }, { '(aa) (bb) (cc)' }, { 1, 5 })
 
-  child.lua([[MiniSurround.config.search_method = 'cover_or_prev']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_prev'
   validate_edit({ '(aa) (bb) (cc)' }, { 1, 13 }, { '2sF', ')' }, { '(aa) (bb) (cc)' }, { 1, 8 })
 end
 
@@ -1922,7 +1922,7 @@ T['Highlight surrounding'] = new_set({
   hooks = {
     pre_case = function()
       -- Reduce default highlight duration to speed up tests execution
-      child.lua('MiniSurround.config.highlight_duration = ' .. (5 * small_time))
+      child.lua['MiniSurround.config.highlight_duration'] = 5 * small_time
       child.set_size(5, 12)
       child.o.cmdheight = 1
     end,
@@ -2002,7 +2002,7 @@ T['Highlight surrounding']['respects `config.n_lines`'] = function()
   child.set_size(15, 40)
   child.o.cmdheight = 3
 
-  child.lua('MiniSurround.config.n_lines = 2')
+  child.lua['MiniSurround.config.n_lines'] = 2
   set_lines({ '(', '', '', 'a', '', '', ')' })
   set_cursor(4, 0)
   activate_highlighting()
@@ -2017,13 +2017,13 @@ T['Highlight surrounding']['works with multiline input surroundings'] = function
   -- highlighting command line area
   if child.fn.has('nvim-0.11') == 0 then return end
 
-  child.lua('MiniSurround.config.highlight_duration = ' .. small_time)
-  child.lua([[MiniSurround.config.custom_surroundings = {
+  child.lua['MiniSurround.config.highlight_duration'] = small_time
+  child.lua['MiniSurround.config.custom_surroundings'] = {
     a = { input = { '%(\na().-()a\n%)' } },
     b = { input = { '%(\n().-()\n%)' } },
     c = { input = { '\na().-()a\n' } },
     d = { input = { '\n().-()\n' } },
-  }]])
+  }
   set_lines({ 'xxx(', 'aaa', ')xxx' })
   set_cursor(2, 1)
 
@@ -2234,7 +2234,7 @@ T['Search method']['works with "cover_or_nearest"'] = function()
 end
 
 T['Search method']['throws error on incorrect `config.search_method`'] = function()
-  child.lua([[MiniSurround.config.search_method = 'aaa']])
+  child.lua['MiniSurround.config.search_method'] = 'aaa'
   local lines = { 'aaa (bbb)' }
   -- Avoid hit-enter-prompt from three big error message
   child.o.cmdheight = 40
@@ -2572,9 +2572,9 @@ T['Builtin']['Tag']['does not work in some cases'] = function()
   -- Tags result into smallest width
   validate_edit({ '<x><x></x></x>' }, { 1, 1 }, { 'sr', 't', '.' }, { '<x><x></x></x>' }, { 1, 1 })
 
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
   validate_edit({ '<x><x></x></x>' }, { 1, 1 }, { 'sr', 't', '.' }, { '<x>..</x>' }, { 1, 4 })
-  child.lua([[MiniSurround.config.search_method = 'cover']])
+  child.lua['MiniSurround.config.search_method'] = 'cover'
 
   -- Don't work at end of self-nesting tags
   validate_edit({ '<x><x></x></x>' }, { 1, 12 }, { 'sr', 't' }, { '<x><x></x></x>' }, { 1, 12 })
@@ -2836,7 +2836,7 @@ T['Builtin']['User prompt']['works with multicursor'] = new_set({ parametrize = 
   end,
 })
 
-local set_custom_surr = function(tbl) child.lua('MiniSurround.config.custom_surroundings = ' .. vim.inspect(tbl)) end
+local set_custom_surr = function(tbl) child.lua['MiniSurround.config.custom_surroundings'] = tbl end
 
 T['Custom surrounding'] = new_set()
 
@@ -2915,7 +2915,7 @@ T['Custom surrounding']['works with `.-`'] = function()
   validate_edit({ '##@@' }, { 1, 0 }, keys, { '##@@' }, { 1, 0 })
   validate_edit({ '##@@' }, { 1, 1 }, keys, { '#<>@' }, { 1, 2 })
 
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
   validate_edit({ '##@@' }, { 1, 0 }, keys, { '#<>@' }, { 1, 2 })
 end
 
@@ -2944,7 +2944,7 @@ T['Custom surrounding']['handles function as surrounding spec'] = function()
   child.validate_log('test', { {} })
 
   -- Function which returns region pair
-  child.lua([[_G.edge_lines = function()
+  child.lua.edge_lines = function()
     local n_lines = vim.fn.line('$')
     return {
       left = {
@@ -2956,7 +2956,7 @@ T['Custom surrounding']['handles function as surrounding spec'] = function()
         to = { line = n_lines, col = vim.fn.getline(n_lines):len() },
       },
     }
-  end]])
+  end
   child.lua('MiniSurround.config.custom_surroundings = { e = { input = _G.edge_lines} }')
 
   set_lines({ 'aaa', '', 'bbb', '' })
@@ -2967,12 +2967,11 @@ T['Custom surrounding']['handles function as surrounding spec'] = function()
 end
 
 T['Custom surrounding']['handles function as specification item'] = function()
-  child.lua([[_G.c_spec = {
-    '%b()',
-    function(s, init) if init > 1 then return end; return 2, s:len() end,
-    '^().*().$'
-  }]])
-  child.lua([[MiniSurround.config.custom_surroundings = { c = { input = _G.c_spec } }]])
+  child.lua.f = function(s, init)
+    if init > 1 then return end
+    return 2, s:len()
+  end
+  child.lua('MiniSurround.config.custom_surroundings = { c = { input = { "%b()", _G.f, "^().*().$" } } }')
   validate_edit1d('aa(bb)', 3, { 'sr', 'c', '>' }, 'aa(<bb>', 4)
 end
 
@@ -3001,7 +3000,7 @@ T['Custom surrounding']['works with special patterns']['%bxx'] = function()
 end
 
 T['Custom surrounding']['works with special patterns']['x.-y'] = function()
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
 
   -- `x.-y` should match the smallest possible width
   set_custom_surr({ x = { input = { 'e.-o', '^.().*().$' } } })
@@ -3025,7 +3024,7 @@ T['Custom surrounding']['works with special patterns']['x.-y'] = function()
 end
 
 T['Custom surrounding']['works with quantifiers in patterns'] = function()
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
 
   set_custom_surr({ x = { input = { '%f[x]x+%f[^x]', '^x().*()x$' } } })
   validate_edit1d('axxaxxx', 0, { 'sr', 'x', '>' }, 'a<>axxx', 2)
@@ -3040,18 +3039,18 @@ end
 T['Custom surrounding']['documented examples'] = new_set()
 
 T['Custom surrounding']['documented examples']['function call with name from user input'] = function()
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
-  child.lua([[_G.fun_prompt = function()
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
+  child.lua.fun_prompt = function()
     local left_edge = vim.pesc(vim.fn.input('Function name: '))
     return { string.format('%s+%%b()', left_edge), '^.-%(().*()%)$' }
-  end]])
+  end
   child.lua('MiniSurround.config.custom_surroundings = { F = { input = _G.fun_prompt} }')
 
   validate_edit1d('aa(xx) bb(xx)', 0, { 'sr', 'F', 'bb<CR>', '>' }, 'aa(xx) <xx>', 8)
 end
 
 T['Custom surrounding']['documented examples']['first and last buffer lines'] = function()
-  child.lua([[_G.edge_lines = function()
+  child.lua.edge_lines = function()
     local n_lines = vim.fn.line('$')
     return {
       left = {
@@ -3063,7 +3062,7 @@ T['Custom surrounding']['documented examples']['first and last buffer lines'] = 
         to = { line = n_lines, col = vim.fn.getline(n_lines):len() },
       },
     }
-  end]])
+  end
   child.lua('MiniSurround.config.custom_surroundings = { e = { input = _G.edge_lines} }')
 
   set_lines({ 'aaa', '', 'bbb', '' })
@@ -3072,8 +3071,8 @@ T['Custom surrounding']['documented examples']['first and last buffer lines'] = 
 end
 
 T['Custom surrounding']['documented examples']['edges of wide lines'] = function()
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
-  child.lua([[_G.wide_line_edges = function()
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
+  child.lua.wide_line_edges = function()
     local make_line_region_pair = function(n)
       local left = { line = n, col = 1 }
       local right = { line = n, col = vim.fn.getline(n):len() }
@@ -3085,7 +3084,7 @@ T['Custom surrounding']['documented examples']['edges of wide lines'] = function
       if vim.fn.getline(i):len() > 80 then table.insert(res, make_line_region_pair(i)) end
     end
     return res
-  end]])
+  end
   child.lua([[MiniSurround.config.custom_surroundings = { L = { input = _G.wide_line_edges } }]])
 
   local lines = { string.rep('a', 80), string.rep('b', 81), string.rep('c', 80), string.rep('d', 81) }
@@ -3102,10 +3101,10 @@ T['Custom surrounding']['documented examples']['edges of wide lines'] = function
   validate(1, 2)
   validate(2, 2)
 
-  child.lua([[MiniSurround.config.search_method = 'next']])
+  child.lua['MiniSurround.config.search_method'] = 'next'
   validate(2, 4)
 
-  child.lua([[MiniSurround.config.n_lines = 0]])
+  child.lua['MiniSurround.config.n_lines'] = 0
   set_lines(lines)
   set_cursor(1, 1)
   type_keys('sr', 'L', '>')
@@ -3121,34 +3120,29 @@ T['Custom surrounding']['documented examples']['Lua block string'] = function()
 end
 
 T['Custom surrounding']['documented examples']['balanced parenthesis with big enough width'] = function()
-  child.lua([[_G.wide_parens_spec = {
-    '%b()',
-    function(s, init)
-      if init > 1 or s:len() < 5 then return end
-      return 1, s:len()
-    end,
-    '^.().*().$'
-  }]])
-  child.lua('MiniSurround.config.custom_surroundings = { p = { input = _G.wide_parens_spec } }')
-  child.lua([[MiniSurround.config.search_method = 'cover_or_next']])
+  child.lua.f = function(s, init)
+    if init > 1 or s:len() < 5 then return end
+    return 1, s:len()
+  end
+  child.lua('MiniSurround.config.custom_surroundings = { p = { input = { "%b()", _G.f, "^.().*().$" } } }')
+  child.lua['MiniSurround.config.search_method'] = 'cover_or_next'
 
   validate_edit1d('() (a) (aa) (aaa)', 0, { 'sr', 'p', '>' }, '() (a) (aa) <aaa>', 13)
 end
 
 T['Custom surrounding']['documented examples']['handles function as specification item'] = function()
-  child.lua([[_G.c_spec = {
-    '%b()',
-    function(s, init) if init > 1 then return end; return 2, s:len() end,
-    '^().*().$'
-  }]])
-  child.lua([[MiniSurround.config.custom_surroundings = { c = { input = _G.c_spec } }]])
+  child.lua.f = function(s, init)
+    if init > 1 then return end
+    return 2, s:len()
+  end
+  child.lua('MiniSurround.config.custom_surroundings = { c = { input = { "%b()", _G.f, "^().*().$" } } }')
   validate_edit1d('aa(bb)', 3, { 'sr', 'c', '>' }, 'aa(<bb>', 4)
 end
 
 T['Custom surrounding']['documented examples']['brackets with newlines'] = function()
-  child.lua([=[MiniSurround.config.custom_surroundings = {
-    x = { output = { left = '(\n', right = '\n)' } }
-  }]=])
+  child.lua['MiniSurround.config.custom_surroundings'] = {
+    x = { output = { left = '(\n', right = '\n)' } },
+  }
   validate_edit({ '  aaa' }, { 1, 2 }, { 'sa', 'iw', 'x' }, { '  (', 'aaa', ')' }, { 1, 2 })
 end
 

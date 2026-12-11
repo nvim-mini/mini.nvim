@@ -30,6 +30,7 @@ local test_file_absolute = test_dir_absolute .. path_sep .. 'file'
 
 local git_root_dir = test_dir_absolute .. path_sep .. 'git-repo'
 local git_repo_dir = git_root_dir .. path_sep .. '.git-dir'
+local rev_parse_track = git_repo_dir .. '\n' .. git_root_dir
 local git_dir_path = git_root_dir .. path_sep .. 'dir-in-git'
 local git_file_path = git_root_dir .. path_sep .. 'file-in-git'
 
@@ -81,22 +82,24 @@ local mock_change_git_index = function()
 end
 
 local mock_exepath = function()
-  child.lua('_G.git_exec = ' .. vim.inspect(git_exec))
+  child.lua.git_exec = git_exec
   child.lua([[
     _G.orig_exepath = vim.fn.exepath
     vim.fn.exepath = function(exec) return exec == 'git' and _G.git_exec or _G.orig_exepath(exec) end
   ]])
 end
 
-local mock_init_track_stdio_queue = function()
-  child.lua([[
-    _G.init_track_stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', '?? file-in-git' } },   -- Get file status data
-    }
-  ]])
+local append_stdio_queue = function(new)
+  local queue = child.lua.stdio_queue
+  table.insert(queue, new)
+  child.lua.stdio_queue = queue
 end
+
+local init_track_stdio_queue = {
+  { { 'out', rev_parse_track } }, -- Get path to root and repo
+  { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+  { { 'out', '?? file-in-git' } }, -- Get file status data
+}
 
 local mock_spawn = function()
   local mock_file = test_dir_absolute .. '/mocks/spawn.lua'
@@ -136,8 +139,9 @@ local T = new_set({
       mock_exepath()
 
       -- Populate child with frequently used paths
-      child.lua('_G.git_root_dir, _G.git_repo_dir = ' .. vim.inspect(git_root_dir) .. ', ' .. vim.inspect(git_repo_dir))
-      child.lua([[_G.rev_parse_track = _G.git_repo_dir .. '\n' .. _G.git_root_dir]])
+      child.lua.git_repo_dir = git_repo_dir
+      child.lua.git_root_dir = git_root_dir
+      child.lua.rev_parse_track = rev_parse_track
     end,
     post_once = child.stop,
   },
@@ -199,8 +203,7 @@ T['setup()']['warns about missing executable'] = function()
 end
 
 T['setup()']['auto enables in all existing loaded buffers'] = function()
-  mock_init_track_stdio_queue()
-  child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+  child.lua.stdio_queue = init_track_stdio_queue
 
   local buf_id_bad_1 = new_scratch_buf()
 
@@ -236,7 +239,7 @@ T['show_at_cursor()']['works on commit'] = function()
   local buf_id = get_buf()
   set_lines({ 'abc1234.def' })
   set_cursor(1, 0)
-  child.lua([[_G.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }]])
+  child.lua.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }
 
   -- Should work with global 'nomodifiable'
   child.go.modifiable = false
@@ -287,7 +290,7 @@ end
 
 T['show_at_cursor()']['uses `opts` on commit'] = function()
   set_lines({ 'abc1234' })
-  child.lua([[_G.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }]])
+  child.lua.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }
 
   local init_win_id = get_win()
   show_at_cursor({ split = 'vertical' })
@@ -329,7 +332,7 @@ T['show_at_cursor()']["works in 'mini.deps' confirmation buffer"] = function()
   local validate_show = function(l_num, commit, plugin_name)
     -- Prepare spawn mocks data
     mock_spawn()
-    child.lua([[_G.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }]])
+    child.lua.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }
     -- Assume `cwd` always exists (for easier `deps-confirm` mock text)
     child.lua([[vim.fn.isdirectory = function() return 1 end]])
 
@@ -400,7 +403,7 @@ T['show_at_cursor()']["uses `opts` in 'mini.deps' confirmation buffer"] = functi
   child.api.nvim_buf_set_name(0, 'mini-deps://confirm-update')
 
   child.lua([[vim.fn.isdirectory = function() return 1 end]])
-  child.lua([[_G.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }]])
+  child.lua.stdio_queue = { { { 'out', 'commit abc123456\nHello' } } }
 
   local init_win_id = get_win()
   set_cursor(16, 0)
@@ -433,7 +436,7 @@ T['show_at_cursor()']['shows message if can not find commit'] = function()
 end
 
 T['show_at_cursor()']['works for diff source'] = function()
-  child.lua('MiniGit.show_diff_source = function() end')
+  child.lua['MiniGit.show_diff_source'] = function() end
   log_calls('MiniGit.show_diff_source')
 
   local log_output = child.fn.readfile(test_dir_absolute .. '/log-output')
@@ -446,11 +449,10 @@ T['show_at_cursor()']['works for diff source'] = function()
 end
 
 T['show_at_cursor()']['works for range history in tracked file'] = function()
-  child.lua('MiniGit.show_range_history = function() end')
+  child.lua['MiniGit.show_range_history'] = function() end
   log_calls('MiniGit.show_range_history')
 
-  mock_init_track_stdio_queue()
-  child.lua([[_G.stdio_queue = _G.init_track_stdio_queue]])
+  child.lua.stdio_queue = init_track_stdio_queue
   edit(git_file_path)
   eq(is_buf_enabled(), true)
 
@@ -463,7 +465,7 @@ T['show_at_cursor()']['works for range history in tracked file'] = function()
 end
 
 T['show_at_cursor()']['works for range history in not tracked file'] = function()
-  child.lua('MiniGit.show_range_history = function() end')
+  child.lua['MiniGit.show_range_history'] = function() end
   log_calls('MiniGit.show_range_history')
 
   -- Mock real path presence
@@ -471,7 +473,7 @@ T['show_at_cursor()']['works for range history in not tracked file'] = function(
     vim.uv.fs_realpath = function() return "/home/user/repo-root/source/of/symlink" end
     vim.fn.isdirectory = function() return 1 end
   ]])
-  child.lua([[_G.stdio_queue = { { { 'out', '/home/user/repo-root' } } }]])
+  child.lua.stdio_queue = { { { 'out', '/home/user/repo-root' } } }
   set_lines({ 'Line 1' })
 
   -- Should try to find Git root at symlink's source
@@ -483,10 +485,10 @@ T['show_at_cursor()']['works for range history in not tracked file'] = function(
 end
 
 T['show_at_cursor()']['works for range history in `show_diff_source()` output'] = function()
-  child.lua('MiniGit.show_range_history = function() end')
+  child.lua['MiniGit.show_range_history'] = function() end
   log_calls('MiniGit.show_range_history')
 
-  child.lua([[_G.stdio_queue = { { { 'out', 'Line 1\nCurrent line 2\nLine 3' } } }]])
+  child.lua.stdio_queue = { { { 'out', 'Line 1\nCurrent line 2\nLine 3' } } }
   local log_output = child.fn.readfile(test_dir_absolute .. '/log-output')
   set_lines(log_output)
   set_cursor(17, 0)
@@ -527,9 +529,9 @@ T['show_diff_source()'] = new_set({
 local show_diff_source = forward_lua('MiniGit.show_diff_source')
 
 T['show_diff_source()']['works'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }, -- Diff source
-  }]])
+  }
 
   -- Should work with global 'nomodifiable'
   child.go.modifiable = false
@@ -565,18 +567,15 @@ end
 
 T['show_diff_source()']['correctly identifies source'] = function()
   local log_output = child.fn.readfile(test_dir_absolute .. '/log-output')
-  child.lua([[
-    _G.source_lines = {}
-    for i = 1, 500 do
-      table.insert(_G.source_lines, 'Line ' .. i)
-    end
-    _G.show_out = table.concat(_G.source_lines, '\n')
-  ]])
-  local source_lines = child.lua_get('_G.source_lines')
+  local source_lines = {}
+  for i = 1, 500 do
+    table.insert(source_lines, 'Line ' .. i)
+  end
+  local show_out = table.concat(source_lines, '\n')
 
   local validate_ok = function(lnum, ref_commit, ref_path, ref_lnum)
     mock_spawn()
-    child.lua([[_G.stdio_queue = { { { 'out', _G.show_out } } }]])
+    child.lua.stdio_queue = { { { 'out', show_out } } }
     set_lines(log_output)
     set_cursor(lnum, 0)
 
@@ -667,7 +666,7 @@ T['show_diff_source()']['correctly identifies source'] = function()
 end
 
 T['show_diff_source()']['correctly identifies source for `:Git diff` output'] = function()
-  local diff_output = {
+  local diff_lines = table.concat({
     'diff --git a/file b/file',
     'index a357c5c..7ec2b3c 100644',
     '--- a/file',
@@ -676,27 +675,26 @@ T['show_diff_source()']['correctly identifies source for `:Git diff` output'] = 
     ' aaa',
     '-uuu',
     '+UUU',
+  }, '\n')
+
+  child.lua.stdio_queue = {
+    -- Mock initial spawns for gathering subcommand data
+    { { 'out', 'diff\nshow' } },
+    { { 'out', 'diff\nshow' } },
+    { { 'out', '' } },
+
+    { { 'out', diff_lines } }, -- :Git diff
+    { { 'out', 'aaa\nuuu' } }, -- "Before" state
+    -- No spawn for "after"
+
+    { { 'out', diff_lines } }, -- :Git diff --cached
+    { { 'out', 'aaa\nuuu' } }, -- "Before" state
+    { { 'out', 'aaa\nUUU' } }, -- "After" state
+
+    { { 'out', diff_lines } }, -- :Git diff abc1234
+    { { 'out', 'aaa\nuuu' } }, -- "Before" state
+    -- No spawn for "after"
   }
-  child.lua('_G.diff_lines = ' .. vim.inspect(table.concat(diff_output, '\n')))
-
-  child.lua([[
-    _G.stdio_queue = {
-      -- Mock initial spawns for gathering subcommand data
-      { { 'out', 'diff\nshow' } }, { { 'out', 'diff\nshow' } }, { { 'out', '' } },
-
-      { { 'out', _G.diff_lines } }, -- :Git diff
-      { { 'out', 'aaa\nuuu' } },    -- "Before" state
-                                    -- No spawn for "after"
-
-      { { 'out', _G.diff_lines } }, -- :Git diff --cached
-      { { 'out', 'aaa\nuuu' } },    -- "Before" state
-      { { 'out', 'aaa\nUUU' } },    -- "After" state
-
-      { { 'out', _G.diff_lines } }, -- :Git diff abc1234
-      { { 'out', 'aaa\nuuu' } },    -- "Before" state
-                                    -- No spawn for "after"
-    }
-  ]])
 
   child.fn.chdir(test_dir_absolute)
   local diff_win_id
@@ -744,9 +742,9 @@ T['show_diff_source()']['correctly identifies source for `:Git diff` output'] = 
 end
 
 T['show_diff_source()']['works when there is no "before" file'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }, -- Diff source
-  }]])
+  }
   set_lines({
     'commit 5ed8432441b495fa9bd4ad2e4f635bae64e95cc2',
     'Author: Neo McVim <neo.mcvim@gmail.com>',
@@ -789,9 +787,9 @@ T['show_diff_source()']['works when there is no "before" file'] = function()
 end
 
 T['show_diff_source()']['works when there is no "after" file'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }, -- Diff source
-  }]])
+  }
   set_lines({
     'commit 5ed8432441b495fa9bd4ad2e4f635bae64e95cc2',
     'Author: Neo McVim <neo.mcvim@gmail.com>',
@@ -844,7 +842,7 @@ T['show_diff_source()']['does not depend on cursor column'] = function()
 end
 
 T['show_diff_source()']['tries to infer and set filetype'] = function()
-  child.lua([[_G.stdio_queue = { { { 'out', 'local a = 1\n-- This is a Lua comment' } } }]])
+  child.lua.stdio_queue = { { { 'out', 'local a = 1\n-- This is a Lua comment' } } }
   set_cursor(57, 0)
   show_diff_source()
 
@@ -859,9 +857,9 @@ T['show_diff_source()']['respects `opts.split`'] = new_set(
   { parametrize = { { 'horizontal' }, { 'vertical' }, { 'tab' } } },
   {
     test = function(split)
-      child.lua([[_G.stdio_queue = {
+      child.lua.stdio_queue = {
         { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }, -- Diff source
-      }]])
+      }
       set_cursor(17, 0)
 
       local init_win_id = get_win()
@@ -893,10 +891,10 @@ T['show_diff_source()']['respects `opts.split`'] = new_set(
 )
 
 T['show_diff_source()']['works with `opts.split = "auto"`'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }, -- Diff source
     { { 'out', 'Line 4\nCurrent line 5\nLine 6' } }, -- Diff source
-  }]])
+  }
 
   local init_buf_id, init_win_id = get_buf(), get_win()
 
@@ -924,18 +922,18 @@ T['show_diff_source()']['works with `opts.split = "auto"`'] = function()
 end
 
 T['show_diff_source()']['respects `opts.target`'] = function()
-  child.lua([[
-    local item = { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }
-    _G.stdio_queue = {
-      item, -- 'before'
-      item, -- 'before'
-      item, -- 'after'
-      item, -- 'after'
-      item, item, -- 'both'
-      item, item, -- 'both'
-      item, item, -- 'both'
-      item, item, -- 'both'
-    }]])
+  local item = { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }
+  --stylua: ignore
+  child.lua.stdio_queue = {
+    item, -- 'before'
+    item, -- 'before'
+    item, -- 'after'
+    item, -- 'after'
+    item, item, -- 'both'
+    item, item, -- 'both'
+    item, item, -- 'both'
+    item, item, -- 'both'
+  }
 
   local init_lines = get_lines()
   local commit_after = '5ed8432441b495fa9bd4ad2e4f635bae64e95cc2'
@@ -986,16 +984,13 @@ end
 
 T['show_diff_source()']['uses correct working directory'] = function()
   local root, repo = test_dir_absolute, git_repo_dir
-  local rev_parse_track = repo .. '\n' .. root
-  child.lua('_G.rev_parse_track = ' .. vim.inspect(rev_parse_track))
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', 'A  log-output' } },    -- Get file status data
+  child.lua.stdio_queue = {
+    { { 'out', repo .. '\n' .. root } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'A  log-output' } }, -- Get file status data
 
-      { { 'out', 'Line 1\nCurrent line 2\nLine 3' } } -- Show diff source
-    }
-  ]])
+    { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }, -- Show diff source
+  }
 
   edit(test_dir_absolute .. '/log-output')
   child.fn.chdir(git_dir_path)
@@ -1047,10 +1042,10 @@ T['show_range_history()'] = new_set({
       child.fn.chdir(git_root_dir)
       child.api.nvim_buf_set_name(0, git_root_dir .. '/dir/tmp-file')
       child.lua('vim.uv.fs_realpath = function(path) return path end')
-      child.lua([[_G.stdio_queue = {
-        { { 'out', '' } },                           -- No uncommitted changes
+      child.lua.stdio_queue = {
+        { { 'out', '' } }, -- No uncommitted changes
         { { 'out', 'commit abc1234\nLog output' } }, -- Asked logs
-      }]])
+      }
     end,
   },
 })
@@ -1094,11 +1089,11 @@ T['show_range_history()']['works in Visual mode'] = function()
 end
 
 T['show_range_history()']['works in output of `show_diff_source()`'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     { { 'out', 'Line 1\nCurrent line 2\nLine 3' } }, -- Diff source
     -- Should not ask for presence of uncommitted changes
-    { { 'out', 'commit abc1234\nLog output' } },    -- Asked logs
-  }]])
+    { { 'out', 'commit abc1234\nLog output' } }, -- Asked logs
+  }
 
   -- Show diff source
   local log_output = child.fn.readfile(test_dir_absolute .. '/log-output')
@@ -1186,12 +1181,12 @@ T['show_range_history()']['respects `opts.split`'] = new_set(
 )
 
 T['show_range_history()']['works with `opts.split = "auto"`'] = function()
-  child.lua([[_G.stdio_queue = {
-    { { 'out', '' } },                           -- No uncommitted changes
+  child.lua.stdio_queue = {
+    { { 'out', '' } }, -- No uncommitted changes
     { { 'out', 'commit abc1234\nLog output' } }, -- Asked logs
-    { { 'out', '' } },                           -- No uncommitted changes
-    { { 'out', 'commit def4321\nSomething' } },  -- Asked logs
-  }]])
+    { { 'out', '' } }, -- No uncommitted changes
+    { { 'out', 'commit def4321\nSomething' } }, -- Asked logs
+  }
 
   -- Should open in new tabpage if there is a non-minigit buffer visible
   child.cmd('vertical split')
@@ -1212,9 +1207,9 @@ T['show_range_history()']['works with `opts.split = "auto"`'] = function()
 end
 
 T['show_range_history()']['does nothing in presence of uncommitted changes'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     { { 'out', 'diff --git aaa bbb\nSomething' } }, -- There are uncommitted changes
-  }]])
+  }
 
   show_range_history()
 
@@ -1229,15 +1224,13 @@ T['show_range_history()']['does nothing in presence of uncommitted changes'] = f
 end
 
 T['show_range_history()']['uses correct working directory'] = function()
-  mock_init_track_stdio_queue()
-  child.lua([[_G.stdio_queue = {
-    _G.init_track_stdio_queue[1],
-    _G.init_track_stdio_queue[2],
-    _G.init_track_stdio_queue[3],
-
-    { { 'out', '' } },                           -- No uncommitted changes
+  child.lua.stdio_queue = {
+    init_track_stdio_queue[1],
+    init_track_stdio_queue[2],
+    init_track_stdio_queue[3],
+    { { 'out', '' } }, -- No uncommitted changes
     { { 'out', 'commit abc1234\nLog output' } }, -- Asked logs
-  }]])
+  }
 
   edit(git_root_dir .. '/dir-in-git/file-in-dir-in-git')
   child.fn.chdir(test_dir_absolute)
@@ -1352,8 +1345,7 @@ end
 T['enable()'] = new_set({
   hooks = {
     pre_case = function()
-      mock_init_track_stdio_queue()
-      child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+      child.lua.stdio_queue = init_track_stdio_queue
       load_module()
 
       -- Set up enableable buffer which is not yet enabled
@@ -1433,13 +1425,12 @@ end
 T['enable()']['resolves symlinks'] = function()
   child.lua('vim.uv.fs_realpath = function(path) return path .. "_symlink-source" end')
 
-  child.lua([[
-    _G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } },              -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },                 -- Get HEAD data
-      { { 'out', '?? file-in-git_symlink-source' } }, -- Get file status data
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', '?? file-in-git_symlink-source' } }, -- Get file status data
+  }
+
   enable()
 
   -- Should run Git CLI with data *after* resolving symlink
@@ -1465,27 +1456,27 @@ T['enable()']['makes buffer reset on rename'] = function()
 end
 
 T['enable()']['properly formats buffer-local summary string'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     -- Initial tracking
-    { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-    { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-    { { 'out', '?? file-in-git' } },   -- Get file status data
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', '?? file-in-git' } }, -- Get file status data
 
     -- No diff (should not be shown in summary string)
-    { { 'out', _G.rev_parse_track } },
+    { { 'out', rev_parse_track } },
     { { 'out', 'abc1234\nmain-1' } },
     { { 'out', '   file-in-git' } },
 
     -- Space as second character
-    { { 'out', _G.rev_parse_track } },
+    { { 'out', rev_parse_track } },
     { { 'out', 'abc1234\nmain-2' } },
     { { 'out', 'A  file-in-git' } },
 
     -- Space as first character
-    { { 'out', _G.rev_parse_track } },
+    { { 'out', rev_parse_track } },
     { { 'out', 'abc1234\nmain-3' } },
     { { 'out', ' M file-in-git' } },
-  }]])
+  }
 
   local validate = function(ref_summary_string) eq(child.b.minigit_summary_string, ref_summary_string) end
 
@@ -1525,8 +1516,7 @@ T['enable()']['respects `vim.{g,b}.minigit_disable`'] = new_set({
 T['disable()'] = new_set({
   hooks = {
     pre_case = function()
-      mock_init_track_stdio_queue()
-      child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+      child.lua.stdio_queue = init_track_stdio_queue
       load_module()
 
       -- Set up enabled buffer
@@ -1578,8 +1568,7 @@ T['toggle()'] = new_set({ hooks = { pre_case = load_module } })
 local toggle = forward_lua('MiniGit.toggle')
 
 T['toggle()']['works'] = function()
-  mock_init_track_stdio_queue()
-  child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+  child.lua.stdio_queue = init_track_stdio_queue
   log_calls('MiniGit.enable')
   log_calls('MiniGit.disable')
 
@@ -1600,8 +1589,7 @@ end
 T['get_buf_data()'] = new_set({
   hooks = {
     pre_case = function()
-      mock_init_track_stdio_queue()
-      child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+      child.lua.stdio_queue = init_track_stdio_queue
       load_module()
 
       -- Set up enabled buffer
@@ -1636,7 +1624,7 @@ end
 
 T['get_buf_data()']['works for file not in repo'] = function()
   mock_spawn()
-  child.lua('_G.process_mock_data = { { exit_code = 1 } }')
+  child.lua.process_mock_data = { { exit_code = 1 } }
   edit(test_file_absolute)
   eq(get_buf_data(), {})
 end
@@ -1663,7 +1651,7 @@ T['get_buf_data()']['works with several actions in progress'] = function()
   end)
 
   mock_spawn()
-  child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+  child.lua.stdio_queue = init_track_stdio_queue
   edit('')
   eq(get_buf_data().in_progress, 'merge,revert')
 end
@@ -1672,21 +1660,19 @@ end
 T['Auto enable'] = new_set({ hooks = { pre_case = load_module } })
 
 T['Auto enable']['works'] = function()
-  mock_init_track_stdio_queue()
-  child.lua([[_G.stdio_queue = {
-      _G.init_track_stdio_queue[1],
-      _G.init_track_stdio_queue[2],
-      _G.init_track_stdio_queue[3],
+  child.lua.stdio_queue = {
+    init_track_stdio_queue[1],
+    init_track_stdio_queue[2],
+    init_track_stdio_queue[3],
 
-      _G.init_track_stdio_queue[1],
-      _G.init_track_stdio_queue[2],
-      _G.init_track_stdio_queue[3],
+    init_track_stdio_queue[1],
+    init_track_stdio_queue[2],
+    init_track_stdio_queue[3],
 
-      _G.init_track_stdio_queue[1],
-      _G.init_track_stdio_queue[2],
-      _G.init_track_stdio_queue[3],
-    }
-  ]])
+    init_track_stdio_queue[1],
+    init_track_stdio_queue[2],
+    init_track_stdio_queue[3],
+  }
 
   edit(git_file_path)
   local buf_id = get_buf()
@@ -1741,17 +1727,15 @@ T['Auto enable']['does not enable in not proper buffers'] = function()
 end
 
 T['Auto enable']['works after `:edit`'] = function()
-  mock_init_track_stdio_queue()
-  child.lua([[_G.stdio_queue = {
-      _G.init_track_stdio_queue[1],
-      _G.init_track_stdio_queue[2],
-      _G.init_track_stdio_queue[3],
+  child.lua.stdio_queue = {
+    init_track_stdio_queue[1],
+    init_track_stdio_queue[2],
+    init_track_stdio_queue[3],
 
-      _G.init_track_stdio_queue[1],
-      _G.init_track_stdio_queue[2],
-      _G.init_track_stdio_queue[3],
-    }
-  ]])
+    init_track_stdio_queue[1],
+    init_track_stdio_queue[2],
+    init_track_stdio_queue[3],
+  }
 
   edit(git_file_path)
   local buf_id = get_buf()
@@ -1776,26 +1760,25 @@ T['Tracking'] = new_set({
 })
 
 T['Tracking']['works outside of Git repo'] = function()
-  child.lua('_G.process_mock_data = { { exit_code = 1 } }')
+  child.lua.process_mock_data = { { exit_code = 1 } }
   edit(test_file_absolute)
   eq(get_buf_data().repo, nil)
 end
 
 T['Tracking']['updates all buffers from same repo on repo change'] = function()
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo for first file
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data for first file
-      { { 'out', 'MM file-in-git' } },   -- Get file status data for first file
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo for first file
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data for first file
+    { { 'out', 'MM file-in-git' } }, -- Get file status data for first file
 
-      { { 'out', _G.rev_parse_track } },                 -- Get path to root and repo for second file
-      { { 'out', 'abc1234/main' } },                     -- Get HEAD data for second file
-      { { 'out', '?? dir-in-git/file-in-dir-in-git' } }, -- Get file status data for second file
+    { { 'out', rev_parse_track } }, -- Get path to root and repo for second file
+    { { 'out', 'abc1234/main' } }, -- Get HEAD data for second file
+    { { 'out', '?? dir-in-git/file-in-dir-in-git' } }, -- Get file status data for second file
 
-      -- Reaction to repo change
-      { { 'out', 'abc1234\nmain' } },
-      { { 'out', 'MM file-in-git\0A  dir-in-git/file-in-dir-in-git' } },
-    }
-  ]])
+    -- Reaction to repo change
+    { { 'out', 'abc1234\nmain' } },
+    { { 'out', 'MM file-in-git\0A  dir-in-git/file-in-dir-in-git' } },
+  }
 
   edit(git_file_path)
   local buf_id_1 = get_buf()
@@ -1878,15 +1861,14 @@ T['Tracking']['updates all buffers from same repo on repo change'] = function()
 end
 
 T['Tracking']['reacts to content change outside of current session'] = function()
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', 'M  file-in-git' } },   -- Get file status data
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'M  file-in-git' } }, -- Get file status data
 
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data second time
-      { { 'out', 'MM file-in-git' } },   -- Get file status data second time
-    }
-  ]])
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data second time
+    { { 'out', 'MM file-in-git' } }, -- Get file status data second time
+  }
 
   edit(git_file_path)
   vim.fn.writefile({ '' }, git_file_path)
@@ -1919,19 +1901,15 @@ T['Tracking']['reacts to buffer rename'] = function()
   local new_root, new_repo = child.fn.getcwd(), test_dir_absolute
   local file_rel = 'tests' .. path_sep .. 'dir-git' .. path_sep .. 'file'
   if child.fn.has('nvim-0.13') == 1 then file_rel = file_rel:gsub('\\', '/') end
-  child.lua('_G.file_rel = ' .. vim.inspect(file_rel))
-  local new_rev_parse_track = new_repo .. '\n' .. new_root
-  child.lua('_G.new_rev_parse_track = ' .. vim.inspect(new_rev_parse_track))
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- First get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- First get HEAD data
-      { { 'out', 'M  file-in-git' } },   -- First get file status data
+  child.lua.stdio_queue = {
+    { { 'out', child.lua_get('_G.rev_parse_track') } }, -- First get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- First get HEAD data
+    { { 'out', 'M  file-in-git' } }, -- First get file status data
 
-      { { 'out', _G.new_rev_parse_track } }, -- Second get path to root and repo
-      { { 'out', 'def4321\ntmp' } },         -- Second get HEAD data
-      { { 'out', 'MM ' .. _G.file_rel } },   -- Second get file status data
-    }
-  ]])
+    { { 'out', new_repo .. '\n' .. new_root } }, -- Second get path to root and repo
+    { { 'out', 'def4321\ntmp' } }, -- Second get HEAD data
+    { { 'out', 'MM ' .. file_rel } }, -- Second get file status data
+  }
 
   edit(git_file_path)
   sleep(small_time)
@@ -1982,13 +1960,12 @@ T['Tracking']['reacts to buffer rename'] = function()
 end
 
 T['Tracking']['reacts to moving to not Git repo'] = function()
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', 'M  file-in-git' } },   -- Get file status data
-    }
-    _G.process_mock_data = { [4] = { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'M  file-in-git' } }, -- Get file status data
+  }
+  child.lua.process_mock_data = { {}, {}, {}, { exit_code = 1 } }
 
   edit(git_file_path)
   eq(is_buf_enabled(), true)
@@ -1998,16 +1975,15 @@ T['Tracking']['reacts to moving to not Git repo'] = function()
 end
 
 T['Tracking']['reacts to staging'] = function()
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', 'MM file-in-git' } },   -- Get file status data
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'MM file-in-git' } }, -- Get file status data
 
-      -- Emulate staging file
-      { { 'out', 'abc1234\nmain' } },  -- Get HEAD data
-      { { 'out', 'M  file-in-git' } }, -- Get file status data
-    }
-  ]])
+    -- Emulate staging file
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'M  file-in-git' } }, -- Get file status data
+  }
 
   edit(git_file_path)
   sleep(small_time)
@@ -2040,16 +2016,15 @@ T['Tracking']['reacts to staging'] = function()
 end
 
 T['Tracking']['reacts to change in HEAD'] = function()
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', 'MM file-in-git' } },   -- Get file status data
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'MM file-in-git' } }, -- Get file status data
 
-      -- Emulate changing branch
-      { { 'out', 'def4321\ntmp' } },   -- Get HEAD data
-      { { 'out', '?? file-in-git' } }, -- Get file status data
-    }
-  ]])
+    -- Emulate changing branch
+    { { 'out', 'def4321\ntmp' } }, -- Get HEAD data
+    { { 'out', '?? file-in-git' } }, -- Get file status data
+  }
 
   edit(git_file_path)
   sleep(small_time)
@@ -2081,8 +2056,7 @@ T['Tracking']['reacts to change in HEAD'] = function()
 end
 
 T['Tracking']['detects action in progress immediately'] = function()
-  mock_init_track_stdio_queue()
-  child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+  child.lua.stdio_queue = init_track_stdio_queue
 
   child.fn.writefile({ '' }, git_repo_dir .. '/BISECT_LOG')
   MiniTest.finally(function() child.fn.delete(git_repo_dir .. '/BISECT_LOG') end)
@@ -2093,11 +2067,11 @@ T['Tracking']['detects action in progress immediately'] = function()
 end
 
 T['Tracking']['reacts to new action in progress'] = function()
-  child.lua([[_G.stdio_queue = {
+  child.lua.stdio_queue = {
     -- Initial tracking
-    { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-    { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-    { { 'out', '?? file-in-git' } },   -- Get file status data
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', '?? file-in-git' } }, -- Get file status data
 
     { { 'out', 'abc1234\nmain-1' } },
     { { 'out', '   file-in-git' } },
@@ -2111,7 +2085,7 @@ T['Tracking']['reacts to new action in progress'] = function()
     { { 'out', 'M  file-in-git' } },
     { { 'out', 'abc1234\nmain-6' } },
     { { 'out', '!! file-in-git' } },
-  }]])
+  }
   edit(git_file_path)
 
   local action_files = { 'BISECT_LOG', 'CHERRY_PICK_HEAD', 'MERGE_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge' }
@@ -2149,8 +2123,7 @@ T['Tracking']['reacts to new action in progress'] = function()
 end
 
 T['Tracking']['does not react to ".lock" files in repo directory'] = function()
-  mock_init_track_stdio_queue()
-  child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+  child.lua.stdio_queue = init_track_stdio_queue
   edit(git_file_path)
   sleep(small_time)
   eq(child.get_n_log('spawn'), 3)
@@ -2163,27 +2136,26 @@ end
 
 T['Tracking']['redraws statusline when summary is updated'] = function()
   child.set_size(10, 30)
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', 'MM file-in-git' } },   -- Get file status data
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'MM file-in-git' } }, -- Get file status data
 
-      -- Emulate staging file
-      { { 'out', 'abc1234\nmain' } },  -- Get HEAD data
-      { { 'out', 'M  file-in-git' } }, -- Get file status data
+    -- Emulate staging file
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'M  file-in-git' } }, -- Get file status data
 
-      -- Emulate writing a file
-      { { 'out', 'AM file-in-git' } }, -- Get file status data
+    -- Emulate writing a file
+    { { 'out', 'AM file-in-git' } }, -- Get file status data
 
-      -- Emulate changing branch
-      { { 'out', 'def4321\ntmp' } },   -- Get HEAD data
-      { { 'out', '?? file-in-git' } }, -- Get file status data
+    -- Emulate changing branch
+    { { 'out', 'def4321\ntmp' } }, -- Get HEAD data
+    { { 'out', '?? file-in-git' } }, -- Get file status data
 
-      -- Emulate "in progress"
-      { { 'out', 'ghi5678\ntmp-2' } }, -- Get HEAD data
-      { { 'out', '!! file-in-git' } }, -- Get file status data
-    }
-  ]])
+    -- Emulate "in progress"
+    { { 'out', 'ghi5678\ntmp-2' } }, -- Get HEAD data
+    { { 'out', '!! file-in-git' } }, -- Get file status data
+  }
 
   edit(git_file_path)
   sleep(small_time)
@@ -2226,27 +2198,25 @@ T['Tracking']['event is triggered'] = function()
     vim.api.nvim_create_autocmd('User', opts)
   ]])
 
-  mock_init_track_stdio_queue()
-  child.lua('_G.stdio_queue = _G.init_track_stdio_queue')
+  child.lua.stdio_queue = init_track_stdio_queue
   edit(git_file_path)
   sleep(small_time)
   eq(child.b.minigit_summary_string, 'main (??) 6')
 end
 
 T['Tracking']['event is properly triggered on buffer write'] = function()
-  child.lua([[_G.stdio_queue = {
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo for first file
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data for first file
-      { { 'out', 'MM file-in-git' } },   -- Get file status data for first file
+  child.lua.stdio_queue = {
+    { { 'out', rev_parse_track } }, -- Get path to root and repo for first file
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data for first file
+    { { 'out', 'MM file-in-git' } }, -- Get file status data for first file
 
-      { { 'out', _G.rev_parse_track } },                 -- Get path to root and repo for second file
-      { { 'out', 'abc1234/main' } },                     -- Get HEAD data for second file
-      { { 'out', '?? dir-in-git/file-in-dir-in-git' } }, -- Get file status data for second file
+    { { 'out', rev_parse_track } }, -- Get path to root and repo for second file
+    { { 'out', 'abc1234/main' } }, -- Get HEAD data for second file
+    { { 'out', '?? dir-in-git/file-in-dir-in-git' } }, -- Get file status data for second file
 
-      -- Reaction to buffer write
-      { { 'out', 'A  dir-in-git/file-in-dir-in-git' } },
-    }
-  ]])
+    -- Reaction to buffer write
+    { { 'out', 'A  dir-in-git/file-in-dir-in-git' } },
+  }
 
   edit(git_file_path)
   sleep(small_time)
@@ -2282,16 +2252,14 @@ T[':Git'] = new_set({
       load_module()
 
       -- Mock initial spawns for gathering subcommand data
-      child.lua([[
-        _G.stdio_queue = {
-          -- Get supported subcommands
-          { { 'out', 'add\nblame\ndiff\nhelp\nlog\npush\npull\nshow\nreflog\nl' } },
-          -- Get "info showing" subcommands
-          { { 'out', 'blame\ndiff\nhelp\nlog\nshow' } },
-          -- Get aliases
-          { { 'out', 'alias.l log -5' } },
-        }
-      ]])
+      child.lua.stdio_queue = {
+        -- Get supported subcommands
+        { { 'out', 'add\nblame\ndiff\nhelp\nlog\npush\npull\nshow\nreflog\nl' } },
+        -- Get "info showing" subcommands
+        { { 'out', 'blame\ndiff\nhelp\nlog\nshow' } },
+        -- Get aliases
+        { { 'out', 'alias.l log -5' } },
+      }
     end,
   },
 })
@@ -2367,14 +2335,11 @@ local validate_command_call = function(log_index, args, executable, cwd)
 end
 
 T[':Git']['works'] = function()
-  child.lua('_G.dur = ' .. (10 * small_time))
-  child.lua([[
-    -- Command stdout
-    table.insert(_G.stdio_queue, { { 'out', 'abc1234 Hello\ndef4321 World' } })
+  -- Command stdout
+  append_stdio_queue({ { 'out', 'abc1234 Hello\ndef4321 World' } })
 
-    -- Mock non-trivial command execution time
-    _G.process_mock_data = { [4] = { duration = _G.dur } }
-  ]])
+  -- Mock non-trivial command execution time
+  child.lua.process_mock_data = { {}, {}, {}, { duration = 10 * small_time } }
 
   -- Should work with global 'nomodifiable'
   child.go.modifiable = false
@@ -2401,13 +2366,11 @@ T[':Git']['works'] = function()
 end
 
 T[':Git']['works asynchronously with bang modifier'] = function()
-  child.lua([[
-    -- Command stdout
-    table.insert(_G.stdio_queue, { { 'out', 'abc1234 Hello\ndef4321 World' } })
+  -- Command stdout
+  append_stdio_queue({ { 'out', 'abc1234 Hello\ndef4321 World' } })
 
-    -- Mock non-trivial command execution time
-    _G.process_mock_data = { [4] = { duration = 50 } }
-  ]])
+  -- Mock non-trivial command execution time
+  child.lua.process_mock_data = { {}, {}, {}, { duration = 50 } }
 
   -- Should execute command asynchronously
   local start_time = vim.uv.hrtime()
@@ -2427,7 +2390,7 @@ T[':Git']['works asynchronously with bang modifier'] = function()
 end
 
 T[':Git']['respects command modifiers'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'abc1234 Hello\ndef4321 World' } })]])
+  append_stdio_queue({ { 'out', 'abc1234 Hello\ndef4321 World' } })
   local init_win_id = get_win()
   -- Should also work with abbreviated versions
   child.cmd('vertical bel Git log')
@@ -2436,7 +2399,7 @@ T[':Git']['respects command modifiers'] = function()
 end
 
 T[':Git']['works for subcommands which were not recognized as supported'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Success' } })]])
+  append_stdio_queue({ { 'out', 'Success' } })
   child.cmd('Git doesnotexist --hello')
   validate_command_init_setup()
   validate_command_call(4, { 'doesnotexist', '--hello' })
@@ -2452,7 +2415,7 @@ T[':Git']['output']['in buffer when explicitly asked'] = function()
     eq(get_lines(), { '' })
     local init_buf_id = get_buf()
 
-    child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Pushed successfully' } })]])
+    append_stdio_queue({ { 'out', 'Pushed successfully' } })
     child.cmd(modifier .. ' Git push')
     eq(get_buf() == init_buf_id, false)
     eq(get_lines(), { 'Pushed successfully' })
@@ -2468,7 +2431,7 @@ T[':Git']['output']['in buffer when explicitly asked'] = function()
 end
 
 T[':Git']['output']['in notifications when not in buffer'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Pushed successfully' } })]])
+  append_stdio_queue({ { 'out', 'Pushed successfully' } })
   local init_buf_id = get_buf()
   child.cmd('Git push')
   eq(get_buf() == init_buf_id, true)
@@ -2477,23 +2440,21 @@ T[':Git']['output']['in notifications when not in buffer'] = function()
 end
 
 T[':Git']['output']['is omitted if no or empty `stdout` was given'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', '' } })]])
+  append_stdio_queue({ { 'out', '' } })
   child.cmd('Git log')
   eq(child.bo.filetype == 'git', false)
   validate_log('notify', {})
 end
 
 T[':Git']['output']['sets filetype for common subcommands'] = function()
-  child.lua([[
-    table.insert(_G.stdio_queue, { { 'out', 'abc1234 Neo McVim' } })     -- blame
-    table.insert(_G.stdio_queue, { { 'out', 'commit abcd1234' } })       -- diff
-    table.insert(_G.stdio_queue, { { 'out', 'commit abc1234\nHello' } }) -- log
-    table.insert(_G.stdio_queue, { { 'out', 'Help output' } })           -- help
+  append_stdio_queue({ { 'out', 'abc1234 Neo McVim' } }) -- blame
+  append_stdio_queue({ { 'out', 'commit abcd1234' } }) -- diff
+  append_stdio_queue({ { 'out', 'commit abc1234\nHello' } }) -- log
+  append_stdio_queue({ { 'out', 'Help output' } }) -- help
 
-    table.insert(_G.stdio_queue, { { 'out', 'local a = 1' } })           -- show file content
-    local file_diff = 'commit: ' .. string.rep('abc12345', 40) .. '\nHello'
-    table.insert(_G.stdio_queue, { { 'out', file_diff } })               -- show file diff
-  ]])
+  append_stdio_queue({ { 'out', 'local a = 1' } }) -- show file content
+  local file_diff = 'commit: ' .. string.rep('abc12345', 40) .. '\nHello'
+  append_stdio_queue({ { 'out', file_diff } }) -- show file diff
 
   local validate = function(command, filetype)
     child.cmd('%bwipeout')
@@ -2518,7 +2479,7 @@ end
 T[':Git']['output']['respects `:silent` modifier'] = function()
   local validate = function(command)
     child.cmd('%bwipeout')
-    child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Hello' } })]])
+    append_stdio_queue({ { 'out', 'Hello' } })
     local init_buf_id = get_buf()
     child.cmd(command)
     eq(get_buf() == init_buf_id, true)
@@ -2539,7 +2500,7 @@ end
 T[':Git']['output']['respects `:unsilent` modifier'] = function()
   local validate = function(command)
     child.cmd('%bwipeout')
-    child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Hello' } })]])
+    append_stdio_queue({ { 'out', 'Hello' } })
     local init_buf_id = get_buf()
     child.cmd(command)
     eq(get_buf() == init_buf_id, false)
@@ -2553,7 +2514,7 @@ end
 
 T[':Git']['output']['defines proper window/buffer cleanup'] = function()
   -- Should delete buffer when window is closed
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Hello' } })]])
+  append_stdio_queue({ { 'out', 'Hello' } })
   child.cmd('vertical Git log')
 
   local buf_id_1 = get_buf()
@@ -2564,7 +2525,7 @@ T[':Git']['output']['defines proper window/buffer cleanup'] = function()
   eq(child.api.nvim_buf_is_valid(buf_id_1), false)
 
   -- Should close window when buffer is deleted
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'World' } })]])
+  append_stdio_queue({ { 'out', 'World' } })
   child.cmd('vertical Git log')
   local buf_id_2, win_id_2 = get_buf(), get_win()
   set_buf(new_scratch_buf())
@@ -2575,7 +2536,7 @@ T[':Git']['output']['defines proper window/buffer cleanup'] = function()
   eq(get_win() == win_id_2, false)
 
   -- Should allow moving a buffer into a different tabpage
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'New' } })]])
+  append_stdio_queue({ { 'out', 'New' } })
   child.cmd('vertical Git log')
   local buf_id_3 = get_buf()
   local tabpage_id = child.api.nvim_get_current_tabpage()
@@ -2590,7 +2551,7 @@ T[':Git']['output']['defines proper window/buffer cleanup'] = function()
 end
 
 T[':Git']['output']['respects aliases'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Commit abc12345\nHello' } })]])
+  append_stdio_queue({ { 'out', 'Commit abc12345\nHello' } })
   -- The `l` is a an alias for `log -5` according to initial command setup
   -- Thus should show output in a split (because 'log' does)
   child.cmd('Git l')
@@ -2599,10 +2560,8 @@ T[':Git']['output']['respects aliases'] = function()
 end
 
 T[':Git']['can show process errors'] = function()
-  child.lua([[
-    table.insert(_G.stdio_queue, { { 'out', 'Extra info' }, { 'err', 'Error!' } })
-    _G.process_mock_data = { [4] = { exit_code = 1 } }
-  ]])
+  append_stdio_queue({ { 'out', 'Extra info' }, { 'err', 'Error!' } })
+  child.lua.process_mock_data = { {}, {}, {}, { exit_code = 1 } }
 
   child.cmd('Git log')
   eq(child.api.nvim_tabpage_get_number(0), 1)
@@ -2613,7 +2572,7 @@ T[':Git']['can show process errors'] = function()
 end
 
 T[':Git']['can show process warnings'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Hello' }, { 'err', 'Diagnostic' } })]])
+  append_stdio_queue({ { 'out', 'Hello' }, { 'err', 'Diagnostic' } })
 
   child.cmd('Git log')
   eq(child.api.nvim_tabpage_get_number(0), 2)
@@ -2639,25 +2598,25 @@ T[':Git']['opens Git editor in current instance'] = new_set(
   { parametrize = { { 'GIT_EDITOR' }, { 'GIT_SEQUENCE_EDITOR' } } },
   {
     test = function(env_var)
-      child.lua('_G.target_env_var = ' .. vim.inspect(env_var))
+      child.lua.target_env_var = env_var
 
       -- Should ignore timeout
       local timeout = 4 * small_time
-      child.lua('MiniGit.config.job.timeout = ' .. vim.inspect(timeout))
-      child.lua('_G.small_time = ' .. vim.inspect(small_time))
+      child.lua['MiniGit.config.job.timeout'] = timeout
+      child.lua.small_time = small_time
 
       -- Set up content of edit message file
       local editmsg_path = git_repo_dir .. path_sep .. 'COMMIT_EDITMSG'
       if child.fn.has('nvim-0.13') == 1 then editmsg_path = editmsg_path:gsub('\\', '/') end
-      child.lua('_G.editmsg_path = ' .. vim.inspect(editmsg_path))
+      child.lua.editmsg_path = editmsg_path
       local cur_lines = vim.fn.readfile(editmsg_path)
       MiniTest.finally(function() vim.fn.writefile(cur_lines, editmsg_path) end)
 
       -- Mock Git calling its editor
-      child.lua([[
-        table.insert(_G.stdio_queue, { { 'out', '' } }) -- `commit` output
-        table.insert(_G.stdio_queue, { { 'out', '' } }) -- tracking for editor buffer
+      append_stdio_queue({ { 'out', '' } })
+      append_stdio_queue({ { 'out', '' } })
 
+      child.lua([[
         local mock_git_editor = function(_, options)
           -- Find value of target environment variable
           local git_editor
@@ -2676,8 +2635,9 @@ T[':Git']['opens Git editor in current instance'] = new_set(
           _G.channel = vim.fn.jobstart(command, { on_exit = on_exit })
         end
         _G.process_mock_data = {
-          [4] = { action = mock_git_editor, duration = MiniGit.config.job.timeout + 2 * _G.small_time },
-          [5] = { exit_code = 1 }, -- tracking for editor buffer
+          {}, {}, {},
+          { action = mock_git_editor, duration = MiniGit.config.job.timeout + 2 * _G.small_time },
+          { exit_code = 1 }, -- tracking for editor buffer
         }
       ]])
 
@@ -2717,11 +2677,9 @@ T[':Git']['opens Git editor in current instance'] = new_set(
 
       -- Should still be possible to timeout after this
       mock_spawn()
-      child.lua([[
-        table.insert(_G.stdio_queue, { { 'out', 'Hello' } })
-        _G.process_mock_data = { { duration = 10 * _G.small_time } }
-      ]])
-      child.lua('MiniGit.config.job.timeout = ' .. (2 * small_time))
+      append_stdio_queue({ { 'out', 'Hello' } })
+      child.lua.process_mock_data = { { duration = 10 * small_time } }
+      child.lua['MiniGit.config.job.timeout'] = 2 * small_time
 
       child.cmd('Git log')
       local ref_notify_log = { { '(mini.git) PROCESS REACHED TIMEOUT', 'WARN' }, { '(mini.git) \nHello', 'ERROR' } }
@@ -2732,24 +2690,21 @@ T[':Git']['opens Git editor in current instance'] = new_set(
 
 T[':Git']['uses correct working directory'] = function()
   local root, repo = test_dir_absolute, git_repo_dir
-  local rev_parse_track = repo .. '\n' .. root
-  child.lua('_G.rev_parse_track = ' .. vim.inspect(rev_parse_track))
-  child.lua([[_G.stdio_queue = {
-      -- File tracking
-      { { 'out', _G.rev_parse_track } }, -- Get path to root and repo
-      { { 'out', 'abc1234\nmain' } },    -- Get HEAD data
-      { { 'out', 'M  file-in-git' } },   -- Get file status data
+  child.lua.stdio_queue = {
+    -- File tracking
+    { { 'out', repo .. '\n' .. root } }, -- Get path to root and repo
+    { { 'out', 'abc1234\nmain' } }, -- Get HEAD data
+    { { 'out', 'M  file-in-git' } }, -- Get file status data
 
-      -- Command initial setup
-      { { 'out', 'add\nblame\ndiff\nlog\npush\npull\nshow\nl' } }, -- Get supported subcommands
-      { { 'out', 'blame\ndiff\nlog\nshow' } },                     -- Get "info showing" subcommands
-      { { 'out', 'alias.l log -5' } },                             -- Get aliases
+    -- Command initial setup
+    { { 'out', 'add\nblame\ndiff\nlog\npush\npull\nshow\nl' } }, -- Get supported subcommands
+    { { 'out', 'blame\ndiff\nlog\nshow' } }, -- Get "info showing" subcommands
+    { { 'out', 'alias.l log -5' } }, -- Get aliases
 
-      -- Command output
-      { { 'out', 'commit abc1234\nHello' } },
-      { { 'out', 'commit def4321\nWorld' } },
-    }
-  ]])
+    -- Command output
+    { { 'out', 'commit abc1234\nHello' } },
+    { { 'out', 'commit def4321\nWorld' } },
+  }
 
   edit(git_file_path)
   eq(get_buf_data().root, root)
@@ -2767,8 +2722,8 @@ T[':Git']['uses correct working directory'] = function()
 end
 
 T[':Git']['caches subcommand data'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Hello' } })]])
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'World' } })]])
+  append_stdio_queue({ { 'out', 'Hello' } })
+  append_stdio_queue({ { 'out', 'World' } })
 
   child.cmd('Git log --one')
   child.cmd('Git log --two')
@@ -2783,13 +2738,13 @@ T[':Git']['caches subcommand data'] = function()
 end
 
 T[':Git']['works with no initial subcommand data'] = function()
-  child.lua([[_G.stdio_queue = {
-    { { 'out', '' } },                          -- Not successful `--list-cmds` for supported commands
-    { { 'out', ''}, { 'err', 'What\nError' } }, -- Not successful `--list-cmds` for info commands
-    { { 'out', '' }, { 'err', 'Error' } },      -- Not successful alias data gathering
+  child.lua.stdio_queue = {
+    { { 'out', '' } }, -- Not successful `--list-cmds` for supported commands
+    { { 'out', '' }, { 'err', 'What\nError' } }, -- Not successful `--list-cmds` for info commands
+    { { 'out', '' }, { 'err', 'Error' } }, -- Not successful alias data gathering
 
-    { {'out', 'Hello'} } -- Command output
-  }]])
+    { { 'out', 'Hello' } }, -- Command output
+  }
 
   -- Should use some defaults. Like "log" should still show output in buffer.
   child.cmd('Git log')
@@ -2817,14 +2772,10 @@ T[':Git']['respects `job.git_executable`'] = function()
 end
 
 T[':Git']['respects `job.timeout`'] = function()
-  child.lua('_G.duration = ' .. (5 * small_time))
-  child.lua([[
-    table.insert(_G.stdio_queue, { { 'out', 'Hello' } })
+  append_stdio_queue({ { 'out', 'Hello' } })
+  child.lua.process_mock_data = { {}, {}, {}, { duration = 5 * small_time } }
 
-    _G.process_mock_data = { [4] = { duration = _G.duration } }
-  ]])
-
-  child.lua('MiniGit.config.job.timeout = ' .. (2 * small_time))
+  child.lua['MiniGit.config.job.timeout'] = 2 * small_time
 
   local start_time = vim.uv.hrtime()
   child.cmd('Git log')
@@ -2841,8 +2792,8 @@ T[':Git']['respects `job.timeout`'] = function()
 end
 
 T[':Git']['respects `command.split`'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'Hello' } })]])
-  child.lua([[MiniGit.config.command.split = 'vertical']])
+  append_stdio_queue({ { 'out', 'Hello' } })
+  child.lua['MiniGit.config.command.split'] = 'vertical'
 
   local init_win_id = get_win()
   child.cmd('Git log')
@@ -2854,8 +2805,6 @@ T[':Git']['completion'] = new_set({
   hooks = {
     pre_case = function()
       child.fn.chdir(test_dir_absolute)
-      child.lua([[_G.help_lines = vim.fn.readfile('help-output')]])
-      child.lua([[_G.help_output = { { 'out', table.concat(_G.help_lines, '\n') } }]])
 
       child.set_size(17, 32)
       child.o.cmdheight = 2
@@ -2901,7 +2850,7 @@ end
 
 T[':Git']['completion']['works with options'] = function()
   child.set_size(20, 40)
-  child.lua('table.insert(_G.stdio_queue, _G.help_output)')
+  append_stdio_queue({ { 'out', table.concat(child.fn.readfile('help-output'), '\n') } })
 
   -- Should get output by making CLI call
   validate_command_completion(':Git push -')
@@ -2927,7 +2876,7 @@ T[':Git']['completion']['works with options'] = function()
   eq(get_log('spawn'), spawn_log)
 
   -- Works with aliases
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', '' } })]])
+  append_stdio_queue({ { 'out', '' } })
   validate_command_completion(':Git l -')
 
   spawn_log = get_log('spawn')
@@ -2940,15 +2889,16 @@ T[':Git']['completion']['works with options'] = function()
 
   -- Works with "old" forced formatting in output
   child.set_size(10, 30)
-  child.lua([[
-    local old_format_lines = {
-      'N\bNA\bAM\bME\bE', 'add', '',
-      'O\bOP\bPT\bTI\bIO\bON\bNS\bS', '',
-      '       --all',
-      '       -v, --verbose',
-    }
-    table.insert(_G.stdio_queue, { { 'out', table.concat(old_format_lines, '\n') } })
-  ]])
+  local old_format_lines = {
+    'N\bNA\bAM\bME\bE',
+    'add',
+    '',
+    'O\bOP\bPT\bTI\bIO\bON\bNS\bS',
+    '',
+    '       --all',
+    '       -v, --verbose',
+  }
+  append_stdio_queue({ { 'out', table.concat(old_format_lines, '\n') } })
   validate_command_completion(':Git add -')
 end
 
@@ -2977,17 +2927,16 @@ end
 
 T[':Git']['completion']['uses correct working directory for paths'] = function()
   child.set_size(15, 40)
-  mock_init_track_stdio_queue()
-  child.lua([[_G.stdio_queue = {
-    _G.init_track_stdio_queue[1],
-    _G.init_track_stdio_queue[2],
-    _G.init_track_stdio_queue[3],
+  child.lua.stdio_queue = {
+    init_track_stdio_queue[1],
+    init_track_stdio_queue[2],
+    init_track_stdio_queue[3],
 
     -- Get initial data about subcommands
     { { 'out', 'add\nblame\ndiff\nlog\npush\npull\nshow\nreflog\nl' } },
     { { 'out', 'blame\ndiff\nlog\nshow' } },
     { { 'out', 'alias.l log -5' } },
-  }]])
+  }
 
   child.fn.chdir(test_dir_absolute)
   edit(git_file_path)
@@ -2997,46 +2946,44 @@ end
 --stylua: ignore
 T[':Git']['completion']['works with subcommand targets'] = function()
   child.set_size(15, 40)
-  child.lua([[
-    _G.subcommands_with_special_targets = {
-      'add', 'mv', 'restore', 'rm',
-      'diff', 'grep', 'log', 'show',
-      'branch', 'commit', 'merge', 'rebase', 'reset', 'switch', 'tag',
-      'fetch', 'push', 'pull',
-      'checkout', 'config', 'help'
-    }
-    _G.supported = table.concat(_G.subcommands_with_special_targets, '\n')
+  local supported = table.concat({
+    'add', 'mv', 'restore', 'rm',
+    'diff', 'grep', 'log', 'show',
+    'branch', 'commit', 'merge', 'rebase', 'reset', 'switch', 'tag',
+    'fetch', 'push', 'pull',
+    'checkout', 'config', 'help'
+  }, '\n')
 
-    _G.stdio_queue = {
-      -- Get initial data about subcommands
-      { { 'out', _G.supported .. '\nl' } },
-      { { 'out', 'blame\ndiff\nlog\nshow' } },
-      { { 'out', 'alias.l log -5' } },
+  child.lua.stdio_queue = {
+    -- Get initial data about subcommands
+    { { 'out', supported .. '\nl' } },
+    { { 'out', 'blame\ndiff\nlog\nshow' } },
+    { { 'out', 'alias.l log -5' } },
 
-      -- Mock calls for getting completion candidates
-      { {'out', 'main\nv0.1.0'} },              -- log
-      { {'out', 'main\nv0.2.0'} },              -- show
-      { {'out', 'main\ntmp'} },                 -- branch
-      { {'out', 'main\ntmp2'} },                -- merge
-      { {'out', 'main\ntmp3'} },                -- rebase
-      { {'out', 'main\nv0.3.0'} },              -- reset
-      { {'out', 'main\ntmp4'} },                -- switch
-      { {'out', 'v0.1.0\nv0.2.0'} },            -- tag
-      { {'out', 'origin\nupstream'} },          -- remote
-      { {'out', 'origin\nupstream2'} },         -- push
-      { {'out', 'origin\norigin2'} },           -- push 2
-      { {'out', 'main\nv0.4.0'} },              -- push 3
-      { {'out', 'main\nv0.4.0'} },              -- push 4
-      { {'out', 'main\nv0.4.0'} },              -- push 5
-      { {'out', 'origin\nupstream3'} },         -- pull
-      { {'out', 'origin\norigin3'} },           -- pull 2
-      { {'out', 'main\nv0.5.0'} },              -- pull 3
-      { {'out', 'main\nv0.5.0'} },              -- pull 4
-      { {'out', 'main\nv0.5.0'} },              -- pull 5
-      { {'out', 'main\nv0.6.0'} },              -- checkout
-      { {'out', 'author.email\nauthor.name'} }, -- config
-      { {'out', 'main\nv0.1.0'} },              -- l (`log` alias)
-    }]])
+    -- Mock calls for getting completion candidates
+    { {'out', 'main\nv0.1.0'} },              -- log
+    { {'out', 'main\nv0.2.0'} },              -- show
+    { {'out', 'main\ntmp'} },                 -- branch
+    { {'out', 'main\ntmp2'} },                -- merge
+    { {'out', 'main\ntmp3'} },                -- rebase
+    { {'out', 'main\nv0.3.0'} },              -- reset
+    { {'out', 'main\ntmp4'} },                -- switch
+    { {'out', 'v0.1.0\nv0.2.0'} },            -- tag
+    { {'out', 'origin\nupstream'} },          -- remote
+    { {'out', 'origin\nupstream2'} },         -- push
+    { {'out', 'origin\norigin2'} },           -- push 2
+    { {'out', 'main\nv0.4.0'} },              -- push 3
+    { {'out', 'main\nv0.4.0'} },              -- push 4
+    { {'out', 'main\nv0.4.0'} },              -- push 5
+    { {'out', 'origin\nupstream3'} },         -- pull
+    { {'out', 'origin\norigin3'} },           -- pull 2
+    { {'out', 'main\nv0.5.0'} },              -- pull 3
+    { {'out', 'main\nv0.5.0'} },              -- pull 4
+    { {'out', 'main\nv0.5.0'} },              -- pull 5
+    { {'out', 'main\nv0.6.0'} },              -- checkout
+    { {'out', 'author.email\nauthor.name'} }, -- config
+    { {'out', 'main\nv0.1.0'} },              -- l (`log` alias)
+  }
 
   local validate_latest_spawn_args = function(ref_args)
     local spawn_log = get_log('spawn')
@@ -3137,13 +3084,10 @@ T[':Git']['completion']['works with present command modifiers'] = function()
 end
 
 T[':Git']['events are triggered'] = function()
-  child.lua([[
-    -- Command stdout
-    table.insert(_G.stdio_queue, { { 'out', 'abc1234 Hello\ndef4321 World' } })
-    table.insert(_G.stdio_queue, { { 'out', '' }, { 'err', 'There was error' } })
-
-    _G.process_mock_data = { [#_G.stdio_queue] = { exit_code = 1 }}
-  ]])
+  -- Command stdout
+  append_stdio_queue({ { 'out', 'abc1234 Hello\ndef4321 World' } })
+  append_stdio_queue({ { 'out', '' }, { 'err', 'There was error' } })
+  child.lua.process_mock_data = { {}, {}, {}, {}, { exit_code = 1 } }
 
   child.lua([[
     local track = function(data) log('events', data) end
@@ -3190,7 +3134,7 @@ T[':Git']['events are triggered'] = function()
 end
 
 T[':Git']['event `MiniGitCommandSplit` can be used to tweak window-local options'] = function()
-  child.lua([[table.insert(_G.stdio_queue, { { 'out', 'abc1234 Hello\ndef4321 World' } })]])
+  append_stdio_queue({ { 'out', 'abc1234 Hello\ndef4321 World' } })
   child.lua([[
     local modify_win_opts = function(data)
       local win_source, win_stdout = data.data.win_source, data.data.win_stdout

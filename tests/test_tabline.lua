@@ -165,7 +165,7 @@ T['make_tabline_string()']['respects `config.tabpage_section`'] = function()
   edit('aaa')
   child.cmd('tabedit bbb')
 
-  child.lua([[MiniTabline.config.tabpage_section = 'left']])
+  child.lua['MiniTabline.config.tabpage_section'] = 'left'
   child.cmd('1tabnext')
   eq(
     eval_tabline(true),
@@ -177,7 +177,7 @@ T['make_tabline_string()']['respects `config.tabpage_section`'] = function()
     '%#MiniTablineTabpagesection# Tab 2/2 %#MiniTablineHidden# aaa %#MiniTablineCurrent# bbb %#MiniTablineFill#'
   )
 
-  child.lua([[MiniTabline.config.tabpage_section = 'right']])
+  child.lua['MiniTabline.config.tabpage_section'] = 'right'
   child.cmd('1tabnext')
   eq(
     eval_tabline(true),
@@ -189,7 +189,7 @@ T['make_tabline_string()']['respects `config.tabpage_section`'] = function()
     '%#MiniTablineHidden# aaa %#MiniTablineCurrent# bbb %#MiniTablineFill#%=%#MiniTablineTabpagesection# Tab 2/2 '
   )
 
-  child.lua([[MiniTabline.config.tabpage_section = 'none']])
+  child.lua['MiniTabline.config.tabpage_section'] = 'none'
   child.cmd('1tabnext')
   eq(eval_tabline(true), '%#MiniTablineCurrent# aaa %#MiniTablineHidden# bbb %#MiniTablineFill#')
   child.cmd('2tabnext')
@@ -269,7 +269,7 @@ T['make_tabline_string()']['respects `config.show_icons`'] = function()
   eq(eval_tabline(true), '%#MiniTablineHidden#  LICENSE %#MiniTablineCurrent#  init.lua %#MiniTablineFill#')
 
   -- If `false`, should not add icons
-  child.lua('MiniTabline.config.show_icons = false')
+  child.lua['MiniTabline.config.show_icons'] = false
   child.cmd('bnext')
   eq(eval_tabline(true), '%#MiniTablineCurrent# LICENSE %#MiniTablineHidden# init.lua %#MiniTablineFill#')
 
@@ -283,7 +283,7 @@ T['make_tabline_string()']['respects `config.show_icons`'] = function()
   eq(eval_tabline(true), '%#MiniTablineCurrent#  LICENSE %#MiniTablineHidden#  init.lua %#MiniTablineFill#')
 
   -- If no 'mini.icons' is set up, should fall back to 'nvim-web-devicons'
-  child.lua('_G.MiniIcons = nil')
+  child.lua.MiniIcons = nil
   reload_module()
   eq(eval_tabline(true), '%#MiniTablineCurrent#  LICENSE %#MiniTablineHidden#  init.lua %#MiniTablineFill#')
 end
@@ -317,9 +317,9 @@ T['make_tabline_string()']['respects `config.format`'] = function()
   child.b.minitabline_config = nil
 
   -- Should be possible to use buffer options
-  child.lua([[MiniTabline.config.format = function(buf_id, label)
+  child.lua['MiniTabline.config.format'] = function(buf_id, label)
     return ' ' .. label .. (vim.bo[buf_id].modified and ' +' or '')
-  end]])
+  end
 
   edit_path('dir1/aaa')
   set_lines({ 'Hello' })
@@ -330,7 +330,7 @@ T['make_tabline_string()']['respects `config.format`'] = function()
   )
 
   -- Should treat strictly as text (no 'statusline' like constructs)
-  child.lua([[MiniTabline.config.format = function(buf_id, label) return '%#HLname#' .. label end]])
+  child.lua['MiniTabline.config.format'] = function(_, label) return '%#HLname#' .. label end
   child.cmd('%bwipeout!')
   edit_path('file')
   eq(eval_tabline(true), '%#MiniTablineCurrent#%%#HLname#file%#MiniTablineFill#')
@@ -702,9 +702,9 @@ T['make_tabline_string()']['respects `vim.{g,b}.minitabline_disable`'] = new_set
 T['default_format()'] = new_set()
 
 T['default_format()']['works'] = function()
-  child.lua([[MiniTabline.config.format = function(buf_id, label)
+  child.lua['MiniTabline.config.format'] = function(buf_id, label)
     return '_' .. MiniTabline.default_format(buf_id, label) .. '_'
-  end]])
+  end
   edit('LICENSE')
   edit('init.lua')
 
@@ -714,7 +714,7 @@ T['default_format()']['works'] = function()
   eq(eval_tabline(true), '%#MiniTablineHidden#_  LICENSE _%#MiniTablineCurrent#_  init.lua _%#MiniTablineFill#')
 
   -- Should respect `config.use_icons`
-  child.lua('MiniTabline.config.show_icons = false')
+  child.lua['MiniTabline.config.show_icons'] = false
   eq(eval_tabline(true), '%#MiniTablineHidden#_ LICENSE _%#MiniTablineCurrent#_ init.lua _%#MiniTablineFill#')
 end
 

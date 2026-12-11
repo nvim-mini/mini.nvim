@@ -128,7 +128,7 @@ local seq_along = function(x)
 end
 
 local make_match_with_count = function()
-  child.lua('_G.match_n_calls = 0')
+  child.lua.match_n_calls = 0
   local validate_match_calls = function(n_calls_ref, match_inds_ref)
     eq(child.lua_get('_G.match_n_calls'), n_calls_ref)
     eq(get_picker_matches().all_inds, match_inds_ref)
@@ -175,7 +175,7 @@ local mock_spawn = function()
   child.lua(lua_cmd)
 end
 
-local mock_stdout_feed = function(feed) child.lua('_G.stdout_data_feed = ' .. vim.inspect(feed)) end
+local mock_stdout_feed = function(feed) child.lua.stdout_data_feed = feed end
 
 local mock_cli_return = function(items) mock_stdout_feed({ table.concat(items, '\n') }) end
 
@@ -532,7 +532,7 @@ T['start()']['tracks lost focus'] = function()
 end
 
 T['start()']['forwards error during user input'] = function()
-  child.lua('_G.small_time = ' .. small_time)
+  child.lua.small_time = small_time
 
   -- This seems like the only way to test actually throwing an error
   child.lua_notify([[
@@ -635,22 +635,22 @@ T['start()']['respects `source.items`'] = function()
   stop()
 
   -- Callable returning array of items
-  child.lua([[_G.items_callable_return = function() return { 'c', 'd' } end]])
+  child.lua.items_callable_return = function() return { 'c', 'd' } end
   child.lua_notify('MiniPick.start({ source = { items = _G.items_callable_return } })')
   child.expect_screenshot()
   stop()
 
   -- Callable setting items manually
-  child.lua([[_G.items_callable_later = function() MiniPick.set_picker_items({ 'e', 'f' }) end]])
+  child.lua.items_callable_later = function() MiniPick.set_picker_items({ 'e', 'f' }) end
   child.lua_notify('MiniPick.start({ source = { items = _G.items_callable_later } })')
   child.poke_eventloop()
   child.expect_screenshot()
   stop()
 
   -- Callable setting items manually *later*
-  child.lua([[_G.items_callable_later = function()
+  child.lua.items_callable_later = function()
     vim.schedule(function() MiniPick.set_picker_items({ 'g', 'h' }) end)
-  end]])
+  end
   child.lua_notify('MiniPick.start({ source = { items = _G.items_callable_later } })')
   child.poke_eventloop()
   child.expect_screenshot()
@@ -658,11 +658,11 @@ T['start()']['respects `source.items`'] = function()
 
   -- Should execute callback items with `source.cwd` as current directory
   eq(child.fn.getcwd() ~= test_dir_absolute, true)
-  child.lua('_G.cwd = ' .. vim.inspect(test_dir_absolute))
-  child.lua([[_G.items_callable_cwd = function()
+  child.lua.cwd = test_dir_absolute
+  child.lua.items_callable_cwd = function()
     _G.cur_cwd = vim.fn.getcwd()
     return { 'u', 'v' }
-  end]])
+  end
   child.lua_notify('MiniPick.start({ source = { items = _G.items_callable_cwd, cwd = _G.cwd } })')
   eq_path(child.lua_get('_G.cur_cwd'), test_dir_absolute)
   stop()
@@ -889,7 +889,7 @@ T['start()']['allows custom mappings'] = function()
   child.lua('_G.global_func = _G.with_args_log(function() log("global", vim.fn.getcwd()) end, "global")')
   child.lua('MiniPick.config.mappings.custom_global = { char = "<C-d>", func = _G.global_func }')
 
-  child.lua('_G.cwd = ' .. vim.inspect(test_dir_absolute))
+  child.lua.cwd = test_dir_absolute
   -- - Return value is treated as "should stop picker after execution"
   child.lua('_G.local_func = _G.with_args_log(function() return true end, "local")')
   child.lua_notify([[MiniPick.start({
@@ -916,12 +916,9 @@ end
 
 T['start()']['allows overriding built-in mappings'] = function()
   -- Both in global/local config **but** only as strings
-  child.lua([[MiniPick.config.mappings.caret_left = '<C-e>']])
+  child.lua['MiniPick.config.mappings.caret_left'] = '<C-e>'
 
-  child.lua_notify([[MiniPick.start({
-    source = { items = { 'a', 'b' } },
-    mappings = { caret_right = 'm' },
-  })]])
+  child.lua_notify('MiniPick.start({ source = { items = { "a", "b" } }, mappings = { caret_right = "m" } })')
 
   type_keys('a')
   eq(get_picker_state().caret, 2)
@@ -1077,7 +1074,10 @@ T['start()']['triggers `MiniPickStart` User event'] = function()
 end
 
 T['start()']['can be called in non-Normal modes'] = function()
-  child.lua('_G.choose = function() vim.schedule(function() _G.cur_mode = vim.fn.mode(1) end) end')
+  child.lua.choose = function()
+    vim.schedule(function() _G.cur_mode = vim.fn.mode(1) end)
+  end
+
   local validate = function()
     local cur_mode = child.fn.mode(1)
     eq(cur_mode ~= 'n', true)
@@ -1086,7 +1086,7 @@ T['start()']['can be called in non-Normal modes'] = function()
     eq(child.lua_get('_G.cur_mode'), cur_mode)
 
     -- Cleanup
-    child.lua('_G.cur_mode = nil')
+    child.lua.cur_mode = nil
   end
 
   -- Insert mode
@@ -1120,13 +1120,13 @@ T['start()']["works with global 'nomodifiable'"] = function()
 end
 
 T['start()']['respects global config'] = function()
-  child.lua([[MiniPick.config.window.config = { anchor = 'NW', row = 1 }]])
+  child.lua['MiniPick.config.window.config'] = { anchor = 'NW', row = 1 }
   start_with_items({ 'a', 'b', 'c' })
   child.expect_screenshot()
 end
 
 T['start()']['respects `vim.b.minipick_config`'] = function()
-  child.lua([[MiniPick.config.window.config = { anchor = 'NW', row = 1 }]])
+  child.lua['MiniPick.config.window.config'] = { anchor = 'NW', row = 1 }
   child.b.minipick_config = { window = { config = { row = 3, width = 10 } } }
   start_with_items({ 'a', 'b', 'c' })
   child.expect_screenshot()
@@ -1209,7 +1209,7 @@ T['default_match()']['works with active picker'] = function()
 end
 
 T['default_match()']['does not block query update'] = function()
-  child.lua('_G.small_time = ' .. small_time)
+  child.lua.small_time = small_time
   child.lua([[
     -- Mock slow matching
     local find_orig = string.find
@@ -1579,7 +1579,7 @@ T['default_show()']['respects `opts.show_icons`'] = function()
   child.expect_screenshot()
 
   -- With fallback 'nvim-web-devicons'
-  child.lua('_G.MiniIcons = nil')
+  child.lua.MiniIcons = nil
   default_show(0, items, query, { show_icons = true })
   child.expect_screenshot()
 end
@@ -1606,7 +1606,7 @@ T['default_show()']['respects `opts.icons`'] = function()
   child.expect_screenshot()
 
   -- With 'nvim-web-devicons'
-  child.lua('_G.MiniIcons = nil')
+  child.lua.MiniIcons = nil
   child.cmd('set rtp+=tests/dir-pick')
   default_show(0, items, query, icon_opts)
   child.expect_screenshot()
@@ -1780,7 +1780,7 @@ T['default_preview()']['works for relative file path'] = function()
 
   -- Should respect source's cwd (thanks to window-local cwd)
   local target_win_id = child.api.nvim_get_current_win()
-  child.lua('_G.cwd = ' .. vim.inspect(test_dir_absolute .. '/builtin-tests'))
+  child.lua.cwd = test_dir_absolute .. '/builtin-tests'
   child.fn.chdir(test_dir_absolute)
   child.lua_notify('MiniPick.start({ source = { items = { { path = "file" } }, cwd = _G.cwd } })')
   type_keys('<Tab>')
@@ -1976,9 +1976,9 @@ T['default_preview()']['does not highlight big files'] = function()
 end
 
 T['default_preview()']['respects `opts.n_context_lines`'] = function()
-  child.lua([[MiniPick.config.source.preview = function(buf_id, item)
+  child.lua['MiniPick.config.source.preview'] = function(buf_id, item)
     return MiniPick.default_preview(buf_id, item, { n_context_lines = 2 })
-  end]])
+  end
   local path = real_file('b.txt')
   child.cmd('edit ' .. path)
   local buf_id = child.api.nvim_get_current_buf()
@@ -1998,10 +1998,10 @@ T['default_preview()']['respects `opts.line_position`'] = new_set({
   parametrize = { { 'top' }, { 'center' }, { 'bottom' } },
 }, {
   function(line_position)
-    child.lua('_G.line_position = ' .. vim.inspect(line_position))
-    child.lua([[MiniPick.config.source.preview = function(buf_id, item)
-        return MiniPick.default_preview(buf_id, item, { line_position = _G.line_position })
-      end]])
+    child.lua.line_position = line_position
+    child.lua['MiniPick.config.source.preview'] = function(buf_id, item)
+      return MiniPick.default_preview(buf_id, item, { line_position = _G.line_position })
+    end
     local path = real_file('b.txt')
     child.cmd('edit ' .. path)
     local buf_id = child.api.nvim_get_current_buf()
@@ -2619,9 +2619,9 @@ T['default_choose_marked()']['respects `opts.list_type`'] = function()
   local win_id = child.api.nvim_get_current_win()
   local buf_id = child.api.nvim_create_buf(true, false)
 
-  child.lua([[MiniPick.config.source.choose_marked = function(items)
+  child.lua['MiniPick.config.source.choose_marked'] = function(items)
     return MiniPick.default_choose_marked(items, { list_type = 'location' })
-  end]])
+  end
   start_with_items({ { bufnr = buf_id } }, 'list_type test')
   type_keys('<C-x>', '<M-CR>')
   eq(is_picker_active(), false)
@@ -2644,9 +2644,9 @@ T['default_choose_marked()']['ensures valid target window for location list'] = 
   local win_id_1, win_id_2 = setup_windows_pair()
 
   local buf_id = child.api.nvim_create_buf(true, false)
-  child.lua([[MiniPick.config.source.choose_marked = function(items)
+  child.lua['MiniPick.config.source.choose_marked'] = function(items)
     return MiniPick.default_choose_marked(items, { list_type = 'location' })
-  end]])
+  end
 
   start_with_items({ { bufnr = buf_id } }, 'ensure valid window')
   local lua_cmd = string.format([[vim.api.nvim_win_call(%d, function() vim.cmd('close') end)]], win_id_1)
@@ -2781,7 +2781,7 @@ T['ui_select()']['respects `opts.preview_item`'] = function()
   end
 
   -- Line array output
-  child.lua('_G.preview_item = function(x) return { "My preview", "Var = " .. x.var } end')
+  child.lua.preview_item = function(x) return { 'My preview', 'Var = ' .. x.var } end
   validate({ '<Tab>' })
 
   -- Preview data output
@@ -3791,7 +3791,7 @@ end
 
 T['builtin.cli()']['works with missing command'] = function()
   mock_cli_return({ 'should be not used' })
-  child.lua('_G.spawn_error = "ENOENT: no such file or directory"')
+  child.lua.spawn_error = 'ENOENT: no such file or directory'
   expect.error(
     function() child.lua('_G.cli_item = MiniPick.builtin.cli({ command = { "missing-command" } })') end,
     'Could not execute system command: { "missing%-command" }'
@@ -4045,7 +4045,7 @@ T['get_picker_items()']['works'] = function()
   eq(child.lua_get('_G.res'), items)
 
   -- Returns copy
-  child.lua([[_G.res[2].text = 'xx']])
+  child.lua['res[2].text'] = 'xx'
   eq(child.lua_get('MiniPick.get_picker_items()'), items)
 
   -- Can be called without active picker
@@ -4074,7 +4074,7 @@ T['get_picker_stritems()']['works'] = function()
   eq(child.lua_get('_G.res'), stritems)
 
   -- Returns copy
-  child.lua([[_G.res[2] = 'xx']])
+  child.lua['res[2]'] = 'xx'
   eq(child.lua_get('MiniPick.get_picker_stritems()'), stritems)
 
   -- Can be called without active picker
@@ -4119,10 +4119,14 @@ T['get_picker_matches()']['works'] = function()
   eq(child.lua_get('_G.res'), ref)
 
   -- Returns copy
-  child.lua([[_G.res.all[1], _G.res.all_inds[1] = 'xx', 100]])
-  child.lua([[_G.res.current, _G.res.current_ind = 'yy', 200]])
-  child.lua([[_G.res.marked[1], _G.res.marked_inds[1] = 'uu', 300]])
-  child.lua([[_G.res.shown[1], _G.res.shown_inds[1] = 'vv', 400]])
+  child.lua['res.all[1]'] = 'xx'
+  child.lua['res.all_inds[1]'] = 100
+  child.lua['res.current'] = 'yy'
+  child.lua['res.current_ind'] = 200
+  child.lua['res.marked[1]'] = 'uu'
+  child.lua['res.marked_inds[1]'] = 300
+  child.lua['res.shown[1]'] = 'vv'
+  child.lua['res.shown_inds[1]'] = 400
   eq(get_picker_matches(), ref)
 end
 
@@ -4232,11 +4236,11 @@ end
 T['get_picker_opts()'] = new_set()
 
 T['get_picker_opts()']['works'] = function()
-  child.lua('MiniPick.config.window.config = { col = 2 }')
-  child.lua('_G.choose = function(item) print(item) end')
-  child.lua_notify([[MiniPick.start({ source = { items = { 'a', 'b' }, name = 'My name', choose = _G.choose } })]])
+  child.lua['MiniPick.config.window.config'] = { col = 2 }
+  child.lua.choose = function(item) print(item) end
+  child.lua_notify('MiniPick.start({ source = { items = { "a", "b" }, name = "My name", choose = _G.choose } })')
 
-  child.lua([[_G.res = MiniPick.get_picker_opts()]])
+  child.lua('_G.res = MiniPick.get_picker_opts()')
 
   local validate_as_config = function(field)
     local lua_cmd = string.format('vim.deep_equal(_G.res.%s, MiniPick.config.%s)', field, field)
@@ -4260,7 +4264,8 @@ T['get_picker_opts()']['works'] = function()
   eq(child.lua_get('_G.res.source.choose_marked == MiniPick.default_choose_marked'), true)
 
   -- Returns copy
-  child.lua([[_G.res.delay.busy, _G.res.source.name = -10, 'Hello']])
+  child.lua['res.delay.busy'] = -10
+  child.lua['res.source.name'] = 'Hello'
   child.lua('_G.opts_2 = MiniPick.get_picker_opts()')
   eq(child.lua_get('_G.opts_2.delay.busy == MiniPick.config.delay.busy'), true)
 
@@ -4285,7 +4290,8 @@ T['get_picker_state()']['works'] = function()
   eq(res.is_busy, false)
 
   -- Returns copy
-  child.lua([[_G.res.buffers.main, _G.res.windows.main = -100, -101]])
+  child.lua['res.buffers.main'] = -100
+  child.lua['res.windows.main'] = -101
   local state = get_picker_state()
   eq(child.api.nvim_buf_is_valid(state.buffers.main), true)
   eq(child.api.nvim_win_is_valid(state.windows.main), true)
@@ -4331,7 +4337,7 @@ T['get_picker_state()']['reacts to change in target window'] = function()
 end
 
 T['get_picker_state()']['properly detects when picker is busy'] = function()
-  child.lua([[_G.match_defer = function()
+  child.lua.match_defer = function()
     local f = function()
       local co = coroutine.running()
       vim.defer_fn(function() coroutine.resume(co) end, 10)
@@ -4341,7 +4347,7 @@ T['get_picker_state()']['properly detects when picker is busy'] = function()
     end
 
     coroutine.resume(coroutine.create(f))
-  end]])
+  end
   child.lua_notify('MiniPick.start({ source = { match = match_defer } })')
 
   -- Between starting picker and first setting items
@@ -4378,7 +4384,7 @@ T['get_picker_query()']['works'] = function()
   eq(child.lua_get('_G.res'), {})
 
   -- Returns copy
-  child.lua([[_G.res[1] = 'a']])
+  child.lua['res[1]'] = 'a'
   eq(get_picker_query(), {})
 
   -- Can be called without active picker
@@ -4488,7 +4494,7 @@ end
 
 T['set_picker_items()']['respects `opts.querytick`'] = function()
   -- Mock slow `set_picker_items`
-  child.lua('_G.small_time = ' .. small_time)
+  child.lua.small_time = small_time
   child.lua([[
     -- Mock slow item preparation
     local tolower_orig = vim.fn.tolower
@@ -4504,7 +4510,7 @@ T['set_picker_items()']['respects `opts.querytick`'] = function()
 
   -- Should check every `delay.async` milliseconds if global querytick is the
   -- same as supplied. If not - abort without setting items.
-  child.lua('MiniPick.config.delay.async = 1')
+  child.lua['MiniPick.config.delay.async'] = 1
 
   start_with_items()
   set_picker_items({ 'ab', 'ac', 'bb' }, { querytick = -1 })
@@ -4519,7 +4525,7 @@ T['set_picker_items()']['does not block picker'] = function()
     end
     _G.mappings = { append_log = { char = 'l', func = _G.log_func } }
   ]])
-  child.lua('MiniPick.config.delay.async = 1')
+  child.lua['MiniPick.config.delay.async'] = 1
   child.lua_notify('MiniPick.start({ mappings = _G.mappings })')
 
   -- Set many items and immediately press a key, which should be processed
@@ -4606,7 +4612,7 @@ end
 
 T['set_picker_items_from_cli()']['correctly detect spawn error'] = function()
   start_with_items({ 'a' })
-  child.lua('_G.spawn_error = "ENOENT: no such file or directory"')
+  child.lua.spawn_error = 'ENOENT: no such file or directory'
   mock_stdout_feed({ 'should be not used' })
   local err_pattern = 'Could not execute system command: { "missing%-command" }'
   expect.error(function() set_picker_items_from_cli({ 'missing-command' }) end, err_pattern)
@@ -4624,7 +4630,7 @@ end
 
 T['set_picker_items_from_cli()']['fully stops the process if picker is stopped'] = function()
   local delay = 5 * small_time
-  child.lua('_G.delay = ' .. delay)
+  child.lua.delay = delay
   child.lua([[
     local is_active_indicator = true
     local is_closing_indicator = false
@@ -4691,11 +4697,11 @@ T['set_picker_items_from_cli()']['respects `opts.postprocess`'] = function()
 end
 
 T['set_picker_items_from_cli()']['respects `opts.set_item_opts`'] = function()
-  child.lua('MiniPick.set_picker_items = function(...) _G.args = { ... } end')
+  child.lua('MiniPick.set_picker_items = _G.with_args_log(function() end, "test")')
   start_with_items()
   mock_stdout_feed({ 'aa\nbb' })
   set_picker_items_from_cli(test_command, { set_items_opts = { custom_option = true } })
-  eq(child.lua_get('_G.args'), { { 'aa', 'bb' }, { custom_option = true } })
+  validate_log('test', { { { 'aa', 'bb' }, { custom_option = true } } })
 end
 
 T['set_picker_items_from_cli()']['respects `opts.spawn_opts`'] = function()
@@ -4889,7 +4895,7 @@ T['set_picker_opts()']['works'] = function()
   validate_log('test', { 'hello' })
 
   -- Can be used to update cwd
-  child.lua('_G.cwd = ' .. vim.inspect(test_dir))
+  child.lua.cwd = test_dir
   child.lua('MiniPick.set_picker_opts({ source = { items = { { path = "file" } }, cwd = _G.cwd } })')
   eq(child.lua_get('MiniPick.get_picker_opts().source.cwd'), test_dir)
   eq_path(child.fn.getcwd(0), full_path(test_dir))
@@ -5135,15 +5141,15 @@ T[':Pick']['works'] = function()
 end
 
 T[':Pick']['correctly parses arguments'] = function()
-  child.lua('MiniPick.registry.aaa = function(...) _G.args = { ... } end')
+  child.lua('MiniPick.registry.aaa = _G.with_args_log(function(...) end, "test")')
 
   child.cmd([[Pick aaa b='b' c=3 d={x=1,\ y=2}]])
-  eq(child.lua_get('_G.args'), { { b = 'b', c = 3, d = { x = 1, y = 2 } } })
+  validate_log('test', { { { b = 'b', c = 3, d = { x = 1, y = 2 } } } })
 
   -- Expands arguments
   child.cmd('edit ' .. real_file('b.txt'))
   child.cmd([[Pick aaa basename='%:t' extension='%:e']])
-  eq(child.lua_get('_G.args'), { { basename = 'b.txt', extension = 'txt' } })
+  validate_log('test', { { { basename = 'b.txt', extension = 'txt' } } })
 
   -- Throws informative error (here because of not escaped whitespace)
   expect.error(function() child.cmd([[Pick aaa t={ a = 1}]]) end, 'Could not convert.*to table.*t={,')
@@ -5232,7 +5238,7 @@ T['Overall view']['correctly infers footer empty space'] = function()
   })
 
   -- Should respect `content_from_bottom`
-  child.lua('MiniPick.config.options.content_from_bottom = true')
+  child.lua['MiniPick.config.options.content_from_bottom'] = true
   validate({ border = { '!', '@', '#', '$', '%', '^', '&', '*' } })
 end
 
@@ -5244,12 +5250,12 @@ end
 T['Overall view']['sanitizes picker name'] = function()
   local bad_name = 'Bad\000multi\nline\npicker\tname\n'
 
-  child.lua('MiniPick.config.window.config = { width = vim.o.columns }')
+  child.lua['MiniPick.config.window.config'] = { width = child.o.columns }
   start_with_items({ 'a' }, bad_name)
   child.expect_screenshot()
   stop()
 
-  child.lua('MiniPick.config.options.content_from_bottom = true')
+  child.lua['MiniPick.config.options.content_from_bottom'] = true
   start_with_items({ 'a' }, bad_name)
   child.expect_screenshot()
 end
@@ -5263,8 +5269,8 @@ T['Overall view']['truncates prompt'] = function()
   child.set_size(10, 17)
   -- Should work with non-default lengths and multibyte characters in both
   -- prefix and caret
-  child.lua('MiniPick.config.window.prompt_prefix = "<ы>"')
-  child.lua('MiniPick.config.window.prompt_caret = "!Ы!"')
+  child.lua['MiniPick.config.window.prompt_prefix'] = '<ы>'
+  child.lua['MiniPick.config.window.prompt_caret'] = '!Ы!'
   start_with_items({ 'a' }, 'Test')
 
   -- Should work with multibyte characters in query
@@ -5304,8 +5310,8 @@ T['Overall view']['works with multicell characters'] = function()
   child.set_size(10, 17)
 
   -- Should correctly truncate prompt and source name
-  child.lua('MiniPick.config.window.prompt_prefix = "👉"')
-  child.lua('MiniPick.config.window.prompt_caret = "👇"')
+  child.lua['MiniPick.config.window.prompt_prefix'] = '👉'
+  child.lua['MiniPick.config.window.prompt_caret'] = '👇'
 
   start_with_items({ 'a' }, '👏Very 👏 wide 👏 source 👏 name 👏')
   local query_arr = { '😈', 'a', '😱', 'b', '🤔', 'ツ' }
@@ -5320,13 +5326,13 @@ T['Overall view']['works with multicell characters'] = function()
 
   -- Should correctly compute full footer
   child.set_size(10, 25)
-  child.lua('MiniPick.config.window.config = { width = 23 }')
+  child.lua['MiniPick.config.window.config'] = { width = 23 }
   start_with_items({ 'a' }, '👏Emoji👏')
   child.expect_screenshot()
 end
 
 T['Overall view']['allows "none" as border'] = function()
-  child.lua([[MiniPick.config.window.config = { border = 'none' }]])
+  child.lua['MiniPick.config.window.config'] = { border = 'none' }
   start_with_items({ 'a' }, 'My name')
   child.expect_screenshot()
 end
@@ -5334,7 +5340,7 @@ end
 T['Overall view']['adjusts dimensions respecting border'] = function()
   child.set_size(10, 20)
   child.o.laststatus, child.o.showtabline, child.o.cmdheight = 0, 0, 0
-  child.lua([[MiniPick.config.window.config = { width = vim.o.columns, height = vim.o.lines }]])
+  child.lua['MiniPick.config.window.config'] = { width = vim.o.columns, height = vim.o.lines }
 
   start_with_items({ 'a' }, 'My name')
   child.expect_screenshot()
@@ -5391,11 +5397,11 @@ T['Overall view']["respects 'winborder' option"] = function()
   validate('rounded')
 
   -- Should prefer explicitly configured value over 'winborder'
-  child.lua('MiniPick.config.window.config = { border = "double" }')
+  child.lua['MiniPick.config.window.config'] = { border = 'double' }
   validate('rounded')
 
   -- Should infer custom border (for visible title/footer) for `winborder=none`
-  child.lua('MiniPick.config.window.config = nil')
+  child.lua['MiniPick.config.window.config'] = nil
   validate('none')
 
   -- Should work with "string array" 'winborder'
@@ -5469,7 +5475,7 @@ T['Overall view']["respects 'guicursor'"] = function()
 end
 
 T['Overall view']['allows very large dimensions'] = function()
-  child.lua('MiniPick.config.window.config = { height = 100, width = 200 }')
+  child.lua['MiniPick.config.window.config'] = { height = 100, width = 200 }
   start_with_items({ 'a' }, 'My name')
   child.expect_screenshot()
 end
@@ -5520,9 +5526,9 @@ T['Main view']['uses dedicated highlight groups'] = function()
     eq({ extmark_data[2], extmark_data[4].hl_group }, { line - 1, hl_group })
   end
 
-  child.lua([[MiniPick.config.source.show = function(buf_id, items, query)
+  child.lua['MiniPick.config.source.show'] = function(buf_id, items, query)
     return MiniPick.default_show(buf_id, items, query, { show_icons = true })
-  end]])
+  end
   start_with_items({ real_file('b.txt'), test_dir, 'marked', 'current' })
   local buf_id = get_picker_state().buffers.main
   type_keys('<C-n>', '<C-n>', '<C-x>', '<C-n>')
@@ -5548,7 +5554,7 @@ end
 
 T['Main view']['works with `content_from_bottom`=true'] = function()
   child.set_size(10, 30)
-  child.lua([[MiniPick.config.options.content_from_bottom = true]])
+  child.lua['MiniPick.config.options.content_from_bottom'] = true
   local items = { 'a', 'b', 'bb', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7' }
 
   local validate = function()
@@ -5689,7 +5695,7 @@ end
 
 T['Main view']['has correct local cwd'] = function()
   local target_win_id = child.api.nvim_get_current_win()
-  child.lua('_G.cwd = ' .. vim.inspect(test_dir_absolute .. '/builtin-tests'))
+  child.lua.cwd = test_dir_absolute .. '/builtin-tests'
   child.fn.chdir(test_dir_absolute)
   child.lua_notify('MiniPick.start({ source = { cwd = _G.cwd } })')
 
@@ -5702,7 +5708,7 @@ T['Info view'] = new_set()
 
 T['Info view']['works'] = function()
   child.set_size(43, 60)
-  child.lua('MiniPick.config.window.config = { height = 43 }')
+  child.lua['MiniPick.config.window.config'] = { height = 43 }
 
   start_with_items({ 'a', 'b', 'bb' }, 'My name')
   mock_picker_cwd(test_dir)
@@ -5712,19 +5718,19 @@ end
 
 T['Info view']['respects custom mappings'] = function()
   child.set_size(43, 60)
-  child.lua([[MiniPick.config.mappings.custom_action = { char = '<C-d>', func = function()  end }]])
-  child.lua([[MiniPick.config.mappings['another 😈ツ action'] = { char = '<C-e>', func = function()  end }]])
+  child.lua([[MiniPick.config.mappings.custom_action = { char = '<C-d>', func = function() end }]])
+  child.lua([[MiniPick.config.mappings['another 😈ツ action'] = { char = '<C-e>', func = function() end }]])
   -- Should prefer custom action key over built-in
   child.lua([[MiniPick.config.mappings.dup_key_action = { char = '<Left>', func = function() end }]])
-  child.lua([[MiniPick.config.mappings.choose = 'a']])
+  child.lua['MiniPick.config.mappings.choose'] = 'a'
   child.lua([[MiniPick.config.mappings.custom_home = { char = '<Home>', func = function() end }]])
   -- Should omit the rest of "Choose" as they are disabled
-  child.lua([[MiniPick.config.mappings.choose_in_split = '']])
-  child.lua([[MiniPick.config.mappings.choose_in_vsplit = '']])
-  child.lua([[MiniPick.config.mappings.choose_in_tabpage = '']])
-  child.lua([[MiniPick.config.mappings.choose_marked = '']])
+  child.lua['MiniPick.config.mappings.choose_in_split'] = ''
+  child.lua['MiniPick.config.mappings.choose_in_vsplit'] = ''
+  child.lua['MiniPick.config.mappings.choose_in_tabpage'] = ''
+  child.lua['MiniPick.config.mappings.choose_marked'] = ''
 
-  child.lua([[MiniPick.config.window.config = { height = 43 }]])
+  child.lua['MiniPick.config.window.config'] = { height = 43 }
 
   start_with_items({ 'a', 'b', 'bb' }, 'My name')
   mock_picker_cwd(test_dir)
@@ -5914,7 +5920,7 @@ T['Preview']['handles `source.preview` setting buffer directly'] = function()
 end
 
 T['Preview']['does explicit redraw several times'] = function()
-  child.lua('_G.small_time = ' .. small_time)
+  child.lua.small_time = small_time
   child.lua_notify([[
     local ns_id = vim.api.nvim_create_namespace('preview')
     local preview = function(buf_id, item)
@@ -5964,9 +5970,8 @@ T['Matching'] = new_set()
 
 local start_with_items_matchlog = function(items)
   child.lua('_G.match_with_log = _G.with_args_log(MiniPick.default_match, "match")')
-  local lua_cmd =
-    string.format('MiniPick.start({ source = { items = %s, match = _G.match_with_log } })', vim.inspect(items))
-  child.lua_notify(lua_cmd)
+  child.lua.items = items
+  child.lua_notify('MiniPick.start({ source = { items = _G.items, match = _G.match_with_log } })')
 end
 
 local validate_last_match_log = function(ref) eq(get_log('match')[child.get_n_log('match')], ref) end
@@ -5996,7 +6001,7 @@ T['Matching']['uses stritems'] = function()
 end
 
 T['Matching']['uses cache'] = function()
-  child.lua('_G.match_n_calls = 0')
+  child.lua.match_n_calls = 0
   local validate_match_calls = function(n_calls_ref, match_inds_ref)
     eq(child.lua_get('_G.match_n_calls'), n_calls_ref)
     eq(get_picker_matches().all_inds, match_inds_ref)
@@ -6389,7 +6394,7 @@ T['Choose'] = new_set()
 T['Choose']['works for split/tab variations'] = function()
   local validate = function(key)
     local global_cwd = child.fn.getcwd(-1, -1)
-    child.lua('_G.source_cwd = ' .. vim.inspect(test_dir_absolute))
+    child.lua.source_cwd = test_dir_absolute
 
     local win_id_init = child.api.nvim_get_current_win()
     child.lua_notify([[MiniPick.start({
@@ -6414,7 +6419,7 @@ T['Choose']['works for split/tab variations'] = function()
     eq(#child.api.nvim_list_bufs(), 1)
 
     -- Cleanup
-    child.lua('_G.target_window = nil')
+    child.lua.target_window = nil
   end
 
   validate('<C-s>')

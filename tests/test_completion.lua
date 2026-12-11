@@ -43,8 +43,8 @@ local mock_completefunc_lsp_tracking = function()
 end
 
 local mock_lsp_items = function(items, client_id)
-  child.lua('_G.input_items = ' .. vim.inspect(items))
-  child.lua('_G.client_id = ' .. (client_id or 1))
+  child.lua.input_items = items
+  child.lua.client_id = client_id or 1
   child.lua([[
     MiniCompletion.config.lsp_completion.process_items = function(_, base)
       local items = vim.deepcopy(_G.input_items)
@@ -398,8 +398,8 @@ end
 T['default_process_items()']['respects `opts.filtersort`'] = function()
   local all_items = child.lua_get('_G.items')
   local validate = function(method, base, ref)
-    child.lua('_G.method = ' .. vim.inspect(method))
-    child.lua('_G.base = ' .. vim.inspect(base))
+    child.lua.method = method
+    child.lua.base = base
     local out = child.lua([[
       local copy_items = vim.deepcopy(_G.items)
       local processed = MiniCompletion.default_process_items(_G.items, _G.base, { filtersort = _G.method })
@@ -438,7 +438,7 @@ T['default_process_items()']['prefers match at start instead of camel case at en
     { kind = 1, label = 'Class' },
     { kind = 1, label = 'MyOtherClass' },
   }
-  child.lua('_G.items = ' .. vim.inspect(items))
+  child.lua.items = items
   local out = child.lua_get('MiniCompletion.default_process_items(_G.items, "Cl", { filtersort = "fuzzy" })')
   eq(out, { items[2], items[1], items[3] })
 end
@@ -703,13 +703,13 @@ T['Autocompletion']['works with `<BS>`'] = function()
 end
 
 T['Autocompletion']['forces new LSP completion in case of `isIncomplete`'] = function()
-  child.lua('_G.lines_at_request = {}')
+  child.lua.lines_at_request = {}
   mock_completefunc_lsp_tracking()
   child.set_size(10, 20)
   child.api.nvim_set_current_buf(child.api.nvim_create_buf(true, false))
 
   -- Mock incomplete completion list which contains only months 1-6
-  child.lua('_G.mock_isincomplete = true')
+  child.lua.mock_isincomplete = true
   type_keys('i', 'J', '<C-Space>')
   -- - Should not contain `July` as it is not in the response
   child.expect_screenshot()
@@ -720,7 +720,7 @@ T['Autocompletion']['forces new LSP completion in case of `isIncomplete`'] = fun
   eq(child.lua_get('_G.lines_at_request'), { 'J' })
 
   -- Should force new request which this time will be complete
-  child.lua('_G.mock_isincomplete = false')
+  child.lua.mock_isincomplete = false
   type_keys('u')
   child.expect_screenshot()
   eq(child.lua_get('_G.n_textdocument_completion'), 2)
@@ -753,21 +753,21 @@ T['Autocompletion']['forces new LSP completion in case of `isIncomplete`'] = fun
 end
 
 T['Autocompletion']['forces new LSP completion for `isIncomplete` even if canceled'] = function()
-  child.lua('_G.lines_at_request = {}')
+  child.lua.lines_at_request = {}
   child.set_size(10, 20)
   child.api.nvim_set_current_buf(child.api.nvim_create_buf(true, false))
 
-  child.lua('_G.mock_request_delay = ' .. small_time)
+  child.lua.mock_request_delay = small_time
 
   -- Mock incomplete completion list which contains only months 1-6
-  child.lua('_G.mock_isincomplete = true')
+  child.lua.mock_isincomplete = true
   type_keys('i', 'J', '<C-Space>')
   sleep(small_time + small_time)
   eq(child.lua_get('_G.lines_at_request'), { 'J' })
 
   -- Should force two requests even though the first one was canceled due to
   -- fast typing
-  child.lua('_G.mock_isincomplete = false')
+  child.lua.mock_isincomplete = false
   type_keys('u', 'l')
   sleep(small_time + small_time)
   child.expect_screenshot()
@@ -775,7 +775,7 @@ T['Autocompletion']['forces new LSP completion for `isIncomplete` even if cancel
 end
 
 T['Autocompletion']['sends proper context in request'] = function()
-  child.lua('MiniCompletion.config.delay.completion = ' .. small_time)
+  child.lua['MiniCompletion.config.delay.completion'] = small_time
   -- Make sure that `CompleteDonePre` event is not triggered after typing `.`
   child.o.iskeyword = '@,48-57,_,192-255,.'
 
@@ -793,7 +793,7 @@ T['Autocompletion']['sends proper context in request'] = function()
   end
 
   -- First request is done after typing non-trigger character
-  child.lua('_G.mock_isincomplete = true')
+  child.lua.mock_isincomplete = true
   type_keys('i', 'J')
   sleep(small_time + small_time)
   validate_latest_request_context({ triggerKind = trigger_kinds.Invoked })
@@ -811,7 +811,7 @@ T['Autocompletion']['sends proper context in request'] = function()
 end
 
 T['Autocompletion']['respects `config.delay.completion`'] = function()
-  child.lua('MiniCompletion.config.delay.completion = ' .. (2 * default_completion_delay))
+  child.lua['MiniCompletion.config.delay.completion'] = 2 * default_completion_delay
 
   type_keys('i', 'J')
   sleep(2 * default_completion_delay - small_time)
@@ -832,7 +832,7 @@ T['Autocompletion']['respects `config.delay.completion`'] = function()
 end
 
 T['Autocompletion']['respects `config.lsp_completion.process_items`'] = function()
-  child.lua('_G.process_items = function(items, base) return { items[2], items[3] } end')
+  child.lua.process_items = function(items, _) return { items[2], items[3] } end
   child.lua('MiniCompletion.config.lsp_completion.process_items = _G.process_items')
 
   type_keys('i', 'J')
@@ -842,7 +842,7 @@ T['Autocompletion']['respects `config.lsp_completion.process_items`'] = function
   child.ensure_normal_mode()
   set_lines({ '' })
   set_cursor(1, 0)
-  child.lua('_G.process_items_2 = function(items, base) return { items[4], items[5] } end')
+  child.lua.process_items_2 = function(items, _) return { items[4], items[5] } end
   child.lua('vim.b.minicompletion_config = { lsp_completion = { process_items = _G.process_items_2 } }')
 
   type_keys('i', 'J')
@@ -873,7 +873,7 @@ end
 
 T['Autocompletion']['respects string `config.fallback_action`'] = function()
   child.set_size(10, 25)
-  child.lua([[MiniCompletion.config.fallback_action = '<C-x><C-l>']])
+  child.lua['MiniCompletion.config.fallback_action'] = '<C-x><C-l>'
 
   set_lines({ 'Line number 1', '' })
   set_cursor(2, 0)
@@ -892,7 +892,7 @@ T['Autocompletion']['respects string `config.fallback_action`'] = function()
 end
 
 T['Autocompletion']['respects function `config.fallback_action`'] = function()
-  child.lua([[MiniCompletion.config.fallback_action = function() _G.inside_fallback = true end]])
+  child.lua['MiniCompletion.config.fallback_action'] = function() _G.inside_fallback = true end
   type_keys('i', 'a')
   sleep(default_completion_delay + small_time)
   eq(child.lua_get('_G.inside_fallback'), true)
@@ -919,7 +919,7 @@ T['Manual completion'] = new_set({
   hooks = {
     pre_case = function()
       -- Virtually disable auto-completion
-      child.lua('MiniCompletion.config.delay.completion = 100000')
+      child.lua['MiniCompletion.config.delay.completion'] = 100000
       -- Create new buffer to set buffer-local `completefunc` or `omnifunc`
       new_buffer()
       -- For details see 'mock-lsp/months.lua'
@@ -943,7 +943,7 @@ T['Manual completion']['works with two-step completion'] = function()
 end
 
 T['Manual completion']['handles request errors'] = function()
-  child.lua('_G.mock_error = { ["textDocument/completion"] = "Error" }')
+  child.lua.mock_error = { ['textDocument/completion'] = 'Error' }
   type_keys('i', 'J', '<C-Space>')
   eq(get_completion(), { 'Jackpot' })
 end
@@ -1103,11 +1103,11 @@ T['Manual completion']['prefers completion range from LSP response'] = function(
 
   -- Should recognize edit range from `itemDefaults` (as in `tailwindcss`)
   type_keys('i', 'months.A')
-  child.lua([[_G.mock_itemdefaults = {
+  child.lua.mock_itemdefaults = {
     editRange = { start = { line = 0, character = 5 }, ['end'] = { line = 0, character = 7 } },
   }
-  _G.mock_filterText = function(name) return 's.' .. name end
-  ]])
+  child.lua.mock_filterText = function(name) return 's.' .. name end
+
   type_keys('<C-space>')
   type_keys('<C-n>', '<C-y>')
   eq(get_lines(), { 'month.April' })
@@ -1193,7 +1193,7 @@ T['Manual completion']['respects `itemDefaults` from LSP response'] = function()
 
   -- Mock with `editRange` as regular `Range`
   local edit_range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 1 } }
-  child.lua('_G.mock_itemdefaults.editRange = ' .. vim.inspect(edit_range))
+  child.lua['mock_itemdefaults.editRange'] = edit_range
 
   set_lines({})
   type_keys('i', '<C-Space>')
@@ -1214,15 +1214,15 @@ T['Manual completion']['respects `itemDefaults` from LSP response'] = function()
     end
   end
   type_keys('<C-e>')
-  child.lua('_G.latest_items = nil')
+  child.lua.latest_items = nil
 
   -- Mock with `editRange` as isnert+replace ranges and partial default data
-  child.lua('_G.mock_itemdefaults.data = nil')
+  child.lua['mock_itemdefaults.data'] = nil
   edit_range = {
     replace = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 1 } },
     insert = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 2 } },
   }
-  child.lua('_G.mock_itemdefaults.editRange = ' .. vim.inspect(edit_range))
+  child.lua['mock_itemdefaults.editRange'] = edit_range
 
   type_keys('<C-Space>')
   items = child.lua_get('_G.latest_items')
@@ -1388,7 +1388,7 @@ end
 
 T['Information window']['has "busy" visualization until receiving resolve response'] = function()
   local request_delay = 3 * small_time
-  child.lua('_G.mock_request_delay = ' .. request_delay)
+  child.lua.mock_request_delay = request_delay
 
   type_keys('i', 'J', '<C-Space>')
   sleep(request_delay + small_time)
@@ -1418,7 +1418,7 @@ T['Information window']['handles no info in candidate'] = function()
 end
 
 T['Information window']['handles request errors'] = function()
-  child.lua('_G.mock_error = { ["completionItem/resolve"] = "Error" }')
+  child.lua.mock_error = { ['completionItem/resolve'] = 'Error' }
   type_keys('i', 'J', '<C-Space>')
   type_keys('<C-n>')
   sleep(default_info_delay + small_time)
@@ -1426,7 +1426,7 @@ T['Information window']['handles request errors'] = function()
 end
 
 T['Information window']['respects `config.delay.info`'] = function()
-  child.lua('MiniCompletion.config.delay.info = ' .. (2 * default_info_delay))
+  child.lua['MiniCompletion.config.delay.info'] = 2 * default_info_delay
   validate_info_win(2 * default_info_delay)
 
   -- Should also use buffer local config
@@ -1438,7 +1438,7 @@ end
 
 T['Information window']['caches info lines for visited candidates'] = function()
   local info_delay = 2 * small_time
-  child.lua('MiniCompletion.config.delay.info = ' .. info_delay)
+  child.lua['MiniCompletion.config.delay.info'] = info_delay
   local validate_n_requests = function(ref) eq(child.lua_get('_G.n_completionitem_resolve'), ref) end
   local validate_win = function(ref_lines, ref_is_border_busy)
     if ref_lines == false then return eq(get_floating_windows(), {}) end
@@ -1512,7 +1512,7 @@ T['Information window']['caches data with multiple servers'] = function()
   child.cmd('luafile tests/mock-lsp/fruits.lua')
 
   local info_delay = 2 * small_time
-  child.lua('MiniCompletion.config.delay.info = ' .. info_delay)
+  child.lua['MiniCompletion.config.delay.info'] = info_delay
   local validate_n_requests = function(ref) eq(child.lua_get('_G.n_completionitem_resolve'), ref) end
 
   local validate_info_content = function(sleep_delay)
@@ -1537,7 +1537,7 @@ end
 
 T['Information window']['handles caching for items with the same basic data'] = function()
   local info_delay = 2 * small_time
-  child.lua('MiniCompletion.config.delay.info = ' .. info_delay)
+  child.lua['MiniCompletion.config.delay.info'] = info_delay
   local validate_n_requests = function(ref) eq(child.lua_get('_G.n_completionitem_resolve'), ref) end
 
   mock_lsp_items({
@@ -1565,11 +1565,11 @@ T['Information window']['works if server does not support `completionItem/resolv
   child.lsp.buf_detach_client(0, child.lua_get('_G.months_lsp_client_id'))
 
   -- Start another LSP server in a way that doesn't support resolve
-  child.lua('_G.mock_no_resolve = true')
+  child.lua.mock_no_resolve = true
   child.cmd('luafile tests/mock-lsp/fruits.lua')
 
   local info_delay = 2 * small_time
-  child.lua('MiniCompletion.config.delay.info = ' .. info_delay)
+  child.lua['MiniCompletion.config.delay.info'] = info_delay
 
   -- Should use data provided at the time of 'textDocument/completion' request
   type_keys('i', '<C-Space>', '<C-n>')
@@ -1603,8 +1603,7 @@ end
 
 T['Information window']['respects `config.window.info`'] = function()
   child.set_size(25, 60)
-  local win_config = { height = 20, width = 40, border = 'single' }
-  child.lua('MiniCompletion.config.window.info = ' .. vim.inspect(win_config))
+  child.lua['MiniCompletion.config.window.info'] = { height = 20, width = 40, border = 'single' }
   validate_info_window_config('D', { 'December' }, {
     height = 20,
     width = 40,
@@ -1635,12 +1634,12 @@ T['Information window']["respects 'winborder' option"] = function()
   validate({ '╭', '─', '╮', '│', '╯', '─', '╰', '│' })
 
   -- Should prefer explicitly configured value over 'winborder'
-  child.lua('MiniCompletion.config.window.info.border = "double"')
+  child.lua['MiniCompletion.config.window.info.border'] = 'double'
   validate({ '╔', '═', '╗', '║', '╝', '═', '╚', '║' })
 
   -- Should work with "string array" 'winborder'
   if child.fn.has('nvim-0.12') == 0 then MiniTest.skip("String array 'winborder' is present on Neovim>=0.12") end
-  child.lua('MiniCompletion.config.window.info.border = nil')
+  child.lua['MiniCompletion.config.window.info.border'] = nil
   child.o.winborder = '+,-,+,|,+,-,+,|'
   validate({ '+', '-', '+', '|', '+', '-', '+', '|' })
 end
@@ -1670,15 +1669,15 @@ T['Information window']["respects 'pumborder' option"] = function()
   -- Should respect no border in both windows
   validate(0, 'none')
 
-  child.lua('MiniCompletion.config.window.info.border = "none"')
+  child.lua['MiniCompletion.config.window.info.border'] = 'none'
   validate(0, 'single')
   validate(0, 'none')
-  child.lua('MiniCompletion.config.window.info.border = nil')
+  child.lua['MiniCompletion.config.window.info.border'] = nil
 
   -- Should work with present scrollbar
   validate(0, 'single', { 'A', '<C-Space>' })
   validate(0, 'none', { 'A', '<C-Space>' })
-  child.lua('MiniCompletion.config.window.info.border = "none"')
+  child.lua['MiniCompletion.config.window.info.border'] = 'none'
   validate(0, 'single', { 'A', '<C-Space>' })
   validate(0, 'none', { 'A', '<C-Space>' })
 end
@@ -1713,7 +1712,7 @@ end
 
 T['Information window']['accounts for border when picking side'] = function()
   child.set_size(10, 40)
-  child.lua([[MiniCompletion.config.window.info.border = 'single']])
+  child.lua['MiniCompletion.config.window.info.border'] = 'single'
 
   set_lines({ 'aaaaaaaaaaaa ' })
   type_keys('A', 'J', '<C-Space>', '<C-n>')
@@ -1723,15 +1722,15 @@ end
 
 T['Information window']['has minimal dimensions for small text'] = function()
   child.set_size(10, 40)
-  child.lua('MiniCompletion.config.window.info.height = 1')
-  child.lua('MiniCompletion.config.window.info.width = 9')
+  child.lua['MiniCompletion.config.window.info.height'] = 1
+  child.lua['MiniCompletion.config.window.info.width'] = 9
   validate_info_window_config('J', { 'January', 'June', 'July' }, { height = 1, width = 9 })
   child.expect_screenshot()
 end
 
 T['Information window']['adjusts window width'] = function()
   child.set_size(10, 27)
-  child.lua([[MiniCompletion.config.window.info = { height = 15, width = 10, border = 'single' }]])
+  child.lua['MiniCompletion.config.window.info'] = { height = 15, width = 10, border = 'single' }
 
   type_keys('i', 'J', '<C-Space>', '<C-n>')
   sleep(default_info_delay + small_time)
@@ -1861,12 +1860,11 @@ T['Information window']['handles outdated scheduled showing'] = function()
 
   type_keys('i')
   local text = 'aa ab ac ad ae af ag ah ai aj ak al am an ao ap aq ar as at au av aw ax ay az'
-  child.lua('_G.text = ' .. vim.inspect(text))
-  child.lua('_G.delay = ' .. small_time)
+  child.lua.text = text
+  child.lua.delay = small_time
+  child.lua['MiniCompletion.config.delay.completion'] = small_time
+  child.lua['MiniCompletion.config.delay.info'] = 0
   child.lua([[
-    MiniCompletion.config.delay.completion = _G.delay
-    MiniCompletion.config.delay.info = 0
-
     local n_char = 0
     local function type_text()
       n_char = n_char + 1
@@ -1891,7 +1889,7 @@ T['Information window']['handles deleting all buffers'] = function()
     local helper_buf_id = validate_helper_buf('item-info')
 
     -- Should highlight with attached markdown tree-sitter parser
-    child.lua('_G.helper_buf_id = ' .. helper_buf_id)
+    child.lua.helper_buf_id = helper_buf_id
     eq(child.lua_get('vim.treesitter.get_parser(_G.helper_buf_id, "markdown") ~= nil', { helper_buf_id }), true)
 
     child.ensure_normal_mode()
@@ -1966,14 +1964,14 @@ T['Signature help']['works'] = function()
 end
 
 T['Signature help']['handles request errors'] = function()
-  child.lua('_G.mock_error = { ["textDocument/signatureHelp"] = "Error" }')
+  child.lua.mock_error = { ['textDocument/signatureHelp'] = 'Error' }
   type_keys('i', 'abc(')
   sleep(default_signature_delay + small_time)
   eq(get_floating_windows(), {})
 end
 
 T['Signature help']['respects `config.delay.signature`'] = function()
-  child.lua('MiniCompletion.config.delay.signature = ' .. (2 * default_signature_delay))
+  child.lua['MiniCompletion.config.delay.signature'] = 2 * default_signature_delay
   validate_signature_win(2 * default_signature_delay)
 
   -- Should also use buffer local config
@@ -2049,8 +2047,7 @@ end
 
 T['Signature help']['respects `config.window.signature`'] = function()
   local keys = { 'l', 'o', 'n', 'g', '(' }
-  local win_config = { height = 15, width = 40, border = 'single' }
-  child.lua('MiniCompletion.config.window.signature = ' .. vim.inspect(win_config))
+  child.lua['MiniCompletion.config.window.signature'] = { height = 15, width = 40, border = 'single' }
   validate_signature_window_config(keys, {
     height = 15,
     width = 40,
@@ -2081,12 +2078,12 @@ T['Signature help']["respects 'winborder' option"] = function()
   validate({ '╭', '─', '╮', '│', '╯', '─', '╰', '│' })
 
   -- Should prefer explicitly configured value over 'winborder'
-  child.lua('MiniCompletion.config.window.signature.border = "double"')
+  child.lua['MiniCompletion.config.window.signature.border'] = 'double'
   validate({ '╔', '═', '╗', '║', '╝', '═', '╚', '║' })
 
   -- Should work with "string array" 'winborder'
   if child.fn.has('nvim-0.12') == 0 then MiniTest.skip("String array 'winborder' is present on Neovim>=0.12") end
-  child.lua('MiniCompletion.config.window.signature.border = nil')
+  child.lua['MiniCompletion.config.window.signature.border'] = nil
   child.o.winborder = '+,-,+,|,+,-,+,|'
   validate({ '+', '-', '+', '|', '+', '-', '+', '|' })
 end
@@ -2115,7 +2112,7 @@ end
 
 T['Signature help']['accounts for border when picking side'] = function()
   child.set_size(10, 40)
-  child.lua([[MiniCompletion.config.window.signature.border = 'single']])
+  child.lua['MiniCompletion.config.window.signature.border'] = 'single'
 
   type_keys('o<CR>', 'abc(')
   sleep(default_signature_delay + small_time)
@@ -2125,15 +2122,15 @@ end
 T['Signature help']['has minimal dimensions for small text'] = function()
   child.set_size(7, 30)
   local keys = { 'a', 'b', 'c', '(' }
-  child.lua('MiniCompletion.config.window.signature.height = 1')
-  child.lua('MiniCompletion.config.window.signature.width = 19')
+  child.lua['MiniCompletion.config.window.signature.height'] = 1
+  child.lua['MiniCompletion.config.window.signature.width'] = 19
   validate_signature_window_config(keys, { height = 1, width = 19 })
   child.expect_screenshot()
 end
 
 T['Signature help']['adjusts window height'] = function()
   child.set_size(10, 25)
-  child.lua([[MiniCompletion.config.window.signature = { height = 15, width = 10, border = 'single' }]])
+  child.lua['MiniCompletion.config.window.signature'] = { height = 15, width = 10, border = 'single' }
 
   type_keys('i', 'long(')
   sleep(default_signature_delay + small_time)
@@ -2257,7 +2254,7 @@ T['Scroll'] = new_set({
 })
 
 T['Scroll']['can be done in info window'] = function()
-  child.lua('MiniCompletion.config.window.info.height = 4')
+  child.lua['MiniCompletion.config.window.info.height'] = 4
 
   type_keys('i', 'F', '<C-Space>')
   type_keys('<C-n>')
@@ -2281,8 +2278,8 @@ end
 
 T['Scroll']['can be done in signature window'] = function()
   child.o.smoothscroll = true
-  child.lua('MiniCompletion.config.window.signature.height = 4')
-  child.lua('MiniCompletion.config.window.signature.width = 4')
+  child.lua['MiniCompletion.config.window.signature.height'] = 4
+  child.lua['MiniCompletion.config.window.signature.width'] = 4
 
   type_keys('i', 'scroll(')
   sleep(default_signature_delay + small_time)
@@ -2301,9 +2298,9 @@ end
 
 T['Scroll']['can be done in both windows'] = function()
   child.o.smoothscroll = true
-  child.lua('MiniCompletion.config.window.info.height = 4')
-  child.lua('MiniCompletion.config.window.signature.height = 4')
-  child.lua('MiniCompletion.config.window.signature.width = 4')
+  child.lua['MiniCompletion.config.window.info.height'] = 4
+  child.lua['MiniCompletion.config.window.signature.height'] = 4
+  child.lua['MiniCompletion.config.window.signature.width'] = 4
 
   type_keys('i', 'scroll(')
   sleep(default_signature_delay + small_time)
@@ -2579,7 +2576,7 @@ end
 
 T['Snippets']["can fall back if no 'mini.snippets' is enabled"] = function()
   -- "Unsetup" 'mini.snippets'
-  child.lua('_G.MiniSnippets = nil')
+  child.lua.MiniSnippets = nil
 
   mock_lsp_snippets({ 'Single line $1 snippet', 'Multi\nline $1\\tnsnippet' })
 
@@ -2734,7 +2731,7 @@ T['Snippets']['prefer snippet from resolved item'] = function()
   validate({ 'Resolved  May' })
 
   -- Should handle error in 'completionItem/resolve' response
-  child.lua('_G.mock_error = { ["completionItem/resolve"] = "Error" }')
+  child.lua.mock_error = { ['completionItem/resolve'] = 'Error' }
   validate({ 'May  snippet' })
 end
 

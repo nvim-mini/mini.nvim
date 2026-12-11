@@ -15,14 +15,14 @@ local type_keys = function(...) return child.type_keys(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 
 local set_config_steps = function(tbl)
-  for key, value in pairs(tbl) do
-    child.lua('MiniAlign.config.steps.' .. key .. ' = ' .. value)
+  for key, strvalue in pairs(tbl) do
+    child.lua('MiniAlign.config.steps.' .. key .. ' = ' .. strvalue)
   end
 end
 
 local set_config_opts = function(tbl)
   for key, value in pairs(tbl) do
-    child.lua('MiniAlign.config.options.' .. key .. ' = ' .. vim.inspect(value))
+    child.lua['MiniAlign.config.options.' .. key] = value
   end
 end
 
@@ -187,8 +187,8 @@ end
 
 T['align_strings()']['respects `opts` argument'] = function()
   -- Should take default values from `MiniAlign.config.options`
-  child.lua([[MiniAlign.config.options.test = 'xxx']])
-  child.lua([[ MiniAlign.config.steps.pre_split = {
+  child.lua['MiniAlign.config.options.test'] = 'xxx'
+  child.lua([[MiniAlign.config.steps.pre_split = {
     MiniAlign.new_step('test', function(strings, opts) strings[1] = opts.test end)
   }]])
   eq(child.lua_get([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, { split_pattern = '=' }, {})]]), { 'xxx', 'aa=b' })
@@ -1034,7 +1034,7 @@ end
 T['gen_step']['filter()']['allows usage of global objects'] = function()
   set_config_steps({ pre_justify = [[{ MiniAlign.gen_step.filter('row ~= first_row') }]] })
   set_config_opts({ split_pattern = '=' })
-  child.lua('_G.first_row = 1')
+  child.lua.first_row = 1
   validate_align_strings({ 'a=b=c', 'aa=bb=cc', 'aaa=bbb=ccc' }, {}, { 'a=b=c', 'aa =bb =cc', 'aaa=bbb=ccc' })
 end
 
@@ -1371,7 +1371,7 @@ T['Align']['has guard against infinite loop'] = function()
 end
 
 T['Align']['does not stop on error during modifier execution'] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function() error('Bad modifier') end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function() error('Bad modifier') end
 
   set_lines({ 'a_b', 'aa_b' })
   set_cursor(1, 0)
@@ -1385,7 +1385,7 @@ T['Align']['does not stop on error during modifier execution'] = function()
 end
 
 T['Align']["makes buffer 'modified' only when needed"] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function() error('Bad modifier') end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function() error('Bad modifier') end
 
   local validate = function(init_keys, key, ref_lines, ref_modified)
     set_lines({ 'a_b', 'aa_b' })
@@ -1408,7 +1408,7 @@ T['Align']["makes buffer 'modified' only when needed"] = function()
 end
 
 T['Align']['validates steps after each modifier'] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function(steps) steps.pre_split = 1 end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function(steps) steps.pre_split = 1 end
   set_lines({ 'a_b', 'aa_b' })
   set_cursor(1, 0)
   type_keys('Vj', 'ga')
@@ -1538,7 +1538,7 @@ T['Align']['respects `vim.{g,b}.minialign_disable`'] = new_set({
 T['Align']['respects `config.silent`'] = function()
   child.set_size(12, 20)
   child.tweak_visual_guicursor()
-  child.lua('MiniAlign.config.silent = true')
+  child.lua['MiniAlign.config.silent'] = true
 
   -- Should not prompt message after idle second
   set_lines({ 'a_b', 'aa_b' })
@@ -1611,7 +1611,9 @@ T['Align with preview']['correctly shows all steps in status'] = function()
   child.set_size(12, 30)
   child.o.cmdheight = 5
 
-  child.lua('_G.dummy_step = function(name) return MiniAlign.new_step(name, function() end) end')
+  child.lua.dummy_step = function(name)
+    return MiniAlign.new_step(name, function() end)
+  end
   set_config_steps({ pre_split = [[{ _G.dummy_step('sss1'), _G.dummy_step('sss2') }]] })
   set_config_steps({ pre_justify = [[{ _G.dummy_step('jjj1'), _G.dummy_step('jjj2') }]] })
   set_config_steps({ pre_merge = [[{ _G.dummy_step('mmm1'), _G.dummy_step('mmm2') }]] })
@@ -1674,7 +1676,7 @@ T['Align with preview']['stops preview after `<Esc>` and `<C-c>`'] = function()
 end
 
 T['Align with preview']['results in modified buffer only when needed'] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function() error('Bad modifier') end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function() error('Bad modifier') end
 
   set_lines({ 'a_b', 'aa_b' })
   child.bo.modified = false
@@ -1753,7 +1755,7 @@ T['Align with preview']['respects `vim.{g,b}.minialign_disable`'] = new_set({
 T['Align with preview']['respects `config.silent`'] = function()
   child.tweak_visual_guicursor()
   child.set_size(12, 20)
-  child.lua('MiniAlign.config.silent = true')
+  child.lua['MiniAlign.config.silent'] = true
 
   set_lines({ 'a_b_c', 'aaa_bbb_ccc' })
   set_cursor(1, 0)
@@ -2038,7 +2040,9 @@ T['Modifiers']['<BS>']['does nothing if no pre-steps'] = function()
 end
 
 T['Modifiers']['<BS>']['prompts to choose if ambiguous'] = function()
-  child.lua('_G.dummy_step = function(name) return MiniAlign.new_step(name, function() end) end')
+  child.lua.dummy_step = function(name)
+    return MiniAlign.new_step(name, function() end)
+  end
   set_config_steps({ pre_split = [[{ _G.dummy_step('sss') }]] })
   set_config_steps({ pre_justify = [[{ _G.dummy_step('jjj') }]] })
   set_config_steps({ pre_merge = [[{ _G.dummy_step('mmm') }]] })

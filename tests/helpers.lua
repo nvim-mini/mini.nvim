@@ -160,6 +160,47 @@ Helpers.new_child_neovim = function()
     return { child.o.lines, child.o.columns }
   end
 
+  local ensure_running = function()
+    if not child.is_running() then error('Child process is not running. Did you call `child.start()`?') end
+  end
+
+  -- Make `child.lua` also serve as a "redirection table":
+  -- - `child.lua('...')` executes code.
+  -- - `child.lua.xxx` and `child.lua['MiniXxx.config']` returns value.
+  -- - `child.lua.xxx = yyy` and `child.lua['MiniXxx.config'] = yyy` set value.
+  local lua_mt = {}
+  lua_mt.__index = function(_, key)
+    ensure_running()
+
+    prevent_hanging('lua')
+    local value_type = child.api.nvim_exec_lua(('return type(%s)'):format(key), {})
+
+    -- TODO: make this work with functions as part of the table
+    if value_type == 'function' then
+      return function(...)
+        prevent_hanging('lua')
+        return child.api.nvim_exec_lua(('return %s(...)'):format(key), { ... })
+      end
+    end
+
+    prevent_hanging('lua')
+    return child.api.nvim_exec_lua(('return %s'):format(key), {})
+  end
+  lua_mt.__newindex = function(_, key, value)
+    ensure_running()
+
+    prevent_hanging('lua')
+    if type(value) == 'function' then
+      -- TODO: make this work with functions as part of the table
+      child.api.nvim_exec_lua(key .. ' = loadstring(...)', { string.dump(value) })
+    else
+      child.api.nvim_exec_lua(key .. ' = ...', { value })
+    end
+  end
+  local lua_func = child.lua
+  lua_mt.__call = function(_, ...) return lua_func(...) end
+  child.lua = setmetatable({}, lua_mt)
+
   --- Assert visual marks
   ---
   --- Useful to validate visual selection

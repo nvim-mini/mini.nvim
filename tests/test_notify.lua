@@ -168,7 +168,7 @@ T['make_notify()']['works'] = function()
   mock_gettimeofday()
 
   local test_duration = 5 * small_time
-  child.lua('_G.dur = ' .. test_duration)
+  child.lua.dur = test_duration
   child.lua([[
     local level_opts = {
       ERROR = { duration = 6 * _G.dur },
@@ -272,7 +272,7 @@ T['make_notify()']['validates arguments'] = function()
 end
 
 T['make_notify()']['has output working in fast event'] = function()
-  child.lua('_G.dur = ' .. small_time)
+  child.lua.dur = small_time
   child.lua([[
     vim.notify = MiniNotify.make_notify()
     local timer = vim.uv.new_timer()
@@ -559,7 +559,7 @@ end
 
 T['refresh()']['can be used inside fast event'] = function()
   add('Hello')
-  child.lua('_G.dur = ' .. small_time)
+  child.lua.dur = small_time
   child.lua([[
     local timer = vim.uv.new_timer()
     timer:start(_G.dur, 0, function() MiniNotify.refresh() end)
@@ -703,7 +703,7 @@ T['show_history()']['respects `content.format`'] = function()
   mock_gettimeofday()
 
   add('Hello')
-  child.lua([[MiniNotify.config.content.format = function() return 'New message' end]])
+  child.lua['MiniNotify.config.content.format'] = function() return 'New message' end
   show_history()
   child.expect_screenshot()
 end
@@ -831,16 +831,16 @@ T['Window']['uses proper buffer filetype and name'] = function()
 end
 
 T['Window']['respects `content.format`'] = function()
-  child.lua('MiniNotify.config.content.format = function(notif) return notif.msg end')
+  child.lua['MiniNotify.config.content.format'] = function(notif) return notif.msg end
   add('Hello')
   child.expect_screenshot()
 end
 
 T['Window']['respects `content.sort`'] = function()
-  child.lua([[MiniNotify.config.content.sort = function(notif_arr)
+  child.lua['MiniNotify.config.content.sort'] = function(notif_arr)
     table.sort(notif_arr, function(a, b) return a.ts_update > b.ts_update end)
     return notif_arr
-  end]])
+  end
   add('Hello')
   add('World')
   child.expect_screenshot()
@@ -848,24 +848,21 @@ end
 
 T['Window']['respects `window.config`'] = function()
   -- As table
-  child.lua([[MiniNotify.config.window.config = { border = 'none', zindex = 100, width = 30, height = 1 }]])
+  child.lua['MiniNotify.config.window.config'] = { border = 'none', zindex = 100, width = 30, height = 1 }
   add('Hello')
   add('World')
   child.expect_screenshot()
 
   -- As callable
-  child.lua([[MiniNotify.config.window.config = function(buf_id)
-    _G.buffer_filetype = vim.bo[buf_id].filetype
+  child.lua['MiniNotify.config.window.config'] = function(buf_id)
     return { border = 'double', width = 25, height = 5, title = 'Custom title to check truncation' }
-  end]])
+  end
   refresh()
   child.expect_screenshot()
 
   -- Should properly truncate title
-  child.lua([[
-    local title = 'abcdefgijklmnopqrstuvwxyzabcdefgijklmnopqrstuvwxyz😈ツ'
-    MiniNotify.config.window.config = { width = vim.o.columns, title = title }
-  ]])
+  local title = 'abcdefgijklmnopqrstuvwxyzabcdefgijklmnopqrstuvwxyz😈ツ'
+  child.lua['MiniNotify.config.window.config'] = { width = vim.o.columns, title = title }
   refresh()
   child.expect_screenshot()
 end
@@ -883,29 +880,29 @@ T['Window']["respects 'winborder' option"] = function()
   validate('rounded')
 
   -- Should prefer explicitly configured value over 'winborder'
-  child.lua('MiniNotify.config.window.config.border = "double"')
+  child.lua['MiniNotify.config.window.config.border'] = 'double'
   validate('rounded')
 
   -- Should work with "string array" 'winborder'
   if child.fn.has('nvim-0.12') == 0 then MiniTest.skip("String array 'winborder' is present on Neovim>=0.12") end
-  child.lua('MiniNotify.config.window.config.border = nil')
+  child.lua['MiniNotify.config.window.config.border'] = nil
   validate('+,-,+,|,+,-,+,|')
 end
 
 T['Window']['respects `window.max_width_share`'] = function()
-  child.lua('MiniNotify.config.window.max_width_share = 0.75')
+  child.lua['MiniNotify.config.window.max_width_share'] = 0.75
   add('A very-very-very-very-very long notification')
   child.expect_screenshot()
-  child.lua('MiniNotify.config.window.max_width_share = 1')
+  child.lua['MiniNotify.config.window.max_width_share'] = 1
   refresh()
   child.expect_screenshot()
 
   -- Handles out of range values
-  child.lua('MiniNotify.config.window.max_width_share = 10')
+  child.lua['MiniNotify.config.window.max_width_share'] = 10
   refresh()
   child.expect_screenshot()
 
-  child.lua('MiniNotify.config.window.max_width_share = 0')
+  child.lua['MiniNotify.config.window.max_width_share'] = 0
   refresh()
   child.expect_screenshot()
 end
@@ -920,14 +917,14 @@ T['Window']['respects `window.winblend`'] = function()
   validate_winblend(child.lua_get('MiniNotify.config.window.winblend'))
   clear()
 
-  child.lua('MiniNotify.config.window.winblend = 50')
+  child.lua['MiniNotify.config.window.winblend'] = 50
   add('Hello')
   validate_winblend(50)
 end
 
 T['Window']['respects tabline/statusline/cmdline'] = function()
   child.set_size(7, 20)
-  child.lua('MiniNotify.config.content.format = function(notif) return notif.msg end')
+  child.lua['MiniNotify.config.content.format'] = function(notif) return notif.msg end
   for i = 1, 7 do
     add('#' .. i)
   end
@@ -957,7 +954,7 @@ T['Window']['respects tabline/statusline/cmdline'] = function()
 
   -- Both with and without border
   validate_ui_lines()
-  child.lua([[MiniNotify.config.window.config = { border = 'none' }]])
+  child.lua['MiniNotify.config.window.config'] = { border = 'none' }
   validate_ui_lines()
 
   -- Command line
@@ -997,9 +994,9 @@ T['Window']['fully updates on vim resize'] = function()
 
   -- With callable window config
   child.set_size(15, 50)
-  child.lua([[MiniNotify.config.window.config = function()
+  child.lua['MiniNotify.config.window.config'] = function()
     return { row = math.floor(0.2 * vim.o.lines), col = math.floor(0.8 * vim.o.columns) }
-  end]])
+  end
   add('A very long notification')
   child.expect_screenshot()
   child.o.lines, child.o.columns = 10, 25
@@ -1031,7 +1028,7 @@ end
 
 T['Window']['handles width computation for empty lines inside notification buffer'] = function()
   child.set_size(7, 20)
-  child.lua('MiniNotify.config.content.format = function(notif) return notif.msg end')
+  child.lua['MiniNotify.config.content.format'] = function(notif) return notif.msg end
 
   add('')
   add('')
@@ -1073,7 +1070,7 @@ T['LSP progress'] = new_set({
     pre_case = function()
       child.set_size(7, 50)
       mock_gettimeofday()
-      child.lua('MiniNotify.config.window.config = { width = 45, height = 1 }')
+      child.lua['MiniNotify.config.window.config'] = { width = 45, height = 1 }
 
       -- Mock LSP just to have its client id
       child.cmd('luafile tests/mock-lsp/fruits.lua')
@@ -1154,17 +1151,17 @@ T['LSP progress']['respects `lsp_progress.enable`'] = function()
   local ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua_get('_G.fruits_lsp_client_id') }
   local result = { token = 'test', value = { kind = 'begin', title = 'Testing', message = '0/1', percentage = 0 } }
 
-  child.lua('MiniNotify.config.lsp_progress.enable = false')
+  child.lua['MiniNotify.config.lsp_progress.enable'] = false
   call_handler(result, ctx)
   eq(is_notif_window_shown(), false)
 
-  child.lua('MiniNotify.config.lsp_progress.enable = true')
+  child.lua['MiniNotify.config.lsp_progress.enable'] = true
   call_handler(result, ctx)
   eq(is_notif_window_shown(), true)
 end
 
 T['LSP progress']['respects `lsp_progress.level`'] = function()
-  child.lua('MiniNotify.config.lsp_progress.level = "ERROR"')
+  child.lua['MiniNotify.config.lsp_progress.level'] = 'ERROR'
   local ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua_get('_G.fruits_lsp_client_id') }
   local result = { token = 'test', value = { kind = 'begin', title = 'Testing', message = '0/1', percentage = 0 } }
 
@@ -1181,7 +1178,7 @@ T['LSP progress']['respects `lsp_progress.duration_last`'] = function()
   call_handler(result, ctx)
 
   local new_duration_last = 6 * small_time
-  child.lua('MiniNotify.config.lsp_progress.duration_last = ' .. new_duration_last)
+  child.lua['MiniNotify.config.lsp_progress.duration_last'] = new_duration_last
   result.value.kind, result.value.message, result.value.percentage = 'end', 'done', nil
   call_handler(result, ctx)
   sleep(new_duration_last - 2 * small_time)

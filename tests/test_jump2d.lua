@@ -379,7 +379,7 @@ T['start()']['shows reminder after one idle second'] = function()
   -- Helps create hit-enter-prompt
   child.set_size(5, 60)
 
-  child.lua([[MiniJump2d.config.labels = 'jk']])
+  child.lua['MiniJump2d.config.labels'] = 'jk'
 
   start()
   sleep(reminder_delay + small_time)
@@ -483,7 +483,7 @@ T['start()']['traverses floating windows at the end'] = function()
 end
 
 T['start()']['overrides `config` from `opts` argument'] = function()
-  child.lua([[MiniJump2d.config.labels = 'jk']])
+  child.lua['MiniJump2d.config.labels'] = 'jk'
   start({ allowed_lines = { blank = false } })
   child.expect_screenshot()
 end
@@ -562,7 +562,7 @@ T['start()']['respects `view.dim`'] = function()
   child.lua('MiniJump2d.stop()')
 
   -- In global config
-  child.lua('MiniJump2d.config.view.dim = true')
+  child.lua['MiniJump2d.config.view.dim'] = true
   start({ labels = 'jk' })
   type_keys('j', 'j')
   child.expect_screenshot()
@@ -583,7 +583,7 @@ T['start()']['respects `view.n_steps_ahead`'] = function()
   eq(get_cursor(), { 1, 3 })
 
   -- In global config
-  child.lua('MiniJump2d.config.view.n_steps_ahead = 2')
+  child.lua['MiniJump2d.config.view.n_steps_ahead'] = 2
   start({ labels = 'jk' })
   child.expect_screenshot()
 
@@ -601,7 +601,7 @@ T['start()']['handles very big `view.n_steps_ahead`'] = function()
 end
 
 T['start()']['handles overlapping multi-step labels'] = function()
-  child.lua([[MiniJump2d.config.spotter = MiniJump2d.gen_spotter.pattern('.')]])
+  child.lua('MiniJump2d.config.spotter = MiniJump2d.gen_spotter.pattern(".")')
   start({ labels = 'jk', view = { n_steps_ahead = 2 } })
   child.expect_screenshot()
 
@@ -741,7 +741,8 @@ T['start()']['ignores not focusable windows'] = function()
 end
 
 T['start()']['respects `hooks`'] = function()
-  child.lua('_G.n_before_start = 0; _G.n_after_jump = 0')
+  child.lua.n_before_start = 0
+  child.lua.n_after_jump = 0
 
   child.lua([[MiniJump2d.start({
       hooks = {
@@ -764,13 +765,14 @@ T['start()']['respects `hooks`'] = function()
 end
 
 T['start()']['allows `hook.before_start` to modify spotter'] = function()
-  child.lua('_G.opts = { spotter = function() return { 1 } end }')
-  child.lua([[_G.opts.hooks = {
+  child.lua([[
+    _G.opts = { spotter = function() return { 1 } end }
+    _G.opts.hooks = {
       before_start = function()
         _G.opts.spotter = function() return { 2 } end
       end
-    }]])
-
+    }
+  ]])
   set_lines({ 'xxxx', 'xxxx' })
   child.lua('MiniJump2d.start(_G.opts)')
   child.expect_screenshot()
@@ -784,7 +786,7 @@ T['start()']['does not call `hook.after_jump` on jump cancel'] = new_set({
   },
 }, {
   test = function(cancel_action)
-    child.lua('_G.n_after_jump = 0')
+    child.lua.n_after_jump = 0
 
     child.lua([[
       MiniJump2d.start({
@@ -904,7 +906,7 @@ T['start()']['respects `vim.{g,b}.minijump2d_disable`'] = new_set({
 })
 
 T['start()']['respects `config.silent`'] = function()
-  child.lua('MiniJump2d.config.silent = true')
+  child.lua['MiniJump2d.config.silent'] = true
   child.set_size(10, 20)
 
   start()
@@ -1088,7 +1090,7 @@ T['gen_spotter']['union()']['works'] = function()
   ]])
 
   set_lines({ 'xxx x_x x_x xxx' })
-  child.lua('MiniJump2d.start({spotter = _G.union_spotter})')
+  child.lua('MiniJump2d.start({ spotter = _G.union_spotter })')
   child.expect_screenshot()
 end
 

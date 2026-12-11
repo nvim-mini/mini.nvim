@@ -3947,7 +3947,7 @@ local make_iterator = function(init_state)
     _G.iterator.start_edge = 0
     _G.iterator.end_edge = 6
   ]])
-  child.lua('_G.iterator.state = ' .. tostring(init_state))
+  child.lua['iterator.state'] = init_state
 end
 
 local advance = function(direction, opts)
@@ -4005,7 +4005,7 @@ T['advance()']['handles `nil` states'] = function()
 
   -- `state = nil`
   make_iterator(3)
-  child.lua('_G.iterator.state = nil')
+  child.lua['iterator.state'] = nil
 
   eq(advance('forward'), -1)
   eq(advance('backward'), -2)
@@ -4014,7 +4014,7 @@ T['advance()']['handles `nil` states'] = function()
 
   -- `start_edge = nil`
   make_iterator(3)
-  child.lua('_G.iterator.start_edge = nil')
+  child.lua['iterator.start_edge'] = nil
 
   eq(advance('forward'), 4)
   eq(advance('backward'), 2)
@@ -4023,7 +4023,7 @@ T['advance()']['handles `nil` states'] = function()
 
   -- `end_edge = nil`
   make_iterator(3)
-  child.lua('_G.iterator.end_edge = nil')
+  child.lua['iterator.end_edge'] = nil
 
   eq(advance('forward'), 4)
   eq(advance('backward'), 2)

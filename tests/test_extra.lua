@@ -129,7 +129,7 @@ local validate_git_repo_check = function(target_dir)
   eq(child.lua_get('_G.systemlist_args'), { { 'git', '-C', target_dir, 'rev-parse', '--show-toplevel' } })
 end
 
-local clear_git_repo_check = function() child.lua('_G.systemlist_args = nil') end
+local clear_git_repo_check = function() child.lua.systemlist_args = nil end
 
 local mock_spawn = function()
   local mock_file = join_path(test_dir, 'mocks', 'spawn.lua')
@@ -137,13 +137,9 @@ local mock_spawn = function()
   child.lua(lua_cmd)
 end
 
-local mock_stdout_feed = function(feed) child.lua('_G.stdout_data_feed = ' .. vim.inspect(feed)) end
-
-local mock_stderr_feed = function(feed) child.lua('_G.stderr_data_feed = ' .. vim.inspect(feed)) end
-
 local mock_cli_return = function(lines)
-  mock_stdout_feed({ table.concat(lines, '\n') })
-  mock_stderr_feed({})
+  child.lua.stdout_data_feed = { table.concat(lines, '\n') }
+  child.lua.stderr_data_feed = {}
 end
 
 -- Mock consistent paths for more robust screenshot testing
@@ -1533,7 +1529,7 @@ T['pickers']['git_branches()']['works'] = function()
   clear_log('process')
 
   -- Should have proper preview
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   local log_lines = { '0123456 Commit message.', 'aaaaaaa Another commit message.' }
   mock_cli_return(log_lines)
   type_keys('<Tab>')
@@ -1552,7 +1548,7 @@ T['pickers']['git_branches()']['works'] = function()
   validate_log('process', ref_log)
 
   -- Should properly choose by showing history in the new scratch buffer
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   mock_cli_return(log_lines)
   type_keys('<CR>')
 
@@ -1694,7 +1690,7 @@ T['pickers']['git_commits()']['works'] = function()
   clear_log('process')
 
   -- Should have proper preview (should try to load tree-sitter first)
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   local show_commit_lines = child.fn.readfile(join_path('mocks', 'git-commit'))
   mock_cli_return(show_commit_lines)
   type_keys('<C-p>', '<Tab>')
@@ -1714,7 +1710,7 @@ T['pickers']['git_commits()']['works'] = function()
   validate_log('process', ref_log)
 
   -- Should properly choose by showing commit in the new scratch buffer
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   mock_cli_return(show_commit_lines)
   type_keys('<CR>')
 
@@ -2199,7 +2195,7 @@ T['pickers']['hipatterns()'] = new_set()
 local pick_hipatterns = forward_lua_notify('MiniExtra.pickers.hipatterns')
 
 local setup_hipatterns = function()
-  child.lua('_G.delay = ' .. (2 * small_time))
+  child.lua.delay = 2 * small_time
   child.lua([[require('mini.hipatterns').setup({
     highlighters = {
       minmax = { pattern = { 'min', 'max' }, group = 'Error' },
@@ -2337,7 +2333,7 @@ T['pickers']['history()'] = new_set({
       child.cmd('set history=100')
 
       -- Command-line history
-      child.lua('_G.n = 0')
+      child.lua.n = 0
       type_keys(':lua _G.n = _G.n + 1<CR>')
       type_keys(':lua _G.n = _G.n + 2<CR>')
 
@@ -3143,7 +3139,8 @@ T['pickers']['lsp()']['works for `workspace_symbol_live`'] = function()
     eq(child.lua_get('_G.lsp_requests'), ref_requests)
     eq(child.lua_get('_G.params'), query ~= nil and { query = query } or vim.NIL)
 
-    child.lua('_G.lsp_requests, _G.params = {}, nil')
+    child.lua('_G.lsp_requests = {}')
+    child.lua('_G.params = nil')
   end
 
   -- Should not do any request on start
@@ -4026,7 +4023,7 @@ T['pickers']['visit_paths()']['respects `local_opts.recency_weight`'] = function
 end
 
 T['pickers']['visit_paths()']['respects `local_opts.sort`'] = function()
-  child.lua([[_G.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end]])
+  child.lua.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end
   child.lua_notify([[MiniExtra.pickers.visit_paths({ sort = _G.sort })]])
   eq(get_picker_items(), { 'aaa' })
 end
@@ -4098,7 +4095,7 @@ T['pickers']['visit_labels()']['respects `local_opts.cwd`'] = function()
 end
 
 T['pickers']['visit_labels()']['respects `local_opts.filter`'] = function()
-  child.lua([[_G.filter = function(path_data) return string.find(path_data.path, 'xx') ~= nil end]])
+  child.lua.filter = function(path_data) return string.find(path_data.path, 'xx') ~= nil end
   child.lua_notify('MiniExtra.pickers.visit_labels({ filter = _G.filter })')
   eq(get_picker_items(), { 'uuu', 'xxx' })
 end
@@ -4110,7 +4107,7 @@ end
 
 T['pickers']['visit_labels()']['respects `local_opts.sort`'] = function()
   child.set_size(15, 60)
-  child.lua([[_G.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end]])
+  child.lua.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end
   child.lua_notify([[MiniExtra.pickers.visit_labels({ sort = _G.sort })]])
   eq(get_picker_items(), { 'xxx', 'uuu', 'yyy' })
 

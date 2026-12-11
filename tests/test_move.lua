@@ -622,7 +622,7 @@ T['move_selection()']['respects `opts.reindent_linewise`'] = function()
   move('up')
   validate_state({ 'XX', '\taa' }, { { 1, 1 }, { 1, 1 } })
 
-  child.lua('MiniMove.config.options.reindent_linewise = false')
+  child.lua['MiniMove.config.options.reindent_linewise'] = false
   move('down')
   validate_state({ '\taa', 'XX' }, { { 2, 1 }, { 2, 1 } })
 end
@@ -1080,7 +1080,7 @@ T['move_line()']['respects `opts.reindent_linewise`'] = function()
   move_line('up')
   validate_line_state({ 'XX', '\taa' }, { 1, 1 })
 
-  child.lua('MiniMove.config.options.reindent_linewise = false')
+  child.lua['MiniMove.config.options.reindent_linewise'] = false
   move_line('down')
   validate_line_state({ '\taa', 'XX' }, { 2, 1 })
 end

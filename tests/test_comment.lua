@@ -273,7 +273,7 @@ T['toggle_lines()']['matches comment parts strictly when detecting comment/uncom
   validate(3, 3, { '/*aa*/', '/* aa */', ' aa ' })
 
   -- With `pad_comment_parts = false` should treat parts as is
-  child.lua('MiniComment.config.options.pad_comment_parts = false')
+  child.lua['MiniComment.config.options.pad_comment_parts'] = false
 
   child.bo.commentstring = '/*%s*/'
   validate(1, 3, { 'aa', ' aa ', '  aa  ' })
@@ -303,21 +303,21 @@ T['toggle_lines()']['respects `config.options.custom_commentstring`'] = function
   child.validate_log('test', { { { 2, 3 } } })
 
   -- Allows `nil` output to indicate usage of default rules
-  child.lua('MiniComment.config.options.custom_commentstring = function() return nil end')
+  child.lua['MiniComment.config.options.custom_commentstring'] = function() return nil end
   set_lines(lines)
   toggle_lines(1, 2)
   eq(get_lines(), { '# aa', '#   aa' })
 
   -- Validates output
-  child.lua('MiniComment.config.options.custom_commentstring = function() return 2 end')
+  child.lua['MiniComment.config.options.custom_commentstring'] = function() return 2 end
   expect.error(function() toggle_lines(1, 2) end, "2.*valid 'commentstring'")
 
-  child.lua('MiniComment.config.options.custom_commentstring = function() return "ab %c" end')
+  child.lua['MiniComment.config.options.custom_commentstring'] = function() return 'ab %c' end
   expect.error(function() toggle_lines(1, 2) end, [["ab %%c".*valid 'commentstring']])
 end
 
 T['toggle_lines()']['respects `config.options.start_of_line`'] = function()
-  child.lua('MiniComment.config.options.start_of_line = true')
+  child.lua['MiniComment.config.options.start_of_line'] = true
   local lines = { ' # aa', '  # aa', '# aa', '#  aa' }
 
   -- Should recognize as commented only lines with zero indent
@@ -335,7 +335,7 @@ T['toggle_lines()']['respects `config.options.start_of_line`'] = function()
 end
 
 T['toggle_lines()']['respects `config.options.ignore_blank_line`'] = function()
-  child.lua('MiniComment.config.options.ignore_blank_line = true')
+  child.lua['MiniComment.config.options.ignore_blank_line'] = true
   local lines = { '  aa', '', '  aa', '  ', '  aa' }
 
   -- Should not add comment to blank (empty or with only whitespace) lines
@@ -349,7 +349,7 @@ T['toggle_lines()']['respects `config.options.ignore_blank_line`'] = function()
 end
 
 T['toggle_lines()']['respects `config.options.pad_comment_parts`'] = function()
-  child.lua('MiniComment.config.options.pad_comment_parts = false')
+  child.lua['MiniComment.config.options.pad_comment_parts'] = false
 
   local validate = function(lines_before, lines_after, lines_again)
     set_lines(lines_before)
@@ -506,7 +506,7 @@ T['toggle_lines()']['stops when hook returns `false`'] = function()
   local lines = { 'aa', 'aa' }
   set_lines(lines)
 
-  child.lua('MiniComment.config.hooks.pre = function() return false end')
+  child.lua['MiniComment.config.hooks.pre'] = function() return false end
   toggle_lines(1, 2)
   eq(get_lines(), lines)
 
@@ -786,7 +786,7 @@ T['Operator']['stops when hook returns `false`'] = function()
   set_lines(lines)
   set_cursor(1, 0)
 
-  child.lua('MiniComment.config.hooks.pre = function() return false end')
+  child.lua['MiniComment.config.hooks.pre'] = function() return false end
   type_keys('gc', 'ip')
   eq(get_lines(), lines)
 
@@ -1058,7 +1058,7 @@ T['Textobject']['allows dot-repeat'] = function()
 end
 
 T['Textobject']['respects `config.options.start_of_line`'] = function()
-  child.lua('MiniComment.config.options.start_of_line = true')
+  child.lua['MiniComment.config.options.start_of_line'] = true
 
   local lines = { ' # aa', '  # aa', '# aa', '#  aa' }
   set_lines(lines)
@@ -1073,7 +1073,7 @@ T['Textobject']['respects `config.options.start_of_line`'] = function()
 end
 
 T['Textobject']['respects `config.options.ignore_blank_line`'] = function()
-  child.lua('MiniComment.config.options.ignore_blank_line = true')
+  child.lua['MiniComment.config.options.ignore_blank_line'] = true
 
   local validate = function(lines_before, cursor_line, lines_after)
     set_lines(lines_before)
@@ -1133,7 +1133,7 @@ T['Textobject']['respects `config.options.ignore_blank_line`'] = function()
 
   -- Should work in buffer with only blank lines
   reload_with_hooks()
-  child.lua('MiniComment.config.options.ignore_blank_line = true')
+  child.lua['MiniComment.config.options.ignore_blank_line'] = true
   lines = { '', ' ', '\t', '' }
   validate(lines, 2, lines)
   validate_log('hooks', { { 'pre', { { action = 'textobject' } } }, { 'post', { { action = 'textobject' } } } })
