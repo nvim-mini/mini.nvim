@@ -689,13 +689,12 @@ T['safely()']['with "filetype" redetects filetype'] = function()
   eq(get_filetype(buf_not_aaa), 'yyy')
 
   -- Should also source proper ftplugins after redetection
-  local ref_ftplugin_history = {
-    [tostring(buf_aaa_2)] = true,
-    [tostring(buf_lang_aaa)] = true,
-    [tostring(buf_aaa_3)] = true,
-    ['ftplugin/lang-aaa.lua'] = 3,
+  local ref_log = {
+    { 'ftplugin/lang-aaa.lua', buf_aaa_2 },
+    { 'ftplugin/lang-aaa.lua', buf_lang_aaa },
+    { 'ftplugin/lang-aaa.lua', buf_aaa_3 },
   }
-  eq(child.lua_get('_G.lang_plugin_ftplugin'), ref_ftplugin_history)
+  validate_log('ftplugin', ref_log)
 end
 
 T['safely()']['with "filetype" resources filetype scripts'] = function()
@@ -714,15 +713,10 @@ T['safely()']['with "filetype" resources filetype scripts'] = function()
   child.lua('MiniMisc.safely("filetype:aaa", function() vim.cmd("packadd mocked-lang-plugin") end)')
 
   local buf_aaa_3 = child.api.nvim_create_buf(true, false)
-  eq(child.lua_get('_G.lang_plugin_ftplugin'), vim.NIL)
+  child.clear_log('ftplugin')
 
   set_filetype(buf_aaa_3, 'aaa')
-  local ref_ftplugin_history = {
-    [tostring(buf_aaa_2)] = true,
-    [tostring(buf_aaa_3)] = true,
-    ['ftplugin/aaa.lua'] = 2,
-  }
-  eq(child.lua_get('_G.lang_plugin_ftplugin'), ref_ftplugin_history)
+  validate_log('ftplugin', { { 'ftplugin/aaa.lua', buf_aaa_2 }, { 'ftplugin/aaa.lua', buf_aaa_3 } })
 
   eq(child.api.nvim_buf_is_loaded(buf_aaa_1), false)
   eq(get_filetype(buf_aaa_2), 'aaa')

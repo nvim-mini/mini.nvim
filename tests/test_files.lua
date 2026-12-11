@@ -92,13 +92,16 @@ local validate_fs_entry = function(x)
   eq(type(x.path), 'string')
 end
 
-local validate_confirm_args = function(ref_msg_pattern, can_cancel)
-  if can_cancel == nil then can_cancel = true end
-  local args = child.lua_get('_G.confirm_args')
+local validate_confirm_args = function(ref_msg_pattern, opts)
+  opts = vim.tbl_extend('force', { can_cancel = true, clear = true }, opts or {})
+  local confirm_log = child.get_log('confirm')
+  eq(#confirm_log, 1)
+  local args = confirm_log[1]
   expect.match(args[1], ref_msg_pattern)
-  if args[2] ~= nil then eq(args[2], '&Yes\n&No' .. (can_cancel and '\n&Cancel' or '')) end
+  if args[2] ~= nil then eq(args[2], '&Yes\n&No' .. (opts.can_cancel and '\n&Cancel' or '')) end
   if args[3] ~= nil then eq(args[3], 1) end
   if args[4] ~= nil then eq(args[4], 'Question') end
+  if opts.clear then clear_log('confirm') end
 end
 
 local make_plain_pattern = function(...) return table.concat(vim.tbl_map(vim.pesc, { ... }), '.*') end
@@ -137,14 +140,7 @@ end
 local mock_win_functions = function() child.cmd('source tests/dir-files/mock-win-functions.lua') end
 
 local mock_confirm = function(user_choice)
-  local lua_cmd = string.format(
-    [[vim.fn.confirm = function(...)
-        _G.confirm_args = { ... }
-        return %d
-      end]],
-    user_choice
-  )
-  child.lua(lua_cmd)
+  child.lua(string.format('vim.fn.confirm = _G.with_args_log(function(...) return %d end, "confirm")', user_choice))
 end
 
 local mock_stdpath_data = function()
@@ -983,7 +979,7 @@ T['open()']['properly closes currently opened explorer with pending file system 
   -- Should mention modified buffers and ask for confirmation
   mock_confirm(1)
   open(path_2)
-  validate_confirm_args('pending file system actions.*Close without sync', false)
+  validate_confirm_args('pending file system actions.*Close without sync', { can_cancel = false })
 
   -- Should trigger proper event for closing explorer
   eq(child.lua_get('_G.had_close_event'), true)
@@ -991,11 +987,10 @@ T['open()']['properly closes currently opened explorer with pending file system 
   child.ensure_normal_mode()
 
   -- Should not confirm if there are no actionable pending file system actions
-  child.lua('_G.confirm_args = nil')
   open(path_1)
   type_keys('o')
   open(path_2)
-  eq(child.lua_get('_G.confirm_args'), vim.NIL)
+  validate_log('confirm', {})
 end
 
 T['open()']['tracks lost focus'] = function()
@@ -1237,7 +1232,7 @@ T['refresh()']['handles presence of pending file system actions'] = function()
   child.lua('MiniFiles.refresh({ content = { filter = _G.hide_dotfiles }, windows = { width_focus = 30 } })')
   child.expect_screenshot()
 
-  validate_confirm_args('pending file system actions.*Update buffers without sync', false)
+  validate_confirm_args('pending file system actions.*Update buffers without sync', { can_cancel = false })
 
   -- On no confirm should not update buffers, but still apply other changes
   type_keys('o', 'new-file-2', '<Esc>')
@@ -1252,11 +1247,11 @@ T['refresh()']['handles presence of pending file system actions'] = function()
   child.ensure_normal_mode()
 
   -- Should not confirm if there are no actionable pending file system actions
-  child.lua('_G.confirm_args = nil')
+  clear_log('confirm')
   open(temp_dir)
   type_keys('o')
   refresh()
-  eq(child.lua_get('_G.confirm_args'), vim.NIL)
+  validate_log('confirm', {})
 end
 
 T['refresh()']['works when no explorer is opened'] = function() expect.no_error(refresh) end
@@ -1451,7 +1446,7 @@ T['close()']['checks for pending file system actions'] = function()
   mock_confirm(2)
   eq(close(), false)
   child.expect_screenshot()
-  validate_confirm_args('pending file system actions.*Close without sync', false)
+  validate_confirm_args('pending file system actions.*Close without sync', { can_cancel = false })
 
   -- - Should not trigger close event (as there was no closing)
   eq(child.lua_get('_G.had_close_event'), vim.NIL)
@@ -1462,11 +1457,11 @@ T['close()']['checks for pending file system actions'] = function()
   child.expect_screenshot()
 
   -- Should not confirm if there are no actionable pending file system actions
-  child.lua('_G.confirm_args = nil')
+  clear_log('confirm')
   open(test_dir_path)
   type_keys('o')
   close()
-  eq(child.lua_get('_G.confirm_args'), vim.NIL)
+  validate_log('confirm', {})
 end
 
 T['close()']['results into focus on target window'] = function()
@@ -2857,22 +2852,19 @@ end
 
 T['Windows']["do not evaluate 'foldexpr' too much"] = function()
   child.lua('MiniFiles.config.windows.preview = true')
-  child.lua([[
-    _G.n = 0
-    _G.foldexpr_count = function() _G.n = _G.n + 1; return 0 end
-    vim.o.foldmethod = 'expr'
-    vim.o.foldexpr = 'v:lua.foldexpr_count()'
-  ]])
+  child.lua('_G.foldexpr = _G.with_args_log(function() return 0 end, "foldexpr")')
+  child.o.foldmethod = 'expr'
+  child.o.foldexpr = 'v:lua.foldexpr()'
   open(test_dir_path)
 
   -- There still might be evaluations after `open()` because 'foldexpr' seems
   -- to be executed even if buffer is not shown in any window
-  child.lua('_G.n = 0')
+  clear_log('foldexpr')
   type_keys('j')
   type_keys('k')
   go_in()
   go_out()
-  eq(child.lua_get('_G.n'), 0)
+  validate_log('foldexpr', {})
 end
 
 T['Windows']["respect 'winborder' option"] = function()
@@ -3794,8 +3786,8 @@ T['File manipulation']['can create'] = function()
   validate_tree(temp_dir, { 'new-file', 'new-dir/' })
 
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
-  validate_confirm_args('  CREATE │ new%-file %(file%)')
+  validate_confirm_args(ref_pattern, { clear = false })
+  validate_confirm_args('  CREATE │ new%-file %(file%)', { clear = false })
   validate_confirm_args('  CREATE │ new%-dir %(directory%)')
 end
 
@@ -3845,11 +3837,11 @@ T['File manipulation']['creates files in nested directories'] = function()
 
   -- Validate separately because order is not guaranteed
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
 
   -- - Should show paths relative to directory where manipulation was registered
-  validate_confirm_args('  CREATE │ dir/nested%-file %(file%)')
-  validate_confirm_args('  CREATE │ dir%-1/nested%-file%-1 %(file%)')
+  validate_confirm_args('  CREATE │ dir/nested%-file %(file%)', { clear = false })
+  validate_confirm_args('  CREATE │ dir%-1/nested%-file%-1 %(file%)', { clear = false })
   validate_confirm_args('  CREATE │ dir%-1/nested%-file%-2 %(file%)')
 end
 
@@ -3872,11 +3864,11 @@ T['File manipulation']['creates nested directories'] = function()
 
   -- Validate separately because order is not guaranteed
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
 
   -- - Should show paths relative to directory where manipulation was registered
-  validate_confirm_args('  CREATE │ dir/nested%-dir %(directory%)')
-  validate_confirm_args('  CREATE │ dir%-1/nested%-dir%-1 %(directory%)')
+  validate_confirm_args('  CREATE │ dir/nested%-dir %(directory%)', { clear = false })
+  validate_confirm_args('  CREATE │ dir%-1/nested%-dir%-1 %(directory%)', { clear = false })
   validate_confirm_args('  CREATE │ dir%-1/nested%-dir%-2 %(directory%)')
 end
 
@@ -3902,10 +3894,10 @@ T['File manipulation']['can delete'] = function()
 
   -- Validate separately because order is not guaranteed
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
 
-  validate_confirm_args('  DELETE │ dir %(permanently%)')
-  validate_confirm_args('  DELETE │ empty%-dir %(permanently%)')
+  validate_confirm_args('  DELETE │ dir %(permanently%)', { clear = false })
+  validate_confirm_args('  DELETE │ empty%-dir %(permanently%)', { clear = false })
   validate_confirm_args('  DELETE │ file %(permanently%)')
 end
 
@@ -3933,7 +3925,7 @@ T['File manipulation']['delete respects `options.permanent_delete`'] = function(
   validate_tree(temp_dir, {})
   validate_tree(trash_dir, { 'file', 'dir/', 'dir/subfile' })
 
-  validate_confirm_args('  DELETE │ file %(to trash%)')
+  validate_confirm_args('  DELETE │ file %(to trash%)', { clear = false })
   validate_confirm_args('  DELETE │ dir %(to trash%)')
 
   -- - Should not affect the buffer for moved to trash file (similar to regular
@@ -4006,9 +3998,9 @@ T['File manipulation']['can rename'] = function()
 
   -- Validate separately because order is not guaranteed
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
 
-  validate_confirm_args('  RENAME │ dir => new%-dir')
+  validate_confirm_args('  RENAME │ dir => new%-dir', { clear = false })
   validate_confirm_args('  RENAME │ file => file%-new')
 end
 
@@ -4101,7 +4093,7 @@ T['File manipulation']['renames even if lines are rearranged'] = function()
   mock_confirm(1)
   synchronize()
 
-  validate_confirm_args('RENAME │ file%-2 => new%-file%-2')
+  validate_confirm_args('RENAME │ file%-2 => new%-file%-2', { clear = false })
   validate_confirm_args('RENAME │ file%-1 => new%-file%-1')
 end
 
@@ -4119,7 +4111,7 @@ T['File manipulation']['rename works again after undo'] = function()
 
   -- Validate confirmation messages
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
   validate_confirm_args('  RENAME │ file => file%-new')
 
   -- Undo and synchronize should cleanly rename back
@@ -4155,7 +4147,7 @@ T['File manipulation']['can move file'] = function()
 
   -- Validate separately because order is not guaranteed
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
   -- - Target path should be relative to group directory
   validate_confirm_args('  MOVE   │ file => dir/file')
 end
@@ -4186,7 +4178,7 @@ T['File manipulation']['can move directory'] = function()
   validate_file_content(join_path(temp_dir, 'dir-target', 'dir', 'file'), { 'File' })
 
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
   validate_confirm_args('  MOVE   │ dir => dir%-target/dir')
 end
 
@@ -4297,7 +4289,7 @@ T['File manipulation']['can move inside new directory'] = function()
   validate_file_content(join_path(temp_dir, 'new-dir', 'new-subdir', 'file'), { 'File' })
 
   local ref_pattern = make_plain_pattern(short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
   validate_confirm_args('  MOVE   │ file => new%-dir/new%-subdir/file')
 end
 
@@ -4345,7 +4337,7 @@ T['File manipulation']['move works again after undo'] = function()
 
   -- Validate confirmation messages
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
   validate_confirm_args('  MOVE   │ file => dir/file')
 
   -- Undos and synchronize should cleanly move back
@@ -4390,10 +4382,10 @@ T['File manipulation']['can copy file'] = function()
 
   -- Validate separately because order is not guaranteed
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
 
   -- - Target path should be relative to group directory
-  validate_confirm_args('  COPY   │ file => dir/file')
+  validate_confirm_args('  COPY   │ file => dir/file', { clear = false })
   validate_confirm_args('  COPY   │ file => file%-copy')
 end
 
@@ -4453,10 +4445,10 @@ T['File manipulation']['can copy directory'] = function()
 
   -- Validate separately because order is not guaranteed
   local ref_pattern = make_plain_pattern('CONFIRM FILE SYSTEM ACTIONS', short_path(temp_dir) .. '\n')
-  validate_confirm_args(ref_pattern)
+  validate_confirm_args(ref_pattern, { clear = false })
 
   -- - Target path should be relative to group directory
-  validate_confirm_args('  COPY   │ dir => dir%-target/dir')
+  validate_confirm_args('  COPY   │ dir => dir%-target/dir', { clear = false })
   validate_confirm_args('  COPY   │ dir => dir%-copy')
 end
 
@@ -4569,8 +4561,8 @@ T['File manipulation']['can convert file into directory'] = function()
   validate_tree(temp_dir, { 'file/', 'dir/', 'dir/subfile' })
   validate_file_content(join_path(temp_dir, 'dir', 'subfile'), { 'Subfile' })
 
-  validate_confirm_args('  DELETE │ file')
-  validate_confirm_args('  RENAME │ dir => dir')
+  validate_confirm_args('  DELETE │ file', { clear = false })
+  validate_confirm_args('  RENAME │ dir => dir', { clear = false })
   validate_confirm_args('  CREATE │ file %(directory%)')
 end
 
@@ -5455,70 +5447,52 @@ end
 
 T['Events'] = new_set()
 
-local track_event = function(event_name)
+local log_user_event = function(event_name)
   child.lua('_G.event_name = ' .. vim.inspect(event_name))
   local lua_cmd = [[
-    _G.callback_args_data = {}
-    local f = function(args) table.insert(_G.callback_args_data, args.data or {}) end
-    vim.api.nvim_create_autocmd('User', { pattern = _G.event_name, callback = f })
+    local cb = function(ev) log('events', ev.data or {}) end
+    vim.api.nvim_create_autocmd('User', { pattern = _G.event_name, callback = cb })
   ]]
   child.lua(lua_cmd)
 end
 
-local get_event_track = function() return child.lua_get('_G.callback_args_data') end
-
-local clear_event_track = function() child.lua('_G.callback_args_data = {}') end
-
-local validate_event_track = function(ref, do_sort)
-  local event_track = child.lua_get('_G.callback_args_data')
-
-  if do_sort then table.sort(event_track, function(a, b) return a.buf_id < b.buf_id end) end
-  eq(event_track, ref)
-end
-
-local validate_n_events = function(n_ref) eq(#child.lua_get('_G.callback_args_data'), n_ref) end
-
 T['Events']['`MiniFilesExplorerOpen` triggers'] = function()
-  track_event('MiniFilesExplorerOpen')
+  log_user_event('MiniFilesExplorerOpen')
   child.cmd('au User MiniFilesExplorerOpen lua _G.windows = vim.api.nvim_list_wins()')
 
   open(test_dir_path)
-  validate_event_track({ {} })
+  validate_log('events', { {} })
   -- Should trigger after all windows are opened
   eq(#child.lua_get('_G.windows'), 2)
-  clear_event_track()
 
   close()
-  validate_event_track({})
+  validate_log('events', {})
 
   open(test_dir_path)
-  validate_event_track({ {} })
+  validate_log('events', { {} })
 end
 
 T['Events']['`MiniFilesExplorerClose` triggers'] = function()
-  track_event('MiniFilesExplorerClose')
+  log_user_event('MiniFilesExplorerClose')
   child.cmd('au User MiniFilesExplorerClose lua _G.windows = vim.api.nvim_list_wins()')
 
   open(test_dir_path)
-  validate_event_track({})
-  clear_event_track()
+  validate_log('events', {})
 
   close()
-  validate_event_track({ {} })
+  validate_log('events', { {} })
   -- Should trigger before all windows are closed
   eq(#child.lua_get('_G.windows'), 2)
-  clear_event_track()
 
   open(test_dir_path)
-  validate_event_track({})
-  clear_event_track()
+  validate_log('events', {})
 
   close()
-  validate_event_track({ {} })
+  validate_log('events', { {} })
 end
 
 T['Events']['`MiniFilesBufferCreate` triggers'] = function()
-  track_event('MiniFilesBufferCreate')
+  log_user_event('MiniFilesBufferCreate')
   child.lua([[
     local f = function(args) _G.buf_name = vim.api.nvim_buf_get_name(args.data.buf_id) end
     vim.api.nvim_create_autocmd('User', { pattern = 'MiniFilesBufferCreate', callback = f })
@@ -5528,51 +5502,49 @@ T['Events']['`MiniFilesBufferCreate` triggers'] = function()
 
   open(open_path)
   local buf_cur = child.api.nvim_get_current_buf()
-  validate_event_track({ { buf_id = buf_cur } })
+  validate_log('events', { { buf_id = buf_cur } })
   -- - Should be already properly named
   eq(child.lua_get('_G.buf_name'), 'minifiles://' .. buf_cur .. '/' .. open_path)
-  clear_event_track()
 
   go_in()
   buf_cur = child.api.nvim_get_current_buf()
-  validate_event_track({ { buf_id = buf_cur } })
+  validate_log('events', { { buf_id = buf_cur } })
   eq(child.lua_get('_G.buf_name'), 'minifiles://' .. buf_cur .. '/' .. join_path(open_path, '.a-dir'))
-  clear_event_track()
 
   -- No event should be triggered if buffer is reused
   go_out()
   trim_right()
   go_in()
 
-  validate_event_track({})
+  validate_log('events', {})
 end
 
 T['Events']['`MiniFilesBufferCreate` triggers inside preview'] = function()
-  track_event('MiniFilesBufferCreate')
+  log_user_event('MiniFilesBufferCreate')
 
   child.lua('MiniFiles.config.windows.preview = true')
   open(test_dir_path)
-  validate_n_events(2)
+  eq(child.get_n_log('events'), 2)
 
   type_keys('j')
-  validate_n_events(3)
+  eq(child.get_n_log('events'), 3)
 
   -- No event should be triggered when going inside previewed directory (as
   -- buffer should be reused). But should also be triggered for file previews.
-  clear_event_track()
+  clear_log('events')
   type_keys('k')
   go_in()
-  validate_n_events(1)
+  eq(child.get_n_log('events'), 1)
 
   -- No event should trigger for imaginary path
-  clear_event_track()
+  clear_log('events')
   type_keys('o')
   validate_n_wins(3)
-  validate_n_events(0)
+  eq(child.get_n_log('events'), 0)
 
   type_keys('imaginary-file')
   validate_n_wins(3)
-  validate_n_events(0)
+  eq(child.get_n_log('events'), 0)
 end
 
 T['Events']['`MiniFilesBufferCreate` can be used to create buffer-local mappings'] = function()
@@ -5601,79 +5573,76 @@ T['Events']['`MiniFilesBufferCreate` can be used to create buffer-local mappings
 end
 
 T['Events']['`MiniFilesBufferUpdate` triggers'] = function()
-  track_event('MiniFilesBufferUpdate')
+  log_user_event('MiniFilesBufferUpdate')
 
   open(test_dir_path)
   local buf_id_1, win_id_1 = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
   -- No `win_id` on first buffer update
-  validate_event_track({ { buf_id = buf_id_1 } })
-  clear_event_track()
+  validate_log('events', { { buf_id = buf_id_1 } })
 
   -- Force buffer updates
   synchronize()
-  validate_event_track({ { buf_id = buf_id_1, win_id = win_id_1 } })
-  clear_event_track()
+  validate_log('events', { { buf_id = buf_id_1, win_id = win_id_1 } })
 
   go_in()
   local buf_id_2, win_id_2 = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
-  validate_event_track({ { buf_id = buf_id_2 } })
-  clear_event_track()
+  validate_log('events', { { buf_id = buf_id_2 } })
 
   -- Force all buffers to update
   synchronize()
 
   -- - Force order, as there is no order guarantee of event trigger
-  validate_event_track({ { buf_id = buf_id_1, win_id = win_id_1 }, { buf_id = buf_id_2, win_id = win_id_2 } }, true)
+  local events_log = child.get_log('events')
+  table.sort(events_log, function(a, b) return a.buf_id < b.buf_id end)
+  eq(events_log, { { buf_id = buf_id_1, win_id = win_id_1 }, { buf_id = buf_id_2, win_id = win_id_2 } })
 end
 
 T['Events']['`MiniFilesBufferUpdate` triggers inside preview'] = function()
-  track_event('MiniFilesBufferUpdate')
+  log_user_event('MiniFilesBufferUpdate')
 
   child.lua('MiniFiles.config.windows.preview = true')
   open(test_dir_path)
-  validate_n_events(2)
+  eq(child.get_n_log('events'), 2)
 
   type_keys('j')
-  validate_n_events(3)
+  eq(child.get_n_log('events'), 3)
 
   -- Should be triggered when going inside previewed directory (as different
   -- buffer becomes current).
-  clear_event_track()
+  clear_log('events')
   type_keys('k')
   go_in()
-  validate_n_events(2)
+  eq(child.get_n_log('events'), 2)
 
   -- No event should trigger for imaginary path
-  clear_event_track()
+  clear_log('events')
   type_keys('o')
   validate_n_wins(3)
-  validate_n_events(0)
+  eq(child.get_n_log('events'), 0)
 
   type_keys('imaginary-file')
   validate_n_wins(3)
-  validate_n_events(0)
+  eq(child.get_n_log('events'), 0)
 end
 
 T['Events']['`MiniFilesWindowOpen` triggers'] = function()
-  track_event('MiniFilesWindowOpen')
+  log_user_event('MiniFilesWindowOpen')
 
   open(test_dir_path)
   local buf_id_1, win_id_1 = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
   -- Should provide both `buf_id` and `win_id`
-  validate_event_track({ { buf_id = buf_id_1, win_id = win_id_1 } })
-  clear_event_track()
+  validate_log('events', { { buf_id = buf_id_1, win_id = win_id_1 } })
 
   go_in()
   local buf_id_2, win_id_2 = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
-  validate_event_track({ { buf_id = buf_id_2, win_id = win_id_2 } })
-  clear_event_track()
+  validate_log('events', { { buf_id = buf_id_2, win_id = win_id_2 } })
 
   -- Should indicate reused buffer but not window
   go_out()
   trim_right()
   go_in()
   local win_id_3 = child.api.nvim_get_current_win()
-  validate_event_track({ { buf_id = buf_id_2, win_id = win_id_3 } })
+  validate_log('events', { { buf_id = buf_id_2, win_id = win_id_3 } })
 end
 
 T['Events']['`MiniFilesWindowOpen` can be used to tweak window config'] = function()
@@ -5702,44 +5671,42 @@ T['Events']['`MiniFilesWindowOpen` can be used to tweak window config'] = functi
 end
 
 T['Events']['`MiniFilesWindowUpdate` triggers'] = function()
-  track_event('MiniFilesWindowUpdate')
+  log_user_event('MiniFilesWindowUpdate')
 
   open(test_dir_path)
   local buf_id_1, win_id_1 = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
   -- Triggered several times because `CursorMoved` also triggers it.
   -- Should provide both `buf_id` and `win_id`.
-  validate_event_track({ { buf_id = buf_id_1, win_id = win_id_1 }, { buf_id = buf_id_1, win_id = win_id_1 } })
-  clear_event_track()
+  validate_log('events', { { buf_id = buf_id_1, win_id = win_id_1 }, { buf_id = buf_id_1, win_id = win_id_1 } })
 
   go_in()
   local buf_id_2, win_id_2 = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
 
   -- - Both windows should be updated
-  validate_event_track(
-    {
-      { buf_id = buf_id_1, win_id = win_id_1 },
-      { buf_id = buf_id_1, win_id = win_id_1 },
-      { buf_id = buf_id_2, win_id = win_id_2 },
-      { buf_id = buf_id_2, win_id = win_id_2 },
-    },
-    -- - Force order, as there is no order guarantee of event trigger
-    true
-  )
+  -- - Force order, as there is no order guarantee of event trigger
+  local events_log = child.get_log('events')
+  table.sort(events_log, function(a, b) return a.buf_id < b.buf_id end)
+  local ref_log = {
+    { buf_id = buf_id_1, win_id = win_id_1 },
+    { buf_id = buf_id_1, win_id = win_id_1 },
+    { buf_id = buf_id_2, win_id = win_id_2 },
+    { buf_id = buf_id_2, win_id = win_id_2 },
+  }
+  eq(events_log, ref_log)
 end
 
 T['Events']['`MiniFilesWindowUpdate` is triggered after every possible window config update'] = function()
-  track_event('MiniFilesWindowUpdate')
+  log_user_event('MiniFilesWindowUpdate')
 
   open(test_dir_path)
-  clear_event_track()
 
   -- Windows have to adjust configs on every cursor move if preview is set
   child.lua('MiniFiles.config.windows.preview = true')
 
   local validate = function(keys)
-    clear_event_track()
+    clear_log('events')
     type_keys(keys)
-    eq(#get_event_track() > 0, true)
+    eq(child.get_n_log('events') > 0, true)
   end
 
   validate('j')
@@ -5751,16 +5718,19 @@ T['Events']['`MiniFilesWindowUpdate` is triggered after every possible window co
 end
 
 T['Events']['`MiniFilesWindowUpdate` is triggered after current buffer is set'] = function()
-  track_event('MiniFilesWindowUpdate')
+  log_user_event('MiniFilesWindowUpdate')
   open(test_dir_path)
-  clear_event_track()
+  clear_log('events')
   go_out()
-  validate_event_track({
+  local events_log = child.get_log('events')
+  table.sort(events_log, function(a, b) return a.buf_id < b.buf_id end)
+  local ref_log = {
     { buf_id = 2, win_id = 1004 },
     { buf_id = 2, win_id = 1004 },
     { buf_id = 3, win_id = 1003 },
     { buf_id = 3, win_id = 1003 },
-  }, true)
+  }
+  eq(events_log, ref_log)
 end
 
 T['Events']['`MiniFilesWindowUpdate` can customize internally set window config parts'] = function()
@@ -5817,7 +5787,7 @@ T['Events']['`MiniFilesWindowUpdate` can customize internally set window config 
 end
 
 T['Events']['`MiniFilesActionCreate` triggers'] = function()
-  track_event('MiniFilesActionCreate')
+  log_user_event('MiniFilesActionCreate')
 
   local validate = function(entry, inject_external_create)
     local temp_dir = make_temp_dir('temp', {})
@@ -5835,12 +5805,11 @@ T['Events']['`MiniFilesActionCreate` triggers'] = function()
     -- If there was external create, then action was not successful and thus
     -- event should not trigger
     local ref = inject_external_create and {} or { { action = 'create', to = entry_path } }
-    validate_event_track(ref)
+    validate_log('events', ref)
 
     -- Cleanup
     close()
     child.fn.delete(temp_dir, 'rf')
-    clear_event_track()
   end
 
   validate('file', false)
@@ -5850,7 +5819,7 @@ T['Events']['`MiniFilesActionCreate` triggers'] = function()
 end
 
 T['Events']['`MiniFilesActionDelete` triggers'] = function()
-  track_event('MiniFilesActionDelete')
+  log_user_event('MiniFilesActionDelete')
 
   local validate = function(entry, inject_external_delete)
     local temp_dir = make_temp_dir('temp', { entry })
@@ -5868,12 +5837,11 @@ T['Events']['`MiniFilesActionDelete` triggers'] = function()
     -- If there was external delete, then action was not successful and thus
     -- event should not trigger
     local ref = inject_external_delete and {} or { { action = 'delete', from = entry_path } }
-    validate_event_track(ref)
+    validate_log('events', ref)
 
     -- Cleanup
     close()
     child.fn.delete(temp_dir, 'rf')
-    clear_event_track()
   end
 
   validate('file', false)
@@ -5883,7 +5851,7 @@ T['Events']['`MiniFilesActionDelete` triggers'] = function()
 end
 
 T['Events']['`MiniFilesActionDelete` triggers for `options.permanent_delete = false`'] = function()
-  track_event('MiniFilesActionDelete')
+  log_user_event('MiniFilesActionDelete')
 
   local data_dir = mock_stdpath_data()
   local trash_dir = join_path(data_dir, 'mini.files', 'trash')
@@ -5895,17 +5863,17 @@ T['Events']['`MiniFilesActionDelete` triggers for `options.permanent_delete = fa
   mock_confirm(1)
   synchronize()
 
-  local event_track = get_event_track()
-  table.sort(event_track, function(a, b) return a.from < b.from end)
+  local event_log = child.get_log('events')
+  table.sort(event_log, function(a, b) return a.from < b.from end)
   -- Should also supply `to` field with path to trash
-  eq(event_track, {
+  eq(event_log, {
     { action = 'delete', from = join_path(temp_dir, 'dir'), to = join_path(trash_dir, 'dir') },
     { action = 'delete', from = join_path(temp_dir, 'file'), to = join_path(trash_dir, 'file') },
   })
 end
 
 T['Events']['`MiniFilesActionRename` triggers'] = function()
-  track_event('MiniFilesActionRename')
+  log_user_event('MiniFilesActionRename')
 
   local validate = function(entry, inject_external_delete)
     local temp_dir = make_temp_dir('temp', { entry })
@@ -5924,12 +5892,11 @@ T['Events']['`MiniFilesActionRename` triggers'] = function()
     -- If there was external delete, then action was not successful and thus
     -- event should not trigger
     local ref = inject_external_delete and {} or { { action = 'rename', from = entry_path, to = new_entry_path } }
-    validate_event_track(ref)
+    validate_log('events', ref)
 
     -- Cleanup
     close()
     child.fn.delete(temp_dir, 'rf')
-    clear_event_track()
   end
 
   validate('file', false)
@@ -5939,7 +5906,7 @@ T['Events']['`MiniFilesActionRename` triggers'] = function()
 end
 
 T['Events']['`MiniFilesActionCopy` triggers'] = function()
-  track_event('MiniFilesActionCopy')
+  log_user_event('MiniFilesActionCopy')
 
   local validate = function(entry, inject_external_delete)
     local temp_dir = make_temp_dir('temp', { entry })
@@ -5964,12 +5931,11 @@ T['Events']['`MiniFilesActionCopy` triggers'] = function()
     -- If there was external delete, then action was not successful and thus
     -- event should not trigger
     local ref = inject_external_delete and {} or { { action = 'copy', from = entry_path, to = new_entry_path } }
-    validate_event_track(ref)
+    validate_log('events', ref)
 
     -- Cleanup
     close()
     child.fn.delete(temp_dir, 'rf')
-    clear_event_track()
   end
 
   validate('file', false)
@@ -5979,7 +5945,7 @@ T['Events']['`MiniFilesActionCopy` triggers'] = function()
 end
 
 T['Events']['`MiniFilesActionMove` triggers'] = function()
-  track_event('MiniFilesActionMove')
+  log_user_event('MiniFilesActionMove')
 
   local validate = function(entry, inject_external_delete)
     local temp_dir = make_temp_dir('temp', { entry, 'a-dir/' })
@@ -5998,12 +5964,11 @@ T['Events']['`MiniFilesActionMove` triggers'] = function()
     -- If there was external delete, then action was not successful and thus
     -- event should not trigger
     local ref = inject_external_delete and {} or { { action = 'move', from = entry_path, to = new_entry_path } }
-    validate_event_track(ref)
+    validate_log('events', ref)
 
     -- Cleanup
     close()
     child.fn.delete(temp_dir, 'rf')
-    clear_event_track()
   end
 
   validate('file', false)

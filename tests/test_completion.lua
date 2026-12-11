@@ -424,16 +424,10 @@ T['default_process_items()']['respects `opts.filtersort`'] = function()
   validate('none', '', all_items)
 
   -- Should allow callable `filtersort`
-  child.lua([[
-    _G.args = {}
-    local filtersort = function(...)
-      table.insert(_G.args, { ... })
-      return { { label = 'New item' } }
-    end
-    _G.processed = MiniCompletion.default_process_items(_G.items, "l", { filtersort = filtersort })
-  ]])
+  child.lua('_G.filtersort = _G.with_args_log(function() return { { label = "New item" } } end, "test")')
+  child.lua('_G.processed = MiniCompletion.default_process_items(_G.items, "l", { filtersort = _G.filtersort })')
   eq(child.lua_get('_G.processed'), { { label = 'New item' } })
-  eq(child.lua_get('_G.args'), { { all_items, 'l' } })
+  validate_log('test', { { all_items, 'l' } })
 end
 
 T['default_process_items()']['prefers match at start instead of camel case at end'] = function()

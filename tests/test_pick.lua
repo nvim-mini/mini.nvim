@@ -888,24 +888,20 @@ T['start()']['allows custom mappings'] = function()
   child.lua('MiniPick.config.mappings.custom_home = { char = "<Home>", func = function() _G.custom_home = true end }')
 
   -- Should work in global and local config
-  child.lua([[MiniPick.config.mappings.custom_global = {
-    char = '<C-d>',
-    -- Should be executed with source's cwd set as current directory
-    func = function(...) _G.cur_cwd, _G.args_global = vim.fn.getcwd(), { ... } end,
-  }]])
+  -- - Should be executed with source's cwd set as current directory
+  child.lua('_G.global_func = _G.with_args_log(function() log("global", vim.fn.getcwd()) end, "global")')
+  child.lua('MiniPick.config.mappings.custom_global = { char = "<C-d>", func = _G.global_func }')
 
   child.lua('_G.cwd = ' .. vim.inspect(test_dir_absolute))
+  -- - Return value is treated as "should stop picker after execution"
+  child.lua('_G.local_func = _G.with_args_log(function() return true end, "local")')
   child.lua_notify([[MiniPick.start({
     source = { items = { 'a', 'ab', 'b' }, cwd = _G.cwd },
-    mappings = {
-      -- Return value is treated as "should stop picker after execution"
-      custom = { char = 'm', func = function(...) _G.args_local = { ... }; return true end },
-    },
+    mappings = { custom = { char = 'm', func = _G.local_func } },
   })]])
 
   type_keys('<C-d>')
-  eq_path(child.lua_get('_G.cur_cwd'), test_dir_absolute)
-  eq(child.lua_get('_G.args_global'), {})
+  validate_log('global', { {}, test_dir_absolute })
   eq(is_picker_active(), true)
 
   type_keys('a', '<BS>')
@@ -917,7 +913,7 @@ T['start()']['allows custom mappings'] = function()
   eq(get_picker_matches().current_ind, 2)
 
   type_keys('m')
-  eq(child.lua_get('_G.args_local'), {})
+  validate_log('local', { {} })
   eq(is_picker_active(), false)
 end
 
@@ -2669,7 +2665,7 @@ T['ui_select()'] = new_set()
 
 local ui_select = function(items, opts, on_choice_str)
   opts = opts or {}
-  on_choice_str = on_choice_str or 'function(...) _G.args = { ... } end'
+  on_choice_str = on_choice_str or '_G.with_args_log(function() end, "on_choice")'
   local lua_cmd = string.format('MiniPick.ui_select(%s, %s, %s)', vim.inspect(items), vim.inspect(opts), on_choice_str)
   child.lua_notify(lua_cmd)
 end
@@ -2678,19 +2674,18 @@ T['ui_select()']['works'] = function()
   ui_select({ -1, -2 })
   child.expect_screenshot()
   type_keys('<C-n>', '<CR>')
-  eq(child.lua_get('_G.args'), { -2, 2 })
+  validate_log('on_choice', { { -2, 2 } })
 end
 
 T['ui_select()']['calls `on_choice(nil)` in case of abort'] = function()
   ui_select({ -1, -2 })
   type_keys('<C-c>')
-  eq(child.lua_get('_G.args'), {})
+  validate_log('on_choice', { {} })
 
   -- Selecting no item is the same as abort
-  child.lua('_G.args = nil')
   ui_select({ 'a', 'b' })
   type_keys('x', '<CR>')
-  eq(child.lua_get('_G.args'), {})
+  validate_log('on_choice', { {} })
 end
 
 T['ui_select()']['preserves target window after `on_choice`'] = function()
@@ -2760,13 +2755,13 @@ T['ui_select()']['respects `opts.format_item`'] = function()
   child.lua_notify([[MiniPick.ui_select(
     { { var = 'abc' }, { var = 'def' } },
     { format_item = function(x) return x.var end },
-    function(...) _G.args = { ... } end
+    _G.with_args_log(function()  end, 'on_choice')
   )]])
 
   -- Should use formatted output as regular stritems
   eq(get_picker_stritems(), { 'abc', 'def' })
   type_keys('d', '<CR>')
-  eq(child.lua_get('_G.args'), { { var = 'def' }, 2 })
+  validate_log('on_choice', { { { var = 'def' }, 2 } })
 end
 
 T['ui_select()']['shows only original item in preview'] = function()
@@ -3813,10 +3808,10 @@ end
 
 T['builtin.cli()']['respects `local_opts.postprocess`'] = function()
   mock_cli_return({ 'aa', 'bb' })
-  child.lua([[_G.postprocess = function(...) _G.args = { ... }; return { 'x', 'y', 'z' } end]])
-  child.lua_notify([[MiniPick.builtin.cli({ command = { 'echo', 'xx\nyy' }, postprocess = postprocess })]])
+  child.lua('_G.postprocess = _G.with_args_log(function() return { "x", "y", "z" } end, "test")')
+  child.lua_notify([[MiniPick.builtin.cli({ command = { 'echo', 'xx\nyy' }, postprocess = _G.postprocess })]])
   sleep(small_time)
-  eq(child.lua_get('_G.args'), { { 'aa', 'bb' } })
+  validate_log('test', { { { 'aa', 'bb' } } })
   eq(get_picker_items(), { 'x', 'y', 'z' })
 end
 

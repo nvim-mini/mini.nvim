@@ -357,24 +357,15 @@ T['find_textobject()']['handles function as textobject spec'] = new_set()
 
 T['find_textobject()']['handles function as textobject spec']['returns composed pattern'] = function()
   child.lua([[MiniAi.config.custom_textobjects = {
-    x = function(...) _G.args = {...}; return {'x()x()x'} end
+    x = _G.with_args_log(function() return { 'x()x()x' } end, 'test')
   }]])
 
   validate_find1d('aaxxxbb', 0, { 'a', 'x' }, { 3, 5 })
+
   -- Should be called with arguments after expanding defaults
-  --stylua: ignore
-  eq(
-    child.lua_get('_G.args'),
-    {
-      'a', 'x',
-      {
-        n_lines = 50,
-        n_times = 1,
-        reference_region = { from = { line = 1, col = 1 } },
-        search_method = 'cover_or_next',
-      },
-    }
-  )
+  local opts = { n_lines = 50, n_times = 1, search_method = 'cover_or_next' }
+  opts.reference_region = { from = { line = 1, col = 1 } }
+  child.validate_log('test', { { 'a', 'x', opts } })
 end
 
 T['find_textobject()']['handles function as textobject spec']['returns region'] = function()
@@ -3393,24 +3384,15 @@ end
 T['Custom textobject']['handles function as textobject spec'] = function()
   -- Function which returns composed pattern
   child.lua([[MiniAi.config.custom_textobjects = {
-    x = function(...) _G.args = {...}; return {'x()x()x'} end
+    x = _G.with_args_log(function() return { 'x()x()x' } end, 'test')
   }]])
 
   validate_tobj1d('aaxxxbb', 0, 'ax', { 3, 5 })
+
   -- Should be called with arguments after expanding defaults
-  --stylua: ignore
-  eq(
-    child.lua_get('_G.args'),
-    {
-      'a', 'x',
-      {
-        n_lines = 50,
-        n_times = 1,
-        reference_region = { from = { line = 1, col = 1 }, to = { line = 1, col = 1 } },
-        search_method = 'cover_or_next',
-      },
-    }
-  )
+  local opts = { n_lines = 50, n_times = 1, search_method = 'cover_or_next' }
+  opts.reference_region = { from = { line = 1, col = 1 }, to = { line = 1, col = 1 } }
+  child.validate_log('test', { { 'a', 'x', opts } })
 
   -- Function which returns region. Should take arguments from corresponding
   -- `find_textobject()` call.

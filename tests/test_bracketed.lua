@@ -1113,18 +1113,16 @@ end
 T['diagnostic()']['respects `diagnostic.config().jump.on_jump`'] = function()
   if child.fn.has('nvim-0.12') == 0 then MiniTest.skip('Diagnostic `on_jump` is present in Neovim>=0.12') end
 
-  child.lua([[
-    _G.count = 0
-    local on_jump = function(...) _G.args = { ... }; _G.count = _G.count + 1 end
-    vim.diagnostic.config({ jump = { on_jump = on_jump }})
-  ]])
+  child.lua('_G.on_jump = _G.with_args_log(function() end, "test")')
+  child.lua('vim.diagnostic.config({ jump = { on_jump = _G.on_jump }})')
   setup_diagnostic()
   set_cursor(1, 2)
   diagnostic('forward')
-  eq(child.lua_get('_G.count'), 1)
   eq(get_cursor(), { 1, 6 })
 
-  local args = child.lua_get('_G.args')
+  local log = child.get_log('test')
+  eq(#log, 1)
+  local args = log[1]
   eq(#args, 2)
   eq({ args[1].lnum, args[1].col }, { 0, 6 })
   eq(args[2], child.api.nvim_get_current_buf())

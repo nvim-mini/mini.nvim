@@ -519,13 +519,9 @@ T['start()']['uses `spotter` with correct arguments'] = function()
   -- Validate. `spotter` should be called with signature:
   -- `<line number>, {win_id = <number>, win_id_init = <number>}`
   -- Shouldn't be called on blank and fold lines
-  child.lua('_G.args_history = {}')
-  child.lua([[
-    MiniJump2d.start({
-      labels = 'jk',
-      spotter = function(...) table.insert(_G.args_history, { ... }); return { 1 } end
-    })]])
-  eq(child.lua_get('_G.args_history'), {
+  child.lua('_G.spotter = _G.with_args_log(function() return { 1 } end, "spotter")')
+  child.lua(' MiniJump2d.start({ labels = "jk", spotter = spotter })')
+  child.validate_log('spotter', {
     { 1, { win_id = win_init, win_id_init = win_init } },
     -- Line 2 is blank, shouldn't be called
     { 3, { win_id = win_init, win_id_init = win_init } },
@@ -535,9 +531,8 @@ T['start()']['uses `spotter` with correct arguments'] = function()
   child.expect_screenshot()
 
   -- Should call `spotter` only on jumped start, not on every step
-  child.lua('_G.args_history = {}')
   type_keys(1, 'j', '<CR>')
-  eq(child.lua_get('_G.args_history'), {})
+  child.validate_log('spotter', {})
 end
 
 T['start()']['respects `labels`'] = function()

@@ -894,12 +894,8 @@ T['add()']['Install']['properly executes `*_install` hooks'] = function()
     _G.process_mock_data = { [2] = { duration = 10 }, [3] = { duration = 5 } }
 
     -- Add plugin with dependency and hooks
-    _G.args = {}
     local make_hook = function(msg)
-      return function(...)
-        table.insert(_G.args, { msg, { ... } })
-        vim.notify(msg)
-      end
+      return _G.with_args_log(function() vim.notify(msg) end, 'hooks')
     end
 
     local dep_spec = {
@@ -923,25 +919,13 @@ T['add()']['Install']['properly executes `*_install` hooks'] = function()
 
   -- Should be called with proper arguments
   local cwd_new_plugin, cwd_dep_plugin = test_opt_dir .. '/new_plugin', test_opt_dir .. '/dep_plugin'
-  local ref_args = {
-    {
-      'Dependency pre_install',
-      { { path = cwd_dep_plugin, source = 'https://github.com/user/dep_plugin', name = 'dep_plugin' } },
-    },
-    {
-      'Target pre_install',
-      { { path = cwd_new_plugin, source = 'https://github.com/user/new_plugin', name = 'new_plugin' } },
-    },
-    {
-      'Dependency post_install',
-      { { path = cwd_dep_plugin, source = 'https://github.com/user/dep_plugin', name = 'dep_plugin' } },
-    },
-    {
-      'Target post_install',
-      { { path = cwd_new_plugin, source = 'https://github.com/user/new_plugin', name = 'new_plugin' } },
-    },
+  local ref_log = {
+    { { path = cwd_dep_plugin, source = 'https://github.com/user/dep_plugin', name = 'dep_plugin' } },
+    { { path = cwd_new_plugin, source = 'https://github.com/user/new_plugin', name = 'new_plugin' } },
+    { { path = cwd_dep_plugin, source = 'https://github.com/user/dep_plugin', name = 'dep_plugin' } },
+    { { path = cwd_new_plugin, source = 'https://github.com/user/new_plugin', name = 'new_plugin' } },
   }
-  eq(child.lua_get('_G.args'), ref_args)
+  validate_log('hooks', ref_log)
 
   -- Should produce notifications
   local ref_notify_log = {
@@ -1602,12 +1586,8 @@ end
 T['update()']['properly executes `*_checkout` hooks'] = function()
   child.lua([[
     -- Add plugins with hooks
-    _G.args = {}
     local make_hook = function(msg)
-      return function(...)
-        table.insert(_G.args, { msg, { ... } })
-        vim.notify(msg)
-      end
+      return _G.with_args_log(function() vim.notify(msg) end, 'hooks')
     end
 
     for i = 1, 3 do
@@ -1653,25 +1633,13 @@ T['update()']['properly executes `*_checkout` hooks'] = function()
 
   -- Should be called with proper arguments
   local cwd_plugin_1, cwd_plugin_2 = test_opt_dir .. '/plugin_1', test_opt_dir .. '/plugin_2'
-  local ref_args = {
-    {
-      'plugin_1 pre_checkout',
-      { { path = cwd_plugin_1, source = 'https://github.com/user/plugin_1', name = 'plugin_1' } },
-    },
-    {
-      'plugin_2 pre_checkout',
-      { { path = cwd_plugin_2, source = 'https://github.com/user/plugin_2', name = 'plugin_2' } },
-    },
-    {
-      'plugin_1 post_checkout',
-      { { path = cwd_plugin_1, source = 'https://github.com/user/plugin_1', name = 'plugin_1' } },
-    },
-    {
-      'plugin_2 post_checkout',
-      { { path = cwd_plugin_2, source = 'https://github.com/user/plugin_2', name = 'plugin_2' } },
-    },
+  local ref_log = {
+    { { path = cwd_plugin_1, source = 'https://github.com/user/plugin_1', name = 'plugin_1' } },
+    { { path = cwd_plugin_2, source = 'https://github.com/user/plugin_2', name = 'plugin_2' } },
+    { { path = cwd_plugin_1, source = 'https://github.com/user/plugin_1', name = 'plugin_1' } },
+    { { path = cwd_plugin_2, source = 'https://github.com/user/plugin_2', name = 'plugin_2' } },
   }
-  eq(child.lua_get('_G.args'), ref_args)
+  child.validate_log('hooks', ref_log)
 
   -- Should produce notifications
   local ref_notify_log = {
@@ -2647,15 +2615,15 @@ T['Commands'] =
   } })
 
 local validate_cmd = function(cmd, ref_args)
-  child.lua('_G.args = nil')
+  child.clear_log('cmd')
   child.cmd(cmd)
   -- Use `vim.inspect()` because some arguments have troubles going through RPC
   -- (like {nil, { ... }})
-  eq(child.lua_get('vim.inspect(_G.args)'), vim.inspect(ref_args))
+  eq(child.lua_get('vim.inspect(get_log("cmd"))'), vim.inspect({ ref_args }))
 end
 
 T['Commands'][':DepsAdd works'] = function()
-  child.lua('MiniDeps.add = function(...) _G.args = { ... } end')
+  child.lua('MiniDeps.add = _G.with_args_log(function() end, "cmd")')
 
   validate_cmd('DepsAdd user/new_plugin nothing_more should_be_added', { 'user/new_plugin' })
 
@@ -2675,7 +2643,7 @@ T['Commands'][':DepsAdd works'] = function()
 end
 
 T['Commands'][':DepsUpdate works'] = function()
-  child.lua('MiniDeps.update = function(...) _G.args = { ... } end')
+  child.lua('MiniDeps.update = _G.with_args_log(function() end, "cmd")')
   add('plugin_1')
   add('plugin_2')
 
@@ -2708,7 +2676,7 @@ T['Commands'][':DepsUpdate works'] = function()
 end
 
 T['Commands'][':DepsUpdateOffline works'] = function()
-  child.lua('MiniDeps.update = function(...) _G.args = { ... } end')
+  child.lua('MiniDeps.update = _G.with_args_log(function() end, "cmd")')
   add('plugin_1')
   add('plugin_2')
 
@@ -2755,13 +2723,13 @@ T['Commands'][':DepsShowLog works'] = function()
 end
 
 T['Commands'][':DepsClean works'] = function()
-  child.lua('MiniDeps.clean = function(...) _G.args = { ... } end')
+  child.lua('MiniDeps.clean = _G.with_args_log(function() end, "cmd")')
   validate_cmd('DepsClean', { { force = false } })
   validate_cmd('DepsClean!', { { force = true } })
 end
 
 T['Commands'][':DepsSnapSave works'] = function()
-  child.lua('MiniDeps.snap_save = function(...) _G.args = { ... } end')
+  child.lua('MiniDeps.snap_save = _G.with_args_log(function() end, "cmd")')
 
   validate_cmd('DepsSnapSave', {})
   validate_cmd('DepsSnapSave path/to/file should_not be_used', { 'path/to/file' })
@@ -2771,7 +2739,7 @@ T['Commands'][':DepsSnapSave works'] = function()
 end
 
 T['Commands'][':DepsSnapLoad works'] = function()
-  child.lua('MiniDeps.snap_load = function(...) _G.args = { ... } end')
+  child.lua('MiniDeps.snap_load = _G.with_args_log(function() end, "cmd")')
 
   validate_cmd('DepsSnapLoad', {})
   validate_cmd('DepsSnapLoad path/to/file should_not be_used', { 'path/to/file' })

@@ -13,21 +13,21 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
 -- Common helpers
 local reload_with_hooks = function()
   unload_module()
   child.lua([[
-    _G.hook_args = {}
     require('mini.comment').setup({
       hooks = {
         pre = function(...)
-          table.insert(_G.hook_args, { 'pre', vim.deepcopy({ ... }) })
+          log('hooks', { 'pre', vim.deepcopy({ ... }) })
           -- Allow this to successfully change 'commentstring' option
           vim.bo.commentstring = vim.bo.commentstring == '# %s' and '// %s' or '# %s'
         end,
-        post = function(...) table.insert(_G.hook_args, { 'post', vim.deepcopy({ ... }) }) end,
+        post = function(...) log('hooks', { 'post', vim.deepcopy({ ... }) }) end,
       },
     })]])
 end
@@ -295,15 +295,12 @@ T['toggle_lines()']['respects `config.options.custom_commentstring`'] = function
   local lines = { 'aa', '  aa' }
 
   -- Works correctly and called with proper arguments
-  child.lua([[MiniComment.config.options.custom_commentstring = function(...)
-    _G.args = { ... }
-    return '++ %s'
-  end]])
+  child.lua('MiniComment.config.options.custom_commentstring = _G.with_args_log(function() return "++ %s" end, "test")')
 
   set_lines(lines)
   toggle_lines(1, 2, { ref_position = { 2, 3 } })
   eq(get_lines(), { '++ aa', '++   aa' })
-  eq(child.lua_get('_G.args'), { { 2, 3 } })
+  child.validate_log('test', { { { 2, 3 } } })
 
   -- Allows `nil` output to indicate usage of default rules
   child.lua('MiniComment.config.options.custom_commentstring = function() return nil end')
@@ -488,19 +485,18 @@ T['toggle_lines()']['applies hooks'] = function()
   -- It should allow change of `commentstring` in `pre` hook
   eq(get_lines(), { '// aa', '// aa' })
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'pre',  { { line_start = 1, line_end = 2, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post', { { line_start = 1, line_end = 2, ref_position = { 1, 1 }, action = 'comment' } } },
   })
 
   -- Should correctly identify `action`
-  child.lua('_G.hook_args = {}')
   set_lines({ '// aa', '// aa' })
   child.bo.commentstring = '# %s'
   toggle_lines(1, 1)
   eq(get_lines(), { 'aa', '// aa' })
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'pre',  { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post', { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'uncomment' } } },
   })
@@ -720,16 +716,13 @@ T['Operator']['respects `options.custom_commentstring`'] = function()
   local lines = { 'aa', '  aa' }
 
   -- Works correctly and called with proper arguments
-  child.lua([[MiniComment.config.options.custom_commentstring = function(...)
-    _G.args = { ... }
-    return '++ %s'
-  end]])
+  child.lua('MiniComment.config.options.custom_commentstring = _G.with_args_log(function() return "++ %s" end, "test")')
 
   set_lines(lines)
   set_cursor(2, 2)
   type_keys('gc', '_')
   eq(get_lines(), { 'aa', '  ++ aa' })
-  eq(child.lua_get('_G.args'), { { 2, 3 } })
+  child.validate_log('test', { { { 2, 3 } } })
 end
 
 T['Operator']['does not break with loaded tree-sitter'] = function()
@@ -771,19 +764,18 @@ T['Operator']['applies hooks'] = function()
   -- It should allow change of `commentstring` in `pre` hook
   eq(get_lines(), { '// aa', '// aa' })
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'pre',  { { line_start = 1, line_end = 2, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post', { { line_start = 1, line_end = 2, ref_position = { 1, 1 }, action = 'comment' } } },
   })
 
   -- It should work with dot-repeat
-  child.lua('_G.hook_args = {}')
   set_lines({ '// aa', '// aa', '// aa' })
   set_cursor(1, 0)
   type_keys('.')
   eq(get_lines(), { '# // aa', '# // aa', '# // aa' })
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'pre',  { { line_start = 1, line_end = 3, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post', { { line_start = 1, line_end = 3, ref_position = { 1, 1 }, action = 'comment' } } },
   })
@@ -808,14 +800,12 @@ T['Operator']['respects `vim.b.minicomment_config`'] = function()
   child.lua('vim.b.minicomment_config = { hooks = { pre = function() _G.pre_n = _G.pre_n + 10 end } }')
 
   child.lua([[vim.b.minicomment_config = {
-    hooks = {
-      pre = function(...) table.insert(_G.hook_args, { 'buf_pre', vim.deepcopy({ ... }) }) end,
-    },
+    hooks = { pre = function(...) log('hooks', { 'buf_pre', vim.deepcopy({ ... }) }) end }
   }]])
 
   type_keys('gc', 'ip')
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'buf_pre', { { line_start = 1, line_end = 2, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post',    { { line_start = 1, line_end = 2, ref_position = { 1, 1 }, action = 'comment' } } },
   })
@@ -918,19 +908,18 @@ T['Current line']['applies hooks'] = function()
   -- It should allow change of `commentstring` in `pre` hook
   eq(get_lines(), { '// aa', 'aa' })
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'pre',  { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post', { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'comment' } } },
   })
 
   -- It should work with dot-repeat
-  child.lua('_G.hook_args = {}')
   set_lines({ '// aa', 'aa' })
   set_cursor(1, 0)
   type_keys('.')
   eq(get_lines(), { '# // aa', 'aa' })
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'pre',  { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post', { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'comment' } } },
   })
@@ -941,14 +930,12 @@ T['Current line']['respects `vim.b.minicomment_config`'] = function()
   set_cursor(1, 0)
   reload_with_hooks()
   child.lua([[vim.b.minicomment_config = {
-    hooks = {
-      pre = function(...) table.insert(_G.hook_args, { 'buf_pre', vim.deepcopy({ ... }) }) end,
-    },
+    hooks = { pre = function(...) log('hooks', { 'buf_pre', vim.deepcopy({ ... }) }) end }
   }]])
 
   type_keys('gcc')
   --stylua: ignore
-  eq(child.lua_get('_G.hook_args'), {
+  validate_log('hooks', {
     { 'buf_pre', { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'toggle' } } },
     { 'post',    { { line_start = 1, line_end = 1, ref_position = { 1, 1 }, action = 'comment' } } },
   })
@@ -1149,10 +1136,7 @@ T['Textobject']['respects `config.options.ignore_blank_line`'] = function()
   child.lua('MiniComment.config.options.ignore_blank_line = true')
   lines = { '', ' ', '\t', '' }
   validate(lines, 2, lines)
-  eq(
-    child.lua_get('_G.hook_args'),
-    { { 'pre', { { action = 'textobject' } } }, { 'post', { { action = 'textobject' } } } }
-  )
+  validate_log('hooks', { { 'pre', { { action = 'textobject' } } }, { 'post', { { action = 'textobject' } } } })
 end
 
 T['Textobject']['respects `vim.{g,b}.minicomment_disable`'] = new_set({
@@ -1174,12 +1158,11 @@ T['Textobject']['applies hooks'] = function()
   eq(child.bo.commentstring, '# %s')
 
   local validate = function(lines_before, keys, lines_after, ref_hook_args)
-    child.lua('_G.hook_args = {}')
     set_lines(lines_before)
     set_cursor(1, 0)
     type_keys(keys)
     eq(get_lines(), lines_after)
-    eq(child.lua_get('_G.hook_args'), ref_hook_args)
+    validate_log('hooks', ref_hook_args)
   end
 
   local ref_args = {
@@ -1200,18 +1183,13 @@ end
 T['Textobject']['respects `vim.b.minicomment_config`'] = function()
   reload_with_hooks()
   child.lua([[vim.b.minicomment_config = {
-    hooks = {
-      pre = function(...) table.insert(_G.hook_args, { 'buf_pre', vim.deepcopy({ ... }) }) end,
-    },
+    hooks = { pre = function(...) log('hooks', { 'buf_pre', vim.deepcopy({ ... }) }) end },
   }]])
 
   set_lines({ '// aa', 'aa' })
   set_cursor(1, 0)
   type_keys('d', 'gc')
-  eq(
-    child.lua_get('_G.hook_args'),
-    { { 'buf_pre', { { action = 'textobject' } } }, { 'post', { { action = 'textobject' } } } }
-  )
+  validate_log('hooks', { { 'buf_pre', { { action = 'textobject' } } }, { 'post', { { action = 'textobject' } } } })
 end
 
 return T

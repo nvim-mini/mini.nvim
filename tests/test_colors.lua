@@ -824,17 +824,14 @@ T['as_colorscheme() methods']['chan_modify()']['respects `opts.filter`'] = funct
   validate_attr('term')
 
   -- Callable filter
-  child.lua('_G.args_history = {}')
-  child.lua([[_G.filter = function(...)
-    table.insert(_G.args_history, { ... })
-    return false
-  end]])
+  child.lua('_G.filter = _G.with_args_log(function() return false end, "filter")')
 
   eq(child.lua_get([[vim.deep_equal(_G.cs, _G.cs:chan_modify('lightness', _G.f, { filter = _G.filter }))]]), true)
   -- Ensure consistent order in history as there is no order guarantee in how
   -- filter is applied
-  child.lua('table.sort(_G.args_history, function(a, b) return a[2].attr < b[2].attr end)')
-  eq(child.lua_get('_G.args_history'), {
+  local filter_log = child.get_log('filter')
+  table.sort(filter_log, function(a, b) return a[2].attr < b[2].attr end)
+  eq(filter_log, {
     { '#000000', { attr = 'bg', name = 'Normal' } },
     { '#000000', { attr = 'fg', name = 'Normal' } },
     { '#000000', { attr = 'sp', name = 'Normal' } },
@@ -1152,19 +1149,16 @@ T['as_colorscheme() methods']['color_modify()'] = function()
     },
     terminal = { [0] = '#ffffff' }
   })]])
-  child.lua('_G.args_history = {}')
-  child.lua([[_G.f = function(...)
-    table.insert(_G.args_history, { ... })
-    return '#000000'
-  end]])
+  child.lua('_G.f = _G.with_args_log(function() return "#000000" end, "test")')
 
   child.lua('_G.cs_modified = _G.cs:color_modify(_G.f)')
   eq(child.lua_get('_G.cs_modified.groups.Normal'), { fg = '#000000', bg = '#000000' })
   eq(child.lua_get('_G.cs_modified.groups.TestNotAllAttrs'), { sp = '#000000' })
   eq(child.lua_get('_G.cs_modified.terminal[0]'), '#000000')
 
-  child.lua('table.sort(_G.args_history, function(a, b) return a[2].attr < b[2].attr end)')
-  eq(child.lua_get('_G.args_history'), {
+  local f_log = child.get_log('test')
+  table.sort(f_log, function(a, b) return a[2].attr < b[2].attr end)
+  eq(f_log, {
     { '#ffffff', { attr = 'bg', name = 'Normal' } },
     { '#ffffff', { attr = 'fg', name = 'Normal' } },
     { '#ffffff', { attr = 'sp', name = 'TestNotAllAttrs' } },

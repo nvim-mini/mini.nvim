@@ -529,23 +529,17 @@ T['Highlighters']['allows frontier pattern in `pattern`'] = function()
 end
 
 T['Highlighters']['allows callable `pattern`'] = function()
-  child.lua([[_G.hi_callable_pattern = {
-    pattern = function(...)
-      _G.args = { ... }
-      return 'abcd'
-    end,
-    group = 'Error'
-  }]])
-  child.lua([[require('mini.hipatterns').enable(
-    0,
-    { highlighters = { test = _G.hi_callable_pattern }, delay = _G.test_config.delay }
-  )]])
+  child.lua('_G.f = _G.with_args_log(function() return "abcd" end, "test")')
+  child.lua('_G.hi_callable_pattern = { pattern = _G.f, group = "Error" }')
+  child.lua('_G.config = { highlighters = { test = _G.hi_callable_pattern }, delay = _G.test_config.delay }')
+  child.lua('require("mini.hipatterns").enable(0, _G.config)')
 
   set_lines({ 'xxabcd' })
   sleep(test_config.delay.text_change + small_time)
   child.expect_screenshot()
   -- Should be called with correct signature
-  eq(child.lua_get('_G.args'), { child.api.nvim_get_current_buf() })
+  local buf_id = child.api.nvim_get_current_buf()
+  child.validate_log('test', { { buf_id }, { buf_id } })
 end
 
 T['Highlighters']['allows return `nil` `pattern` to not highlight'] = function()
@@ -599,31 +593,23 @@ T['Highlighters']['allows array `pattern`'] = function()
 end
 
 T['Highlighters']['allows callable `group`'] = function()
-  child.lua([[_G.hi_callable_group = {
-    pattern = 'abcd',
-    group = function(...)
-      _G.args = vim.deepcopy({ ... })
-      return 'Error'
-    end,
-  }]])
-  child.lua([[require('mini.hipatterns').enable(
-    0,
-    { highlighters = { test = _G.hi_callable_group }, delay = _G.test_config.delay }
-  )]])
+  child.lua('_G.f = _G.with_args_log(function() return "Error" end, "test")')
+  child.lua('_G.hi_callable_group = { pattern = "abcd", group = _G.f }')
+  child.lua('_G.config = { highlighters = { test = _G.hi_callable_group }, delay = _G.test_config.delay }')
+  child.lua('require("mini.hipatterns").enable(0, _G.config)')
 
   set_lines({ 'xxabcd' })
   sleep(test_config.delay.text_change + small_time)
   child.expect_screenshot()
   -- Should be called with correct signature
-  eq(child.lua_get('_G.args'), { 1, 'abcd', { full_match = 'abcd', line = 1, from_col = 3, to_col = 6 } })
+  child.validate_log('test', { { 1, 'abcd', { full_match = 'abcd', line = 1, from_col = 3, to_col = 6 } } })
 
   -- Check arguments with submatch
   local validate_submatch = function(pattern, ref_args)
-    child.lua('_G.args = nil')
     child.lua('_G.hi_callable_group.pattern = ' .. vim.inspect(pattern))
     set_lines({ 'abcd' })
     sleep(test_config.delay.text_change + small_time)
-    eq(child.lua_get('_G.args'), ref_args)
+    child.validate_log('test', { ref_args })
   end
 
   validate_submatch('()ab()cd', { 1, 'ab', { full_match = 'abcd', line = 1, from_col = 1, to_col = 2 } })

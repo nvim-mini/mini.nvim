@@ -1613,20 +1613,17 @@ T['Autopeek']['respects `config.autopeek.window.config`'] = function()
 end
 
 T['Autopeek']['respects `config.autopeek.window.statuscolumn`'] = function()
-  child.lua([[
-    MiniCmdline.config.autopeek.window.statuscolumn = function(...)
-      _G.args = { ... }
-      return '!' .. vim.v.lnum
-    end
-  ]])
+  child.lua(
+    'MiniCmdline.config.autopeek.window.statuscolumn = _G.with_args_log(function() return "!" .. vim.v.lnum end, "test")'
+  )
 
   set_cursor(3, 0)
   type_keys(':')
 
   local validate = function(key, ref_args)
     type_keys(key)
-    eq(child.lua_get('_G.args'), ref_args)
-    child.lua('_G.args = nil')
+    eq(child.get_log('test')[child.get_n_log('test')], ref_args)
+    clear_log('test')
   end
 
   validate('2', { { left = 2, right = 2, cmd = '' } })

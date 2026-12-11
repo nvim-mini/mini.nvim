@@ -2936,12 +2936,12 @@ end
 T['Custom surrounding']['handles function as surrounding spec'] = function()
   -- Function which returns composed pattern
   child.lua([[MiniSurround.config.custom_surroundings = {
-    x = { input = function(...) _G.args = {...}; return {'x()x()x'} end }
+    x = { input = _G.with_args_log(function() return { 'x()x()x' } end, 'test') }
   }]])
 
   validate_edit1d('aaxxxbb', 2, { 'sr', 'x', '>' }, 'aa<x>bb', 3)
   -- Should be called without arguments
-  eq(child.lua_get('_G.args'), {})
+  child.validate_log('test', { {} })
 
   -- Function which returns region pair
   child.lua([[_G.edge_lines = function()

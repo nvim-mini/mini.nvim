@@ -1567,11 +1567,11 @@ end
 T['default_select()']['respects `insert`'] = function()
   mock_select(2)
   child.lua([[
-    _G.my_insert = function(...) _G.args = { ... } end
+    _G.my_insert = _G.with_args_log(function() end, 'test')
     local snippets = { { body = 'T1=$1 T0=$0' }, { body = 'T1=$1 T0=$0' } }
     MiniSnippets.default_select(snippets, my_insert)
   ]])
-  eq(child.lua_get('_G.args'), { { body = 'T1=$1 T0=$0' } })
+  validate_log('test', { { { body = 'T1=$1 T0=$0' } } })
 end
 
 T['default_select()']['respects `opts.insert_single`'] = function()

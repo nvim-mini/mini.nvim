@@ -1202,18 +1202,14 @@ end
 
 T['gen_step']['search_pattern()']['respects `opts.timeout` and `opts.skip`'] = function()
   child.lua([[
-    local search_orig = vim.fn.search
-    vim.fn.search = function(...)
-      _G.args = { ... }
-      return search_orig(...)
-    end
+    vim.fn.search = _G.with_args_log(vim.fn.search, 'search')
     local keymap = require('mini.keymap')
     local step = keymap.gen_step.search_pattern(')', 'W', { timeout = 1, skip = 'a' })
     keymap.map_multistep('n', '<Tab>', { step })
   ]])
 
   type_keys('<Tab>')
-  eq(child.lua_get('vim.deep_equal(_G.args, { ")", "W", nil, 1, "a" })'), true)
+  validate_log('search', { { ')', 'W', vim.NIL, 1, 'a' } })
 end
 
 T['gen_step']['search_pattern()']['validates input'] = function()

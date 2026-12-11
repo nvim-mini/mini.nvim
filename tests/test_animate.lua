@@ -11,6 +11,7 @@ local set_cursor = function(...) return child.set_cursor(...) end
 local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local validate_log = function(...) return child.validate_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child, true) end
 
 local get_virt_cursor = function()
@@ -315,11 +316,10 @@ end
 T['animate()'] = new_set()
 
 T['animate()']['works'] = function()
-  child.lua('_G.action_history = {}')
-  child.lua('_G.step_action = function(step) table.insert(_G.action_history, step); return step < 3 end')
+  child.lua('_G.step_action = _G.with_args_log(function(step) return step < 3 end, "steps")')
   child.lua('_G.step_timing = function(step) return _G.step_time * step end')
 
-  child.lua([[MiniAnimate.animate(_G.step_action, _G.step_timing)]])
+  child.lua('MiniAnimate.animate(_G.step_action, _G.step_timing)')
   -- It should execute the following order:
   -- Action (step 0) - wait (step 1) - action (step 1) - ...
   -- So here it should be (with `step_time = 25`):
@@ -327,21 +327,21 @@ T['animate()']['works'] = function()
   -- 25(=`timing(1)`) ms - `action(1)`
   -- 75 ms - `action(2)`
   -- 150 ms - `action(3)` and stop
-  eq(child.lua_get('_G.action_history'), { 0 })
+  validate_log('steps', { { 0 } })
   sleep(step_time - small_time)
-  eq(child.lua_get('_G.action_history'), { 0 })
+  validate_log('steps', {})
   sleep(small_time)
-  eq(child.lua_get('_G.action_history'), { 0, 1 })
+  validate_log('steps', { { 1 } })
 
   sleep(2 * step_time - small_time)
-  eq(child.lua_get('_G.action_history'), { 0, 1 })
+  validate_log('steps', {})
   sleep(small_time)
-  eq(child.lua_get('_G.action_history'), { 0, 1, 2 })
+  validate_log('steps', { { 2 } })
 
   sleep(3 * step_time - small_time)
-  eq(child.lua_get('_G.action_history'), { 0, 1, 2 })
+  validate_log('steps', {})
   sleep(small_time)
-  eq(child.lua_get('_G.action_history'), { 0, 1, 2, 3 })
+  validate_log('steps', { { 3 } })
 end
 
 T['animate()']['respects `opts.max_steps`'] = function()
@@ -1363,26 +1363,20 @@ T['Cursor']['respects `enable` config setting'] = function()
 end
 
 T['Cursor']['correctly calls `timing`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.cursor.timing = function(s, n)
-    table.insert(_G.args_history, { s = s, n = n })
-    return _G.step_time
-  end]])
+  child.lua('MiniAnimate.config.cursor.timing = _G.with_args_log(function() return _G.step_time end, "test")')
   set_cursor(5, 0)
   sleep(step_time * 5 + small_time)
-  eq(child.lua_get('_G.args_history'), { { s = 1, n = 4 }, { s = 2, n = 4 }, { s = 3, n = 4 }, { s = 4, n = 4 } })
+  validate_log('test', { { 1, 4 }, { 2, 4 }, { 3, 4 }, { 4, 4 } })
 end
 
 T['Cursor']['correctly calls `path`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.cursor.path = function(destination)
-    table.insert(_G.args_history, destination)
-    return { { destination[1] - 1, destination[2] }, { destination[1], destination[2] } }
-  end]])
+  child.lua([[MiniAnimate.config.cursor.path = _G.with_args_log(function(d)
+    return { { d[1] - 1, d[2] }, { d[1], d[2] } }
+  end, "test")]])
 
   set_cursor(5, 9)
   set_cursor(1, 0)
-  eq(child.lua_get('_G.args_history'), { { 4, 9 }, { -4, -9 } })
+  validate_log('test', { { { 4, 9 } }, { { -4, -9 } } })
 end
 
 T['Cursor']['is not animated if `path` output is empty or `nil`'] = function()
@@ -2000,27 +1994,19 @@ T['Scroll']['respects `enable` config setting'] = function()
 end
 
 T['Scroll']['correctly calls `timing`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.scroll.timing = function(s, n)
-    table.insert(_G.args_history, { s = s, n = n })
-    return _G.step_time
-  end]])
+  child.lua('MiniAnimate.config.scroll.timing = _G.with_args_log(function() return _G.step_time end, "test")')
 
   type_keys('4<C-e>')
   sleep(step_time * 4 + small_time)
-  eq(child.lua_get('_G.args_history'), { { s = 1, n = 4 }, { s = 2, n = 4 }, { s = 3, n = 4 }, { s = 4, n = 4 } })
+  validate_log('test', { { 1, 4 }, { 2, 4 }, { 3, 4 }, { 4, 4 } })
 end
 
 T['Scroll']['correctly calls `subscroll`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.scroll.subscroll = function(total_scroll)
-    table.insert(_G.args_history, total_scroll)
-    return { 1, 1, 1, 1 }
-  end]])
+  child.lua('MiniAnimate.config.scroll.subscroll = _G.with_args_log(function() return { 1, 1, 1, 1 } end, "test")')
 
   type_keys('4<C-e>')
   sleep(step_time * 4 + small_time)
-  eq(child.lua_get('_G.args_history'), { 4 })
+  validate_log('test', { { 4 } })
 end
 
 T['Scroll']['is not animated if `subscroll` output is empty or `nil`'] = function()
@@ -2265,43 +2251,24 @@ T['Resize']['respects `enable` config setting'] = function()
 end
 
 T['Resize']['correctly calls `timing`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.resize.timing = function(s, n)
-    table.insert(_G.args_history, { s = s, n = n })
-    return _G.step_time
-  end]])
+  child.lua('MiniAnimate.config.resize.timing = _G.with_args_log(function() return _G.step_time end, "test")')
 
   type_keys('<C-w>|')
   sleep(step_time * 5 + small_time)
-  eq(
-    child.lua_get('_G.args_history'),
-    { { s = 1, n = 5 }, { s = 2, n = 5 }, { s = 3, n = 5 }, { s = 4, n = 5 }, { s = 5, n = 5 } }
-  )
+  validate_log('test', { { 1, 5 }, { 2, 5 }, { 3, 5 }, { 4, 5 }, { 5, 5 } })
 end
 
 T['Resize']['correctly calls `subresize`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.resize.subresize = function(sizes_from, sizes_to)
-    table.insert(_G.args_history, { from = sizes_from, to = sizes_to })
-    return { sizes_to }
-  end]])
+  child.lua('MiniAnimate.config.resize.subresize = _G.with_args_log(function(f, t) return { t } end, "test")')
 
   type_keys('<C-w>|')
   sleep(step_time)
-  local args_history_string = child.lua_get('vim.inspect(_G.args_history)')
-  local args_history = loadstring('return ' .. args_history_string)()
-  eq(args_history, {
+  local log_string = child.lua_get('vim.inspect(get_log("test"))')
+  local log = loadstring('return ' .. log_string)()
+  eq(log, {
     {
-      from = {
-        [1000] = { height = 2, width = 5 },
-        [1001] = { height = 2, width = 6 },
-        [1002] = { height = 3, width = 12 },
-      },
-      to = {
-        [1000] = { height = 2, width = 10 },
-        [1001] = { height = 2, width = 1 },
-        [1002] = { height = 3, width = 12 },
-      },
+      { [1000] = { height = 2, width = 5 }, [1001] = { height = 2, width = 6 }, [1002] = { height = 3, width = 12 } },
+      { [1000] = { height = 2, width = 10 }, [1001] = { height = 2, width = 1 }, [1002] = { height = 3, width = 12 } },
     },
   })
 end
@@ -2459,27 +2426,21 @@ T['Open']['respects `enable` config setting'] = function()
 end
 
 T['Open']['correctly calls `timing`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.open.timing = function(s, n)
-    table.insert(_G.args_history, { s = s, n = n })
-    return _G.step_time
-  end]])
+  child.lua('MiniAnimate.config.open.timing = _G.with_args_log(function() return _G.step_time end, "test")')
 
   child.cmd('wincmd v')
   sleep(step_time * 2 + small_time)
-  eq(child.lua_get('_G.args_history'), { { s = 1, n = 2 }, { s = 2, n = 2 } })
+  validate_log('test', { { 1, 2 }, { 2, 2 } })
 end
 
 T['Open']['correctly calls `winconfig`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.open.winconfig = function(win_id)
-    table.insert(_G.args_history, win_id)
+  child.lua([[MiniAnimate.config.open.winconfig = _G.with_args_log(function(win_id)
     return _G.openclose_test_winconfig(win_id)
-  end]])
+  end, "test")]])
 
   child.cmd('wincmd v')
   sleep(step_time * 2 + small_time)
-  eq(child.lua_get('_G.args_history'), { 1001 })
+  validate_log('test', { { 1001 } })
 end
 
 T['Open']["does not respect 'winborder' option by default"] = function()
@@ -2497,15 +2458,11 @@ T['Open']["does not respect 'winborder' option by default"] = function()
 end
 
 T['Open']['correctly calls `winblend`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.open.winblend = function(s, n)
-    table.insert(_G.args_history, { s = s, n = n })
-    return 10
-  end]])
+  child.lua('MiniAnimate.config.open.winblend = _G.with_args_log(function() return 10 end, "test")')
 
   child.cmd('wincmd v')
   sleep(step_time * 2 + small_time)
-  eq(child.lua_get('_G.args_history'), { { s = 0, n = 2 }, { s = 1, n = 2 } })
+  validate_log('test', { { 0, 2 }, { 1, 2 } })
 end
 
 T['Open']['is not animated if `winconfig` output is empty or `nil`'] = function()
@@ -2635,29 +2592,23 @@ T['Close']['respects `enable` config setting'] = function()
 end
 
 T['Close']['correctly calls `timing`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.close.timing = function(s, n)
-    table.insert(_G.args_history, { s = s, n = n })
-    return _G.step_time
-  end]])
+  child.lua('MiniAnimate.config.close.timing = _G.with_args_log(function() return _G.step_time end, "test")')
 
   child.cmd('wincmd v')
   child.cmd('close')
   sleep(step_time * 2 + small_time)
-  eq(child.lua_get('_G.args_history'), { { s = 1, n = 2 }, { s = 2, n = 2 } })
+  validate_log('test', { { 1, 2 }, { 2, 2 } })
 end
 
 T['Close']['correctly calls `winconfig`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.close.winconfig = function(win_id)
-    table.insert(_G.args_history, win_id)
+  child.lua([[MiniAnimate.config.close.winconfig = _G.with_args_log(function(win_id)
     return _G.openclose_test_winconfig(win_id)
-  end]])
+  end, "test")]])
 
   child.cmd('wincmd v')
   child.cmd('close')
   sleep(step_time * 2 + small_time)
-  eq(child.lua_get('_G.args_history'), { 1001 })
+  validate_log('test', { { 1001 } })
 end
 
 T['Close']["does not respect 'winborder' option by default"] = function()
@@ -2675,16 +2626,12 @@ T['Close']["does not respect 'winborder' option by default"] = function()
 end
 
 T['Close']['correctly calls `winblend`'] = function()
-  child.lua('_G.args_history = {}')
-  child.lua([[MiniAnimate.config.close.winblend = function(s, n)
-    table.insert(_G.args_history, { s = s, n = n })
-    return 10
-  end]])
+  child.lua('MiniAnimate.config.close.winblend = _G.with_args_log(function() return 10 end, "test")')
 
   child.cmd('wincmd v')
   child.cmd('close')
   sleep(step_time * 2 + small_time)
-  eq(child.lua_get('_G.args_history'), { { s = 0, n = 2 }, { s = 1, n = 2 } })
+  validate_log('test', { { 0, 2 }, { 1, 2 } })
 end
 
 T['Close']['triggers done event'] = function()
