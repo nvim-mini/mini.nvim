@@ -838,8 +838,7 @@ end
 
 T['Window']['respects `content.sort`'] = function()
   child.lua([[MiniNotify.config.content.sort = function(notif_arr)
-    -- Show from earliest to latest
-    table.sort(notif_arr, function(a, b) return a.ts_update < b.ts_update end)
+    table.sort(notif_arr, function(a, b) return a.ts_update > b.ts_update end)
     return notif_arr
   end]])
   add('Hello')
