@@ -151,7 +151,13 @@ There is currently no automated mirroring from GitHub to other forges. So when d
 
 ## Stopping support for old Neovim version
 
-Begin the process of stopping official support for outdated Neovim version shortly after (week or two) the release of the new stable one. Usually it is stopping support for Neovim 0.x (say, 0.8) shortly after the release of 0.(x+3).0 (say, 0.11.0). The deprecation should be done in two stages:
+Begin the process of stopping official support for outdated Neovim version when all the conditions are met:
+
+- The old version was released at least three years prior.
+
+- A short time (week or two) has passed after the release of three new stable releases. So stopping support for Neovim 0.x (say, 0.8) is done after the release of 0.(x+3).0 (say, 0.11.0).
+
+The deprecation should be done in two stages:
 
 - Stage 1, soft deprecation (to notify old version users about upcoming support drop):
     - Add version of the following code snippet at the beginning of `setup()` function body in **every** module:
