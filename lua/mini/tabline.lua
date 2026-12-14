@@ -453,7 +453,7 @@ H.compute_display_interval = function(center_offset, tabline_width)
   local left = math.max(1, right - tot_width + 1)
   right = left + math.min(tot_width, tabline_width) - 1
 
-  return { left, right }
+  return { math.min(left, right), math.max(left, right) }
 end
 
 H.truncate_tabs_display = function(display_interval)

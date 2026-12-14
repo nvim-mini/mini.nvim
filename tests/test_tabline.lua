@@ -227,6 +227,13 @@ T['make_tabline_string()']['works with "problematic" labels'] = function()
   eq(eval_tabline(), ' bad%%new.file.lua ')
 end
 
+T['make_tabline_string()']['works if nothing to be shown'] = function()
+  child.api.nvim_create_buf(true, true)
+  child.api.nvim_create_buf(true, true)
+  child.lua('MiniTabline.config.format = function(buf_id, label) return "" end')
+  eq(eval_tabline(), '')
+end
+
 T['make_tabline_string()']['attaches correct highlight group'] = function()
   child.cmd('edit aaa')
   local buf_aaa = child.api.nvim_get_current_buf()
