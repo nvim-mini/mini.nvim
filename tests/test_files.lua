@@ -186,9 +186,6 @@ local T = new_set({
       child.set_size(15, 80)
       load_module()
 
-      -- Mock `vim.notify()`
-      child.lua('vim.notify = _G.with_args_log(function() end, "notify")')
-
       -- Make more robust screenshots
       child.o.laststatus = 0
       child.o.showtabline = 0
@@ -1656,11 +1653,11 @@ end
 T['go_in()']['works when no explorer is opened'] = function() expect.no_error(go_in) end
 
 T['go_in()']['warns about paths not present on disk'] = function()
-  local validate_notify_log = function(msg_pattern)
+  local validate_single_warn = function(msg_pattern)
     local notify_log = child.get_log('notify')
     eq(#notify_log, 1)
     expect.match(notify_log[1][1], msg_pattern)
-    eq(notify_log[1][2], child.lua_get('vim.log.levels.WARN'))
+    eq(notify_log[1][2], 'WARN')
     child.clear_log('notify')
   end
 
@@ -1669,7 +1666,7 @@ T['go_in()']['warns about paths not present on disk'] = function()
   -- Modified line without synchronization
   type_keys('O', 'new-file', '<Esc>')
   go_in()
-  validate_notify_log('Line "new%-file".*Did you modify without synchronization%?')
+  validate_single_warn('Line "new%-file".*Did you modify without synchronization%?')
 
   -- Entry which doesn't exist on disk
   child.lua([[
@@ -1682,12 +1679,12 @@ T['go_in()']['warns about paths not present on disk'] = function()
   ]])
   type_keys('j')
   go_in()
-  validate_notify_log('Path .* is not present on disk%.$')
+  validate_single_warn('Path .* is not present on disk%.$')
 
   -- Entry with possibly miscreated symlink
   child.lua('vim.fn.resolve = function() return "miscreated-symlink" end')
   go_in()
-  validate_notify_log('Path.*is not present on disk.*miscreated symlink %(resolved to miscreated%-symlink%)')
+  validate_single_warn('Path.*is not present on disk.*miscreated symlink %(resolved to miscreated%-symlink%)')
 end
 
 T['go_out()'] = new_set()
@@ -3465,8 +3462,6 @@ T['Mappings']['`go_out_plus` supports <count>'] = function()
 end
 
 T['Mappings']['`mark_goto` works'] = function()
-  local warn_level = child.lua_get('vim.log.levels.WARN')
-
   local path = full_path(test_dir_path)
   local mark_path = path .. '/a-dir'
   open(path)
@@ -3483,7 +3478,7 @@ T['Mappings']['`mark_goto` works'] = function()
   local ref_branch = get_branch()
   type_keys("'", 'x')
   eq(get_branch(), ref_branch)
-  validate_log('notify', { { '(mini.files) No bookmark with id "x"', warn_level } })
+  validate_log('notify', { { '(mini.files) No bookmark with id "x"', 'WARN' } })
 
   -- Does nothing (silently) after `<Esc>` or `<C-c>`
   type_keys("'", '<Esc>')
@@ -3536,7 +3531,6 @@ T['Mappings']["`mark_goto` automatically sets `'` bookmark"] = function()
 end
 
 T['Mappings']['`mark_goto` works with special paths'] = function()
-  local warn_level = child.lua_get('vim.log.levels.WARN')
   local cwd = normalize_path(child.fn.getcwd())
 
   local path = full_path(test_dir_path)
@@ -3563,14 +3557,14 @@ T['Mappings']['`mark_goto` works with special paths'] = function()
   child.lua([[MiniFiles.set_bookmark('c', function() return vim.fn.getcwd() .. '/not-present' end)]])
   type_keys("'", 'c')
   eq(get_branch(), { cwd })
-  validate_log('notify', { { '(mini.files) Bookmark path should be a valid path to directory', warn_level } })
+  validate_log('notify', { { '(mini.files) Bookmark path should be a valid path to directory', 'WARN' } })
 
   -- Not directory path
   child.lua('_G.file_path = ' .. vim.inspect(full_path(test_file_path)))
   child.lua([[MiniFiles.set_bookmark('d', function() return _G.file_path end)]])
   type_keys("'", 'd')
   eq(get_branch(), { cwd })
-  validate_log('notify', { { '(mini.files) Bookmark path should be a valid path to directory', warn_level } })
+  validate_log('notify', { { '(mini.files) Bookmark path should be a valid path to directory', 'WARN' } })
 end
 
 T['Mappings']['`mark_set` works'] = function()
@@ -3583,8 +3577,7 @@ T['Mappings']['`mark_set` works'] = function()
   eq(get_explorer_state().bookmarks, ref_bookmarks)
 
   -- - Should show notification
-  local info_level = child.lua_get('vim.log.levels.INFO')
-  validate_log('notify', { { '(mini.files) Bookmark "a" is set', info_level } })
+  validate_log('notify', { { '(mini.files) Bookmark "a" is set', 'INFO' } })
 
   -- Does nothing after `<Esc>` or `<C-c>`
   type_keys('m', '<Esc>')
@@ -3810,10 +3803,9 @@ T['File manipulation']['create does not override existing entry'] = function()
   validate_file_content(file_path, { 'File' })
 
   -- Should show warning
-  local warn_level = child.lua_get('vim.log.levels.WARN')
   local ref_log = {
-    { '(mini.files) Can not create ' .. file_path .. '. Target path already exists.', warn_level },
-    { '(mini.files) Can not create ' .. temp_dir .. '/dir/. Target path already exists.', warn_level },
+    { '(mini.files) Can not create ' .. file_path .. '. Target path already exists.', 'WARN' },
+    { '(mini.files) Can not create ' .. temp_dir .. '/dir/. Target path already exists.', 'WARN' },
   }
   validate_log('notify', ref_log)
 end
@@ -4020,10 +4012,9 @@ T['File manipulation']['rename does not override existing entry'] = function()
   child.expect_screenshot()
 
   -- Should show warning
-  local warn_level = child.lua_get('vim.log.levels.WARN')
   local ref_log = {
-    { '(mini.files) Can not move or rename ' .. temp_dir .. '/dir. Target path already exists.', warn_level },
-    { '(mini.files) Can not move or rename ' .. temp_dir .. '/file. Target path already exists.', warn_level },
+    { '(mini.files) Can not move or rename ' .. temp_dir .. '/dir. Target path already exists.', 'WARN' },
+    { '(mini.files) Can not move or rename ' .. temp_dir .. '/file. Target path already exists.', 'WARN' },
   }
   validate_log('notify', ref_log)
 end
@@ -4204,10 +4195,9 @@ T['File manipulation']['move does not override existing entry'] = function()
   child.expect_screenshot()
 
   -- Should show warning
-  local warn_level = child.lua_get('vim.log.levels.WARN')
   local ref_log = {
-    { '(mini.files) Can not move or rename ' .. temp_dir .. '/dir. Target path already exists.', warn_level },
-    { '(mini.files) Can not move or rename ' .. temp_dir .. '/file. Target path already exists.', warn_level },
+    { '(mini.files) Can not move or rename ' .. temp_dir .. '/dir. Target path already exists.', 'WARN' },
+    { '(mini.files) Can not move or rename ' .. temp_dir .. '/file. Target path already exists.', 'WARN' },
   }
   validate_log('notify', ref_log)
 end
@@ -4504,10 +4494,9 @@ T['File manipulation']['copy does not override existing entry'] = function()
   child.expect_screenshot()
 
   -- Should show warning
-  local warn_level = child.lua_get('vim.log.levels.WARN')
   local ref_log = {
-    { '(mini.files) Can not copy ' .. temp_dir .. '/dir. Target path already exists.', warn_level },
-    { '(mini.files) Can not copy ' .. temp_dir .. '/file. Target path already exists.', warn_level },
+    { '(mini.files) Can not copy ' .. temp_dir .. '/dir. Target path already exists.', 'WARN' },
+    { '(mini.files) Can not copy ' .. temp_dir .. '/file. Target path already exists.', 'WARN' },
   }
   validate_log('notify', ref_log)
 end

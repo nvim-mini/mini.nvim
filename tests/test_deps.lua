@@ -140,26 +140,6 @@ local validate_git_spawn_log = function(ref_log)
   end
 end
 
--- Work with notifications
-local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
-
-local validate_notifications = function(ref_log, msg_pattern)
-  local notify_log = child.get_log('notify')
-  local n = math.max(#notify_log, #ref_log)
-  for i = 1, n do
-    local real, ref = notify_log[i], ref_log[i]
-    if real == nil then
-      eq('Real notify log does not have entry for present reference log entry', ref)
-    elseif ref == nil then
-      eq(real, 'Reference does not have entry for present notify log entry')
-    else
-      local expect_msg = msg_pattern and expect.match or eq
-      expect_msg(real[1], ref[1])
-      eq(real[2], log_level(ref[2]))
-    end
-  end
-end
-
 -- Common validators
 local is_in_rtp = function(path)
   path = child.fs.normalize(path)
@@ -185,9 +165,6 @@ local T = new_set({
       -- Make more comfortable screenshots
       child.o.laststatus = 0
       child.o.showtabline = 0
-
-      -- Mock `vim.notify()`
-      mock_notify()
 
       -- Mock `vim.uv.spawn()`
       mock_spawn()
@@ -611,7 +588,7 @@ T['add()']['Install']['works'] = function()
     { '(mini.deps) Installing `new_plugin`', 'INFO' },
     { '(mini.deps) (1/1) Installed `new_plugin`', 'INFO' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 
   -- Should not affect any environment variables
   eq(child.fn.environ(), ref_environ)
@@ -701,7 +678,7 @@ T['add()']['Install']['checks out non-default target'] = function()
     { '(mini.deps) (1/1) Installed `new_plugin`', 'INFO' },
     { '(mini.deps) (1/1) Checked out `hello` in `new_plugin`', 'INFO' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['add()']['Install']['can checkout to a not branch'] = function()
@@ -744,7 +721,7 @@ T['add()']['Install']['can checkout to a not branch'] = function()
     { '(mini.deps) (1/1) Installed `new_plugin`', 'INFO' },
     { '(mini.deps) (1/1) Checked out `stable_tag` in `new_plugin`', 'INFO' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['add()']['Install']['installs dependencies in parallel'] = function()
@@ -826,7 +803,7 @@ T['add()']['Install']['installs dependencies in parallel'] = function()
     { '(mini.deps) (3/3) Installed `dep_plugin_2`', 'INFO' },
     { '(mini.deps) (1/1) Checked out `master` in `dep_plugin_1`', 'INFO' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['add()']['Install']['can handle both present and not present plugins'] = new_set({
@@ -941,7 +918,7 @@ T['add()']['Install']['properly executes `*_install` hooks'] = function()
     { 'Dependency post_install' },
     { 'Target post_install' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['add()']['Install']['handles errors in hooks'] = function()
@@ -953,7 +930,7 @@ T['add()']['Install']['handles errors in hooks'] = function()
     })
   ]])
   --stylua: ignore
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.deps) Installing `new_plugin`', 'INFO' },
     { '(mini.deps) Error executing pre_install hook in `new_plugin`:\n[string "<nvim>"]:3: Error in `pre_install`', 'ERROR' },
     { '(mini.deps) (1/1) Installed `new_plugin`', 'INFO' },
@@ -1086,7 +1063,7 @@ T['add()']['Install']['handles process errors and warnings'] = function()
     { '(mini.deps) Error in `dep_plugin` during installing plugin\nERROR CODE 128', 'ERROR' },
     { '(mini.deps) Error in `new_plugin` during installing plugin\nERROR CODE 1\nCould not clone', 'ERROR' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['add()']['Install']['handles no `source` for absent plugin'] = function()
@@ -1099,7 +1076,7 @@ T['add()']['Install']['handles no `source` for absent plugin'] = function()
       'ERROR',
     },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['add()']['Install']['respects `config.job.n_threads`'] = function()
@@ -1173,7 +1150,7 @@ T['add()']['Install']['respects `config.job.timeout`'] = new_set({ n_retry = hel
       { '(mini.deps) Error in `dep_plugin` during installing plugin\nERROR CODE 1\nPROCESS REACHED TIMEOUT.', 'ERROR' },
       { '(mini.deps) Error in `new_plugin` during installing plugin\nERROR CODE 1\nPROCESS REACHED TIMEOUT.', 'ERROR' },
     }
-    validate_notifications(ref_notify_log)
+    validate_log('notify', ref_notify_log)
   end,
 })
 
@@ -1194,7 +1171,7 @@ T['add()']['Install']['respects `config.silent`'] = function()
   add({ source = 'user/new_plugin', checkout = 'hello' })
 
   -- Should produce no notifications
-  validate_notifications({})
+  validate_log('notify', {})
 end
 
 T['add()']['Install']['does not affect newly added session data'] = function()
@@ -1310,7 +1287,7 @@ T['update()']['works'] = function()
     { '(mini.deps) Warnings in `plugin_2` during update\nSome warning', 'WARN' },
     { '(mini.deps) Error in `plugin_3` during update\nERROR CODE 1\nError computing origin', 'ERROR' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 
   -- Should show confirmation buffer. Plugin entries should be in order of
   -- "error", "has changes", "no changes".
@@ -1655,7 +1632,7 @@ T['update()']['properly executes `*_checkout` hooks'] = function()
     { 'plugin_1 post_checkout' },
     { 'plugin_2 post_checkout' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['update()']['handles errors in hooks'] = function()
@@ -1679,7 +1656,7 @@ T['update()']['handles errors in hooks'] = function()
   ]])
   child.lua('MiniDeps.update(nil, { force = true, offline = true })')
   --stylua: ignore
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.deps) Error executing pre_checkout hook in `plugin_1`:\n[string "<nvim>"]:3: Error in `pre_checkout`', 'ERROR' },
     { '(mini.deps) (1/1) Checked out `main` in `plugin_1`', 'INFO' }
   })
@@ -1728,7 +1705,7 @@ T['update()']['respects `names` argument'] = function()
   local validate = function(names)
     child.clear_log('notify')
     update(names)
-    validate_notifications({
+    validate_log('notify', {
       { '(mini.deps) Downloading 1 update', 'INFO' },
       { '(mini.deps) (1/1) Downloaded update for `plugin_1`', 'INFO' },
     })
@@ -1742,7 +1719,7 @@ T['update()']['respects `names` argument'] = function()
   -- Should allow empty array
   child.clear_log('notify')
   update({})
-  validate_notifications({ { '(mini.deps) Nothing to update', 'INFO' } })
+  validate_log('notify', { { '(mini.deps) Nothing to update', 'INFO' } })
 end
 
 T['update()']['validates arguments'] = function()
@@ -1794,7 +1771,7 @@ T['update()']['respects `opts.force`'] = function()
     { '(mini.deps) (1/1) Downloaded update for `plugin_1`', 'INFO' },
     { '(mini.deps) (1/1) Checked out `main` in `plugin_1`', 'INFO' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 
   -- Should do actual checkout right away without confirmation
   validate_not_confirm_buf()
@@ -1854,8 +1831,8 @@ T['update()']['respects `opts.offline`'] = function()
   }
   validate_git_spawn_log(ref_git_spawn_log)
 
-  -- Should produce notifications
-  validate_notifications({})
+  -- Should produce no notifications
+  validate_log('notify', {})
 end
 
 T['update()']['respects `config.job.n_threads`'] = function()
@@ -1935,7 +1912,7 @@ T['update()']['respects `config.job.timeout`'] = new_set({ n_retry = helpers.get
       { '(mini.deps) Error in `plugin_1` during update\nERROR CODE 1\nPROCESS REACHED TIMEOUT.', 'ERROR' },
       { '(mini.deps) Error in `plugin_2` during update\nERROR CODE 1\nPROCESS REACHED TIMEOUT.', 'ERROR' },
     }
-    validate_notifications(ref_notify_log)
+    validate_log('notify', ref_notify_log)
   end,
 })
 
@@ -1961,7 +1938,7 @@ T['update()']['respects `config.silent`'] = function()
   child.lua('MiniDeps.update(nil, { force = true })')
 
   -- Should produce no notifications
-  validate_notifications({})
+  validate_log('notify', {})
 end
 
 T['update()']['handles process errors and warnings'] = function()
@@ -1998,7 +1975,7 @@ T['update()']['handles process errors and warnings'] = function()
     { '(mini.deps) Error in `plugin_1` during update\nERROR CODE 128', 'ERROR' },
     { '(mini.deps) Error in `plugin_2` during update\nERROR CODE 1\nBad `origin`', 'ERROR' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T['clean()'] = new_set({
@@ -2070,7 +2047,7 @@ T['clean()']['works'] = function()
   eq(child.lua_get('vim.fn.isdirectory(_G.info.not_in_session_2)'), 0)
 
   -- Should produce notifications
-  validate_notifications({ { '(mini.deps) (1/1) Deleted `plugin_not_in_session_2` from disk', 'INFO' } })
+  validate_log('notify', { { '(mini.deps) (1/1) Deleted `plugin_not_in_session_2` from disk', 'INFO' } })
 
   -- Should close confirm buffer
   validate_not_confirm_buf()
@@ -2085,7 +2062,7 @@ T['clean()']['can cancel confirm'] = function()
   -- Should not delete from disk
   eq(child.lua_get('vim.fn.isdirectory(_G.info.not_in_session_1)'), 1)
   eq(child.lua_get('vim.fn.isdirectory(_G.info.not_in_session_2)'), 1)
-  validate_notifications({})
+  validate_log('notify', {})
 end
 
 T['clean()']['respects `opts.force`'] = function()
@@ -2096,7 +2073,7 @@ T['clean()']['respects `opts.force`'] = function()
   eq(child.lua_get('vim.fn.isdirectory(_G.info.not_in_session_1)'), 0)
   eq(child.lua_get('vim.fn.isdirectory(_G.info.not_in_session_2)'), 0)
 
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.deps) (1/2) Deleted `plugin_not_in_session_1` from disk', 'INFO' },
     { '(mini.deps) (2/2) Deleted `plugin_not_in_session_2` from disk', 'INFO' },
   })
@@ -2105,14 +2082,14 @@ end
 T['clean()']['respects `config.silent`'] = function()
   child.lua('MiniDeps.config.silent = true')
   clean({ force = true })
-  validate_notifications({})
+  validate_log('notify', {})
 end
 
 T['clean()']['shows notification when nothing to clean'] = function()
   add('plugin_not_in_session_1')
   add('plugin_not_in_session_2')
   clean({ force = true })
-  validate_notifications({ { '(mini.deps) Nothing to clean', 'INFO' } })
+  validate_log('notify', { { '(mini.deps) Nothing to clean', 'INFO' } })
 end
 
 T['snap_get()'] = new_set({
@@ -2143,7 +2120,7 @@ T['snap_get()']['works'] = function()
   eq(snap, { plugin_1 = 'sha1head', start_plugin = 'sha2head' })
 
   -- Should not produce notifications
-  validate_notifications({})
+  validate_log('notify', {})
 end
 
 T['snap_get()']['checks for executable Git'] = function()
@@ -2170,7 +2147,7 @@ T['snap_get()']['handles process errors'] = function()
   eq(snap, { start_plugin = 'sha2head' })
 
   -- Should show error notifications
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.deps) Error in `plugin_1` during computing snapshot\nERROR CODE 1\nSome error', 'ERROR' },
   })
 end
@@ -2248,7 +2225,7 @@ T['snap_set()']['works'] = function()
     { '(mini.deps) (1/1) Checked out `new1head` in `plugin_1`', 'INFO' },
     { '(mini.deps) Error in `plugin_2` during applying snapshot\nERROR CODE 1\nError getting HEAD', 'ERROR' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 
   -- Should generate help tags in actually checked out plugins
   local tags_lines = child.fn.readfile(test_opt_dir .. '/plugin_1/doc/tags')
@@ -2340,9 +2317,7 @@ T['snap_save()']['works'] = function()
   validate(def_path)
 
   -- Should produce notifications
-  validate_notifications({
-    { '(mini.deps) Created snapshot at ' .. vim.inspect(def_path), 'INFO' },
-  })
+  validate_log('notify', { { '(mini.deps) Created snapshot at ' .. vim.inspect(def_path), 'INFO' } })
 
   -- Should respect `path`
   local path = test_dir_absolute .. '/test-snap-save/other-snap'
@@ -2507,7 +2482,10 @@ T['now()']['notifies about errors after everything is executed'] = function()
   ]])
 
   sleep(2 * small_time)
-  validate_notifications({ { 'Info', 'INFO' }, { 'Info', 'INFO' }, { 'errors.*Inside now()', 'ERROR' } }, true)
+  local notify_log = child.get_log('notify')
+  eq(#notify_log, 3)
+  eq({ notify_log[1], notify_log[2], { notify_log[3][2] } }, { { 'Info', 'INFO' }, { 'Info', 'INFO' }, { 'ERROR' } })
+  expect.match(notify_log[3][1], 'errors.*Inside now()')
 end
 
 T['now()']['shows all errors at once'] = function()
@@ -2516,7 +2494,10 @@ T['now()']['shows all errors at once'] = function()
     MiniDeps.now(function() error('Inside now() #2') end)
   ]])
   sleep(micro_time)
-  validate_notifications({ { 'errors.*Inside now%(%) #1.*Inside now%(%) #2', 'ERROR' } }, true)
+  local notify_log = child.get_log('notify')
+  eq(#notify_log, 1)
+  expect.match(notify_log[1][1], 'errors.*Inside now%(%) #1.*Inside now%(%) #2')
+  eq(notify_log[1][2], 'ERROR')
 end
 
 T['now()']['does not respect `config.silent`'] = function()
@@ -2524,7 +2505,10 @@ T['now()']['does not respect `config.silent`'] = function()
   child.lua('MiniDeps.config.silent = true')
   child.lua('MiniDeps.now(function() error("Inside now()") end)')
   sleep(micro_time)
-  validate_notifications({ { 'Inside now%(%)', 'ERROR' } }, true)
+  local notify_log = child.get_log('notify')
+  eq(#notify_log, 1)
+  expect.match(notify_log[1][1], 'Inside now%(%)')
+  eq(notify_log[1][2], 'ERROR')
 end
 
 T['later()'] = new_set()
@@ -2585,7 +2569,10 @@ T['later()']['notifies about errors after everything is executed'] = function()
   ]])
 
   sleep(2 * small_time)
-  validate_notifications({ { 'Info', 'INFO' }, { 'Info', 'INFO' }, { 'errors.*Inside later()', 'ERROR' } }, true)
+  local notify_log = child.get_log('notify')
+  eq(#notify_log, 3)
+  eq({ notify_log[1], notify_log[2], { notify_log[3][2] } }, { { 'Info', 'INFO' }, { 'Info', 'INFO' }, { 'ERROR' } })
+  expect.match(notify_log[3][1], 'errors.*Inside later()')
 end
 
 T['later()']['shows all errors at once'] = function()
@@ -2594,7 +2581,10 @@ T['later()']['shows all errors at once'] = function()
     MiniDeps.later(function() error('Inside later() #2') end)
   ]])
   sleep(2 * small_time)
-  validate_notifications({ { 'errors.*Inside later%(%) #1.*Inside later%(%) #2', 'ERROR' } }, true)
+  local notify_log = child.get_log('notify')
+  eq(#notify_log, 1)
+  expect.match(notify_log[1][1], 'errors.*Inside later%(%) #1.*Inside later%(%) #2')
+  eq(notify_log[1][2], 'ERROR')
 end
 
 T['later()']['does not respect `config.silent`'] = function()
@@ -2602,7 +2592,10 @@ T['later()']['does not respect `config.silent`'] = function()
   child.lua('MiniDeps.config.silent = true')
   child.lua('MiniDeps.later(function() error("Inside later()") end)')
   sleep(small_time)
-  validate_notifications({ { 'Inside later%(%)', 'ERROR' } }, true)
+  local notify_log = child.get_log('notify')
+  eq(#notify_log, 1)
+  expect.match(notify_log[1][1], 'Inside later%(%)')
+  eq(notify_log[1][2], 'ERROR')
 end
 
 -- Integration tests ----------------------------------------------------------

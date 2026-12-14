@@ -987,9 +987,7 @@ local restart = function(vimrc, restart_cmd)
   end
   if cmd_after_restart == nil then error('Could not detect restart "after" command') end
 
-  -- Mock `vim.notify` to test notification
-  local mock_notify_cmd = 'lua vim.notify = function(...) log("notify", { ... }) end'
-  local args = { '-u', vimrc or 'scripts/minimal_init.lua', '-c', mock_notify_cmd, '-c', cmd_after_restart }
+  local args = { '-u', vimrc or 'scripts/minimal_init.lua', '-c', cmd_after_restart }
   child.restart(args)
 end
 

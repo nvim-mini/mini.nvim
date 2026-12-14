@@ -126,26 +126,6 @@ local validate_git_spawn_log = function(ref_log)
   end
 end
 
--- - Notifications
-local mock_notify = function() child.lua('vim.notify = _G.with_args_log(function() end, "notify")') end
-
-local validate_notifications = function(ref_log, msg_pattern)
-  local notify_log = get_log('notify')
-  local n = math.max(#notify_log, #ref_log)
-  for i = 1, n do
-    local real, ref = notify_log[i], ref_log[i]
-    if real == nil then
-      eq('Real notify log does not have entry for present reference log entry', ref)
-    elseif ref == nil then
-      eq(real, 'Reference does not have entry for present notify log entry')
-    else
-      local expect_msg = msg_pattern and expect.match or eq
-      expect_msg(real[1], ref[1])
-      eq(real[2], child.lua_get('vim.log.levels.' .. ref[2]))
-    end
-  end
-end
-
 -- Output test set ============================================================
 local T = new_set({
   hooks = {
@@ -153,7 +133,6 @@ local T = new_set({
       child.setup()
       child.set_size(10, 15)
       mock_spawn()
-      mock_notify()
       mock_exepath()
 
       -- Populate child with frequently used paths
@@ -216,7 +195,7 @@ end
 
 T['setup()']['warns about missing executable'] = function()
   load_module({ job = { git_executable = 'no-git-is-available' } })
-  validate_notifications({ { '(mini.git) There is no `no-git-is-available` executable', 'WARN' } })
+  validate_log('notify', { { '(mini.git) There is no `no-git-is-available` executable', 'WARN' } })
 end
 
 T['setup()']['auto enables in all existing loaded buffers'] = function()
@@ -343,7 +322,7 @@ T['show_at_cursor()']["works in 'mini.deps' confirmation buffer"] = function()
     -- come from the next steps)
     validate_git_spawn_log({})
     clear_log('spawn')
-    validate_notifications({ { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
+    validate_log('notify', { { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
     clear_log('notify')
   end
 
@@ -373,7 +352,7 @@ T['show_at_cursor()']["works in 'mini.deps' confirmation buffer"] = function()
     }
     validate_git_spawn_log(ref_git_spawn_log)
     clear_log('spawn')
-    validate_notifications({})
+    validate_log('notify', {})
     clear_log('notify')
 
     -- Clean up
@@ -441,7 +420,7 @@ T['show_at_cursor()']['shows message if can not find commit'] = function()
 
   -- Commit at cursor
   show_at_cursor()
-  validate_notifications({ { '(mini.git) Can not show commit 093b29f2 in repo ' .. child.fn.getcwd(), 'WARN' } })
+  validate_log('notify', { { '(mini.git) Can not show commit 093b29f2 in repo ' .. child.fn.getcwd(), 'WARN' } })
   clear_log('notify')
 
   -- 'mini.deps' confirmation buffer
@@ -450,7 +429,7 @@ T['show_at_cursor()']['shows message if can not find commit'] = function()
 
   show_at_cursor()
   local path = '/home/user/.local/share/nvim/site/pack/deps/opt/plugin_b'
-  validate_notifications({ { '(mini.git) Can not show commit 093b29f2 in repo ' .. path, 'WARN' } })
+  validate_log('notify', { { '(mini.git) Can not show commit 093b29f2 in repo ' .. path, 'WARN' } })
 end
 
 T['show_at_cursor()']['works for diff source'] = function()
@@ -520,7 +499,7 @@ end
 
 T['show_at_cursor()']['works on nothing'] = function()
   expect.no_error(show_at_cursor)
-  validate_notifications({ { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
+  validate_log('notify', { { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
   clear_log('notify')
 
   -- Should work in non-path buffers
@@ -528,7 +507,7 @@ T['show_at_cursor()']['works on nothing'] = function()
   child.api.nvim_buf_set_name(0, 'minigit://2/git show')
   clear_log('spawn')
   expect.no_error(show_at_cursor)
-  validate_notifications({ { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
+  validate_log('notify', { { '(mini.git) Nothing Git-related to show at cursor', 'WARN' } })
   -- - Should not try to find git directory in "show range history" stage
   validate_git_spawn_log({})
 end
@@ -579,7 +558,7 @@ T['show_diff_source()']['works in not diff file'] = function()
   set_lines({ 'Not', 'a', 'patch' })
   set_cursor(3, 0)
   expect.no_error(show_diff_source)
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.git) Could not find diff source. Ensure that cursor is inside a valid diff lines of git log.', 'WARN' },
   })
 end
@@ -621,7 +600,7 @@ T['show_diff_source()']['correctly identifies source'] = function()
 
     expect.no_error(show_diff_source)
     validate_log('spawn', {})
-    validate_notifications({
+    validate_log('notify', {
       { '(mini.git) Could not find diff source. Ensure that cursor is inside a valid diff lines of git log.', 'WARN' },
     })
     clear_log('notify')
@@ -795,7 +774,7 @@ T['show_diff_source()']['works when there is no "before" file'] = function()
 
   validate_git_spawn_log({})
   clear_log('spawn')
-  validate_notifications({ { '(mini.git) No "before" as file was created', 'WARN' } })
+  validate_log('notify', { { '(mini.git) No "before" as file was created', 'WARN' } })
   clear_log('notify')
 
   -- Target "both" should show only "after" in a specified split
@@ -806,7 +785,7 @@ T['show_diff_source()']['works when there is no "before" file'] = function()
   eq(#child.api.nvim_tabpage_list_wins(0), 1)
   validate_minigit_name(0, 'show 5ed8432441b495fa9bd4ad2e4f635bae64e95cc2:dev/null')
 
-  validate_notifications({ { '(mini.git) No "before" as file was created', 'WARN' } })
+  validate_log('notify', { { '(mini.git) No "before" as file was created', 'WARN' } })
 end
 
 T['show_diff_source()']['works when there is no "after" file'] = function()
@@ -840,7 +819,7 @@ T['show_diff_source()']['works when there is no "after" file'] = function()
 
   validate_git_spawn_log({})
   clear_log('spawn')
-  validate_notifications({ { '(mini.git) No "after" as file was deleted', 'WARN' } })
+  validate_log('notify', { { '(mini.git) No "after" as file was deleted', 'WARN' } })
   clear_log('notify')
 
   -- Target "both" should show only "before" in a specified split
@@ -851,7 +830,7 @@ T['show_diff_source()']['works when there is no "after" file'] = function()
   eq(#child.api.nvim_tabpage_list_wins(0), 1)
   validate_minigit_name(0, 'show 5ed8432441b495fa9bd4ad2e4f635bae64e95cc2~:dev/null')
 
-  validate_notifications({ { '(mini.git) No "after" as file was deleted', 'WARN' } })
+  validate_log('notify', { { '(mini.git) No "after" as file was deleted', 'WARN' } })
 end
 
 T['show_diff_source()']['does not depend on cursor column'] = function()
@@ -1244,7 +1223,7 @@ T['show_range_history()']['does nothing in presence of uncommitted changes'] = f
   }
   validate_git_spawn_log(ref_git_spawn_log)
 
-  validate_notifications({
+  validate_log('notify', {
     { '(mini.git) Current file has uncommitted lines. Commit or stash before exploring history.', 'WARN' },
   })
 end
@@ -2461,7 +2440,7 @@ T[':Git']['works for subcommands which were not recognized as supported'] = func
   child.cmd('Git doesnotexist --hello')
   validate_command_init_setup()
   validate_command_call(4, { 'doesnotexist', '--hello' })
-  validate_notifications({ { '(mini.git) Success', 'INFO' } })
+  validate_log('notify', { { '(mini.git) Success', 'INFO' } })
   eq(#child.api.nvim_list_tabpages(), 1)
 end
 
@@ -2477,7 +2456,7 @@ T[':Git']['output']['in buffer when explicitly asked'] = function()
     child.cmd(modifier .. ' Git push')
     eq(get_buf() == init_buf_id, false)
     eq(get_lines(), { 'Pushed successfully' })
-    validate_notifications({})
+    validate_log('notify', {})
   end
 
   validate('tab')
@@ -2494,14 +2473,14 @@ T[':Git']['output']['in notifications when not in buffer'] = function()
   child.cmd('Git push')
   eq(get_buf() == init_buf_id, true)
   eq(get_lines(), { '' })
-  validate_notifications({ { '(mini.git) Pushed successfully', 'INFO' } })
+  validate_log('notify', { { '(mini.git) Pushed successfully', 'INFO' } })
 end
 
 T[':Git']['output']['is omitted if no or empty `stdout` was given'] = function()
   child.lua([[table.insert(_G.stdio_queue, { { 'out', '' } })]])
   child.cmd('Git log')
   eq(child.bo.filetype == 'git', false)
-  validate_notifications({})
+  validate_log('notify', {})
 end
 
 T[':Git']['output']['sets filetype for common subcommands'] = function()
@@ -2544,7 +2523,7 @@ T[':Git']['output']['respects `:silent` modifier'] = function()
     child.cmd(command)
     eq(get_buf() == init_buf_id, true)
     eq(get_lines(), { '' })
-    validate_notifications({})
+    validate_log('notify', {})
   end
 
   -- Should show nothing in buffer
@@ -2630,7 +2609,7 @@ T[':Git']['can show process errors'] = function()
   eq(child.bo.filetype == 'git', false)
   eq(get_lines(), { '' })
 
-  validate_notifications({ { '(mini.git) Error!\nExtra info', 'ERROR' } })
+  validate_log('notify', { { '(mini.git) Error!\nExtra info', 'ERROR' } })
 end
 
 T[':Git']['can show process warnings'] = function()
@@ -2641,7 +2620,7 @@ T[':Git']['can show process warnings'] = function()
   eq(child.bo.filetype, 'git')
   eq(get_lines(), { 'Hello' })
 
-  validate_notifications({ { '(mini.git) Diagnostic', 'WARN' } })
+  validate_log('notify', { { '(mini.git) Diagnostic', 'WARN' } })
 end
 
 T[':Git']['preserves environment variables'] = function()
@@ -2715,7 +2694,7 @@ T[':Git']['opens Git editor in current instance'] = new_set(
 
       -- Should not show timeout notification
       sleep(3 * small_time)
-      validate_notifications({})
+      validate_log('notify', {})
 
       -- Should not stop due to timeout
       local is_job_active = function() return child.lua_get('pcall(vim.fn.jobpid, _G.channel)') end
@@ -2734,7 +2713,7 @@ T[':Git']['opens Git editor in current instance'] = new_set(
       local ref_editmsg_lines = { 'My important text', '# This is a mock of Git template for its `GIT_EDITOR`' }
       eq(child.lua_get('_G.editmsg_lines'), ref_editmsg_lines)
 
-      validate_notifications({})
+      validate_log('notify', {})
 
       -- Should still be possible to timeout after this
       mock_spawn()
@@ -2746,7 +2725,7 @@ T[':Git']['opens Git editor in current instance'] = new_set(
 
       child.cmd('Git log')
       local ref_notify_log = { { '(mini.git) PROCESS REACHED TIMEOUT', 'WARN' }, { '(mini.git) \nHello', 'ERROR' } }
-      validate_notifications(ref_notify_log)
+      validate_log('notify', ref_notify_log)
     end,
   }
 )
@@ -2821,12 +2800,12 @@ end
 T[':Git']['checks for present executable'] = function()
   child.lua('vim.fn.exepath = function() return "" end')
   load_module()
-  validate_notifications({ { '(mini.git) There is no `git` executable', 'WARN' } })
+  validate_log('notify', { { '(mini.git) There is no `git` executable', 'WARN' } })
   clear_log('notify')
 
   child.cmd('Git log')
   eq(child.get_n_log('spawn'), 0)
-  validate_notifications({ { '(mini.git) There is no `git` executable', 'ERROR' } })
+  validate_log('notify', { { '(mini.git) There is no `git` executable', 'ERROR' } })
 end
 
 T[':Git']['respects `job.git_executable`'] = function()
@@ -2858,7 +2837,7 @@ T[':Git']['respects `job.timeout`'] = function()
     -- Shown as error because timeout is treated same as error
     { '(mini.git) \nHello', 'ERROR' },
   }
-  validate_notifications(ref_notify_log)
+  validate_log('notify', ref_notify_log)
 end
 
 T[':Git']['respects `command.split`'] = function()

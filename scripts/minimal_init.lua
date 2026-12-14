@@ -55,3 +55,16 @@ _G.with_args_log = function(f, log_name)
     return f(...)
   end
 end
+
+-- Mock `vim.notify` for easier test of how it is used (unless overridden)
+local level_names = {}
+for k, v in pairs(vim.log.levels) do
+  level_names[v] = k
+end
+vim.notify = function(msg, level, ...)
+  -- NOTE: logging level name makes it easier to test (doesn't need an extra
+  -- `child.lua_get('vim.log.levels.WARN')`)
+  local level_name = level_names[level]
+  if level ~= nil and level_name == nil then level_name = 'UNKNOWN' end
+  log('notify', { msg, level_name, ... })
+end

@@ -8,6 +8,7 @@ _G._logs = { events = {}, notify = {} }
 _G.log = function(log_name, x) table.insert(_G._logs[log_name], x) end
 _G.get_log = function(log_name) return _G._logs[log_name] end
 _G.clear_log = function(log_name) _G._logs[log_name] = {} end
+vim.notify = function(...) log('notify', { ... }) end
 
 -- Track session relevant events to test that they are triggered
 local f = function(ev) log('events', ev.event) end
