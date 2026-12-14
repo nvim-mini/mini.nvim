@@ -1297,11 +1297,9 @@ T['setup_restore_cursor()']['does not restore if position is already set'] = fun
 end
 
 T['setup_restore_cursor()']['does not restore if position is outdated'] = function()
-  edit(restore_cursor_test_file)
-
   -- Ensure that file content won't change even on test case error
-  local true_lines = get_lines()
-  MiniTest.finally(function() vim.fn.writefile(true_lines, restore_cursor_test_file) end)
+  child.finally_ensure_content(restore_cursor_test_file)
+  edit(restore_cursor_test_file)
 
   set_cursor(10, 3)
   child.cmd('wshada!')

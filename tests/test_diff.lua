@@ -6,7 +6,7 @@ local new_set = MiniTest.new_set
 
 -- Helpers with child processes
 local load_module = function(config) child.mini_load('diff', config) end
-local unload_module = function(config) child.mini_unload('diff', config) end
+local unload_module = function() child.mini_unload('diff') end
 local set_cursor = function(...) return child.set_cursor(...) end
 local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
@@ -1217,9 +1217,8 @@ T['gen_source']['save()'] = new_set()
 
 T['gen_source']['save()']['works'] = function()
   child.lua('MiniDiff.config.source = MiniDiff.gen_source.save()')
+  child.finally_ensure_content(test_file_path)
   edit(test_file_path)
-  local init_lines = get_lines()
-  MiniTest.finally(function() child.fn.writefile(init_lines, test_file_path) end)
 
   local validate_ref_text = function(ref) eq(get_buf_data(0).ref_text, ref) end
 
@@ -1277,15 +1276,8 @@ end
 T['gen_source']['save()']['works with BOM bytes'] = function()
   child.lua('MiniDiff.config.source = MiniDiff.gen_source.save()')
   local path = test_dir_absolute .. '/file-bom'
+  child.finally_ensure_content(path)
   edit(path)
-
-  local init_content = child.fn.readblob(path, 'b')
-  MiniTest.finally(function()
-    local file = io.open(path, 'w')
-    assert(file)
-    file:write(init_content)
-    file:close()
-  end)
 
   local validate_ref_text = function(ref) eq(get_buf_data(0).ref_text, ref) end
 
@@ -3659,9 +3651,8 @@ T['Array of sources']['works with built-in sources'] = function()
     MiniDiff.config.source = { MiniDiff.gen_source.git(), MiniDiff.gen_source.save() }
     MiniDiff.config.delay.text_change = _G.text_change_delay
   ]])
+  child.finally_ensure_content(git_file_path)
   edit(git_file_path)
-  local init_lines = get_lines()
-  MiniTest.finally(function() child.fn.writefile(init_lines, git_file_path) end)
 
   eq(is_buf_enabled(0), true)
   local ref_summary_saved = { add = 0, change = 0, delete = 0, n_ranges = 0, source_name = 'save' }

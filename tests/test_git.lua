@@ -1888,6 +1888,7 @@ T['Tracking']['reacts to content change outside of current session'] = function(
     }
   ]])
 
+  child.finally_ensure_content(git_file_path)
   edit(git_file_path)
   vim.fn.writefile({ '' }, git_file_path)
   child.cmd('checktime')
@@ -2056,7 +2057,9 @@ T['Tracking']['reacts to change in HEAD'] = function()
 
   -- Should react to change of HEAD
   eq(get_buf_data().head_name, 'main')
-  child.fn.writefile({ 'ref: refs/heads/tmp' }, git_repo_dir .. '/HEAD')
+  local path_head = git_repo_dir .. '/HEAD'
+  child.finally_ensure_content(path_head)
+  child.fn.writefile({ 'ref: refs/heads/tmp' }, path_head)
 
   sleep(repo_watch_delay - small_time)
   eq(get_buf_data().head_name, 'main')
@@ -2203,7 +2206,9 @@ T['Tracking']['redraws statusline when summary is updated'] = function()
   child.expect_screenshot()
 
   -- Branch change
-  child.fn.writefile({ 'ref: refs/heads/tmp' }, git_repo_dir .. '/HEAD')
+  local path_head = git_repo_dir .. '/HEAD'
+  child.finally_ensure_content(path_head)
+  child.fn.writefile({ 'ref: refs/heads/tmp' }, path_head)
   sleep(repo_watch_delay + small_time)
   child.expect_screenshot()
 
@@ -2650,8 +2655,7 @@ T[':Git']['opens Git editor in current instance'] = new_set(
       local editmsg_path = git_repo_dir .. path_sep .. 'COMMIT_EDITMSG'
       if child.fn.has('nvim-0.13') == 1 then editmsg_path = editmsg_path:gsub('\\', '/') end
       child.lua('_G.editmsg_path = ' .. vim.inspect(editmsg_path))
-      local cur_lines = vim.fn.readfile(editmsg_path)
-      MiniTest.finally(function() vim.fn.writefile(cur_lines, editmsg_path) end)
+      child.finally_ensure_content(editmsg_path)
 
       -- Mock Git calling its editor
       child.lua([[
