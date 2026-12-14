@@ -889,7 +889,7 @@ T['start()']['allows custom mappings'] = function()
 
   -- Should work in global and local config
   -- - Should be executed with source's cwd set as current directory
-  child.lua('_G.global_func = _G.with_args_log(function() log("global", vim.fn.getcwd()) end, "global")')
+  child.lua('_G.global_func = _G.with_args_log(function() _G.cur_cwd = vim.fn.getcwd() end, "global")')
   child.lua('MiniPick.config.mappings.custom_global = { char = "<C-d>", func = _G.global_func }')
 
   child.lua('_G.cwd = ' .. vim.inspect(test_dir_absolute))
@@ -901,7 +901,8 @@ T['start()']['allows custom mappings'] = function()
   })]])
 
   type_keys('<C-d>')
-  validate_log('global', { {}, test_dir_absolute })
+  validate_log('global', { {} })
+  eq_path(child.lua_get('_G.cur_cwd'), test_dir_absolute)
   eq(is_picker_active(), true)
 
   type_keys('a', '<BS>')
