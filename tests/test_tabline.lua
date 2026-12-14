@@ -225,6 +225,17 @@ T['make_tabline_string()']['works with "problematic" labels'] = function()
 
   -- Should have double `%` to escape it and show properly
   eq(eval_tabline(), ' bad%%new.file.lua ')
+
+  -- Problematic trailing slash (in particular on Neovim>=0.13)
+  child.cmd('%bwipeout')
+  child.cmd('edit tests/dir-tabline/')
+  eq(eval_tabline(), ' dir-tabline ')
+
+  if helpers.is_windows() then
+    child.cmd('%bwipeout')
+    child.cmd('edit tests\\dir-tabline\\')
+    eq(eval_tabline(), ' dir-tabline ')
+  end
 end
 
 T['make_tabline_string()']['works if nothing to be shown'] = function()

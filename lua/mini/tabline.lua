@@ -303,8 +303,9 @@ H.construct_label_data = function(buf_id)
 
   local bufpath = vim.api.nvim_buf_get_name(buf_id)
   if bufpath ~= '' then
-    -- Process path buffer
+    -- Process path buffer, taking into account possible trailing slash
     label = vim.fn.fnamemodify(bufpath, ':t')
+    if label == '' then label = vim.fn.fnamemodify(bufpath, ':h:t') end
     label_extender = H.make_path_extender(buf_id)
   else
     -- Process unnamed buffer
