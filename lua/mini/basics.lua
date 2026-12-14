@@ -209,8 +209,6 @@ end
 ---  | gP    | Normal, Visual  | Paste from system clipboard                   |
 ---  | gV    | Normal          | Visually select latest changed or yanked text |
 ---  | g/    | Visual          | Search inside current visual selection        |
----  | *     | Visual          | Search forward for current visual selection   |
----  | #     | Visual          | Search backward for current visual selection  |
 ---  | <C-c> | Normal          | Stop, clear, redraw                           |
 ---  | <C-s> | Normal, Visual, | Save and go to Normal mode                    |
 ---  |       |     Insert      |                                               |
