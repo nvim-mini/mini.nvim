@@ -14,6 +14,10 @@ local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
+
+-- Common test wrappers
+local map = forward_lua('MiniPairs.map')
 
 -- Make helpers
 local get_term_channel = function()
@@ -236,26 +240,24 @@ local validate_cmdline = function(line, pos)
   eq(child.fn.getcmdpos(), pos or line:len() + 1)
 end
 
-local apply_map = function(fun_name, args_string)
+local apply_map = function(fun_name, ...)
+  -- Apply mapping function of the same scope
   -- If testing `MiniPairs.map_buf()`, apply it in current buffer
-  local is_buf_local = fun_name == 'map_buf' or fun_name == 'unmap_buf'
+  child.lua.f = vim.endswith(fun_name, '_buf') and function(...) return MiniPairs.map_buf(0, ...) end
+    or function(...) return MiniPairs.map(...) end
 
-  -- Apply mapping function of same scope
-  local fun_name_actual = ({ map = 'map', unmap = 'map', map_buf = 'map_buf', unmap_buf = 'map_buf' })[fun_name]
-
-  local command = ('MiniPairs.%s(%s%s)'):format(fun_name_actual, is_buf_local and '0, ' or '', args_string)
-  child.lua(command)
+  child.lua.args = { ... }
+  child.lua('_G.f(unpack(_G.args))')
 end
 
-local apply_unmap = function(fun_name, args_string)
+local apply_unmap = function(fun_name, ...)
+  -- Apply mapping function of the same scope
   -- If testing `MiniPairs.map_buf()`, apply it in current buffer
-  local is_buf_local = fun_name == 'map_buf' or fun_name == 'unmap_buf'
+  child.lua.f = vim.endswith(fun_name, '_buf') and function(...) return MiniPairs.unmap_buf(0, ...) end
+    or function(...) return MiniPairs.unmap(...) end
 
-  -- Apply mapping function of same scope
-  local fun_name_actual = ({ map = 'unmap', unmap = 'unmap', map_buf = 'unmap_buf', unmap_buf = 'unmap_buf' })[fun_name]
-
-  local command = ('MiniPairs.%s(%s%s)'):format(fun_name_actual, is_buf_local and '0, ' or '', args_string)
-  child.lua(command)
+  child.lua.args = { ... }
+  child.lua('_G.f(unpack(_G.args))')
 end
 
 -- Output test set ============================================================
@@ -430,7 +432,7 @@ T['map()/map_buf()']['work'] = function(fun_name)
   validate_no('bs', 'i', '<>')
   validate_no('cr', '<>')
 
-  apply_map(fun_name, [['i', '<', { action = 'open', pair = '<>' }]])
+  apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>' })
 
   validate_open('i', '<', '<>')
   validate_bs('i', '<>')
@@ -458,7 +460,7 @@ T['map()/map_buf()']['create mapping properly'] = function(fun_name)
   no_open()
 
   child.api.nvim_set_current_buf(buffers.cur)
-  apply_map(fun_name, [['i', '<', { action = 'open', pair = '<>' }]])
+  apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>' })
   has_open()
 
   child.api.nvim_set_current_buf(buffers.new)
@@ -471,8 +473,7 @@ end
 
 T['map()/map_buf()']['respect `mode` argument'] = function(fun_name)
   local validate = function(mode)
-    local command = ([['%s', '<', { action = 'open', pair = '<>' }]]):format(mode)
-    apply_map(fun_name, command)
+    apply_map(fun_name, mode, '<', { action = 'open', pair = '<>' })
     validate_open(mode, '<', '<>')
   end
 
@@ -485,22 +486,22 @@ T['map()/map_buf()']['respect `mode` argument'] = function(fun_name)
 end
 
 T['map()/map_buf()']['respect `lhs` argument'] = function(fun_name)
-  apply_map(fun_name, [['i', '<', { action = 'open', pair = '<>' }]])
+  apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>' })
   validate_open('i', '<', '<>')
 
-  apply_map(fun_name, [['i', '$', { action = 'open', pair = '$%' }]])
+  apply_map(fun_name, 'i', '$', { action = 'open', pair = '$%' })
   validate_open('i', '$', '$%')
 end
 
 T['map()/map_buf()']['respect `action` and `pair` of `pair_info` argument'] = function(fun_name)
-  apply_map(fun_name, [['i', '>', { action = 'close', pair = '<>' }]])
+  apply_map(fun_name, 'i', '>', { action = 'close', pair = '<>' })
   validate_close('i', '>', '<>')
 end
 
 T['map()/map_buf()']['respect `neigh_pattern` of `pair_info` argument'] = function(fun_name)
   -- It should insert pair only when cursor after whitespace and before
   -- letter 'a'
-  apply_map(fun_name, [['i', '<', { action = 'open', pair = '<>', neigh_pattern = '%sa' }]])
+  apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>', neigh_pattern = '%sa' })
 
   local test = function()
     -- Use typing delay to poke eventloop and enable correct neighbor pattern
@@ -521,7 +522,7 @@ T['map()/map_buf()']['respect `neigh_pattern` of `pair_info` argument'] = functi
 end
 
 T['map()/map_buf()']['respect `register` of `pair_info` argument'] = function(fun_name)
-  apply_map(fun_name, [['i', '<', { action = 'open', pair = '<>', register = { bs = true, cr = false } }]])
+  apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>', register = { bs = true, cr = false } })
 
   validate_bs('i', '<>')
   validate_no('cr', '<>')
@@ -530,7 +531,7 @@ end
 T['map()/map_buf()']['respect `opts` or `pair_info` argument'] = function(fun_name)
   -- Throws error because mapping `(` should already exist
   expect.error(
-    function() apply_map(fun_name, [['i', '(', { action = 'open', pair = '()' }, { unique = true }]]) end,
+    function() apply_map(fun_name, 'i', '(', { action = 'open', pair = '()' }, { unique = true }) end,
     '[Mm]apping.*exists'
   )
 end
@@ -538,11 +539,11 @@ end
 T['map()/map_buf()']['create mappings for `<BS>` in new mode'] = function(fun_name)
   -- Should not override existing one
   child.cmd('cnoremap <BS> <Cmd>echo "Hello"<CR>')
-  apply_map(fun_name, '"c", "<", { action = "open", pair = "<>" }')
+  apply_map(fun_name, 'c', '<', { action = 'open', pair = '<>' })
   expect.match(child.cmd_capture('cmap <BS>'), 'echo "Hello"')
   child.cmd('cunmap <BS>')
 
-  apply_map(fun_name, '"c", "<", { action = "open", pair = "<>" }')
+  apply_map(fun_name, 'c', '<', { action = 'open', pair = '<>' })
   expect.match(child.cmd_capture('cmap <BS>'), 'MiniPairs%.bs')
   validate_bs('c', '<>')
 end
@@ -550,16 +551,16 @@ end
 T['map()/map_buf()']['create mappings for `<CR>` in new mode'] = function(fun_name)
   -- Should not override existing one
   child.cmd('inoremap <CR> <Cmd>echo "Hello"<CR>')
-  apply_map(fun_name, '"i", "<", { action = "open", pair = "<>" }')
+  apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>' })
   expect.match(child.cmd_capture('imap <CR>'), 'echo "Hello"')
   child.cmd('iunmap <CR>')
 
-  apply_map(fun_name, '"i", "<", { action = "open", pair = "<>" }')
+  apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>' })
   expect.match(child.cmd_capture('imap <CR>'), 'MiniPairs%.cr')
   validate_cr('<>')
 end
 
-local make_test_map = function(fun_name) apply_map(fun_name, [['i', '<', { action = 'open', pair = '<>' }]]) end
+local make_test_map = function(fun_name) apply_map(fun_name, 'i', '<', { action = 'open', pair = '<>' }) end
 
 local has_test_map = function()
   validate_open('i', '<', '<>')
@@ -587,7 +588,7 @@ T['unmap()/unmap_buf()']['work'] = function(fun_name)
   make_test_map(fun_name)
   has_test_map()
 
-  apply_unmap(fun_name, [['i', '<', '<>']])
+  apply_unmap(fun_name, 'i', '<', '<>')
   no_test_map()
 end
 
@@ -603,7 +604,7 @@ T['unmap()/unmap_buf()']['delete mapping properly'] = function(fun_name)
   has_test_map()
 
   child.api.nvim_set_current_buf(buffers.cur)
-  apply_unmap(fun_name, [['i', '<', '<>']])
+  apply_unmap(fun_name, 'i', '<', '<>')
   no_test_map()
 
   child.api.nvim_set_current_buf(buffers.new)
@@ -615,31 +616,31 @@ T['unmap()/unmap_buf()']['delete mapping properly'] = function(fun_name)
 end
 
 T['unmap()/unmap_buf()']['respect `mode` argument'] = function(fun_name)
-  apply_map(fun_name, [['c', '<', { action = 'open', pair = '<>' }]])
+  apply_map(fun_name, 'c', '<', { action = 'open', pair = '<>' })
   validate_open('c', '<', '<>')
   validate_bs('c', '<>')
 
-  apply_unmap(fun_name, [['c', '<', '<>']])
+  apply_unmap(fun_name, 'c', '<', '<>')
   validate_no('open', 'c', '<', '<>')
   validate_no('bs', 'c', '<>')
 end
 
 T['unmap()/unmap_buf()']['require explicit `pair` argument'] = function(fun_name)
-  expect.error(function() apply_unmap(fun_name, [['i', '(']]) end, 'pair.*string')
+  expect.error(function() apply_unmap(fun_name, 'i', '(') end, 'pair.*string')
 end
 
 T['unmap()/unmap_buf()']['allow empty string for `pair` argument to not unregister pair'] = function(fun_name)
   make_test_map(fun_name)
   has_test_map()
 
-  apply_unmap(fun_name, [['i', '<', '']])
+  apply_unmap(fun_name, 'i', '<', '')
   validate_no('open', 'i', '<', '<>')
   validate_bs('i', '<>')
   validate_cr('<>')
 end
 
 T['unmap()/unmap_buf()']['work for already missing mapping'] = function(fun_name)
-  expect.no_error(function() apply_unmap(fun_name, [['c', '%', '%%']]) end)
+  expect.no_error(function() apply_unmap(fun_name, 'c', '%', '%%') end)
 end
 
 -- Integration tests ==========================================================
@@ -656,7 +657,7 @@ end
 
 T['Open action']['works with multibyte characters'] = function()
   -- Insert mode
-  child.lua('MiniPairs.map("i", "ы", { action = "open", pair = "ы」" } )')
+  map('i', 'ы', { action = 'open', pair = 'ы」' })
   type_keys('i', 'ы')
   eq(get_lines(), { 'ы」' })
   eq(get_cursor(), { 1, 2 })
@@ -676,7 +677,7 @@ T['Open action']['works with multibyte characters'] = function()
 
   -- Command-line mode
   child.ensure_normal_mode()
-  child.lua('MiniPairs.map("c", "ы", { action = "open", pair = "ы」" } )')
+  map('c', 'ы', { action = 'open', pair = 'ы」' })
   type_keys(':', 'ы')
   eq(child.fn.getcmdline(), 'ы」')
   eq(child.fn.getcmdpos(), 3)
@@ -701,7 +702,7 @@ T['Open action']['works in special lines'] = function()
   child.ensure_normal_mode()
 
   -- - Command-line mode
-  child.lua('MiniPairs.map("c", "(", { action = "open", pair = "()" } )')
+  map('c', '(', { action = 'open', pair = '()' })
   type_keys(':', '<C-v>000', 'null byte', '(')
   eq(child.fn.getcmdline(), '\nnull byte()')
 end
@@ -723,7 +724,7 @@ T['Open action']['does not break undo sequence in Insert mode'] = function()
 end
 
 T['Open action']['works with visible wildmenu'] = function()
-  apply_map('map', '"c", "<", { action = "open", pair = "<>" }')
+  apply_map('map', 'c', '<', { action = 'open', pair = '<>' })
   type_keys(':', '<Tab>', '<')
   validate_cmdline('!<>', 3)
 end
@@ -769,7 +770,7 @@ end
 
 T['Close action']['works with multibyte characters'] = function()
   -- Insert mode
-  child.lua('MiniPairs.map("i", "」", { action = "close", pair = "ы」" } )')
+  map('i', '」', { action = 'close', pair = 'ы」' })
   type_keys('i', 'ы', '」', '<Left>')
   eq(get_lines(), { 'ы」' })
   eq(get_cursor(), { 1, 2 })
@@ -792,7 +793,7 @@ T['Close action']['works with multibyte characters'] = function()
 
   -- Command-line mode
   child.ensure_normal_mode()
-  child.lua('MiniPairs.map("c", "」", { action = "close", pair = "ы」" } )')
+  map('c', '」', { action = 'close', pair = 'ы」' })
   type_keys(':', 'ы', '」', '<Left>')
   eq(child.fn.getcmdline(), 'ы」')
   eq(child.fn.getcmdpos(), 3)
@@ -822,7 +823,7 @@ T['Close action']['works in special lines'] = function()
   child.ensure_normal_mode()
 
   -- - Command-line mode
-  child.lua('MiniPairs.map("c", ")", { action = "close", pair = "()" } )')
+  map('c', ')', { action = 'close', pair = '()' })
   type_keys(':', '<C-v>000', 'null byte()<Left>', ')')
   eq(child.fn.getcmdline(), '\nnull byte()')
   eq(child.fn.getcmdpos(), 13)
@@ -845,9 +846,9 @@ T['Close action']['does not break undo sequence in Insert mode'] = function()
 end
 
 T['Close action']['works with visible wildmenu'] = function()
-  apply_map('map', '"c", "(", { action = "open", pair = "()" }')
-  apply_map('map', '"c", ")", { action = "close", pair = "()" }')
-  child.lua('_G.AAA = 1')
+  apply_map('map', 'c', '(', { action = 'open', pair = '()' })
+  apply_map('map', 'c', ')', { action = 'close', pair = '()' })
+  child.lua.AAA = 1
   type_keys(':', 'lua print(1 + ', '<Tab>')
   validate_cmdline('lua print(1 + AAA)', 18)
 
@@ -923,7 +924,7 @@ end
 
 T['Closeopen action']['works with multibyte characters'] = function()
   -- Insert mode
-  child.lua('MiniPairs.map("i", "」", { action = "closeopen", pair = "」」" } )')
+  map('i', '」', { action = 'closeopen', pair = '」」' })
   type_keys('i', '」')
   eq(get_lines(), { '」」' })
   eq(get_cursor(), { 1, 3 })
@@ -946,7 +947,7 @@ T['Closeopen action']['works with multibyte characters'] = function()
 
   -- Command-line mode
   child.ensure_normal_mode()
-  child.lua('MiniPairs.map("c", "」", { action = "closeopen", pair = "」」" } )')
+  map('c', '」', { action = 'closeopen', pair = '」」' })
   type_keys(':', '」')
   eq(child.fn.getcmdline(), '」」')
   eq(child.fn.getcmdpos(), 4)
@@ -978,7 +979,7 @@ T['Closeopen action']['works in special lines'] = function()
   child.ensure_normal_mode()
 
   -- - Command-line mode
-  child.lua([[MiniPairs.map('c', '"', { action = 'closeopen', pair = '""' } )]])
+  map('c', '"', { action = 'closeopen', pair = '""' })
   type_keys(':', '<C-v>000', 'null byte', '"')
   eq(child.fn.getcmdline(), '\nnull byte""')
   eq(child.fn.getcmdpos(), 12)
@@ -1019,8 +1020,8 @@ T['Closeopen action']['does not break undo sequence in Insert mode'] = function(
 end
 
 T['Closeopen action']['works with visible wildmenu'] = function()
-  apply_map('map', '"c", "`", { action = "closeopen", pair = "``" }')
-  child.lua('_G.AAA = 1')
+  apply_map('map', 'c', '`', { action = 'closeopen', pair = '``' })
+  child.lua.AAA = 1
   type_keys(':', 'lua print`1 + ', '<Tab>')
   validate_cmdline('lua print`1 + AAA`', 18)
 

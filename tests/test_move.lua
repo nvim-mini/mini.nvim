@@ -13,6 +13,7 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
 local get_fold_range = function(line_num) return { child.fn.foldclosed(line_num), child.fn.foldclosedend(line_num) } end
 
@@ -127,7 +128,7 @@ end
 
 T['move_selection()'] = new_set()
 
-local move = function(direction, opts) child.lua('MiniMove.move_selection(...)', { direction, opts }) end
+local move = forward_lua('MiniMove.move_selection')
 
 T['move_selection()']['works charwise horizontally'] = function()
   -- Test for this many moves because there can be special cases when movement
@@ -622,7 +623,7 @@ T['move_selection()']['respects `opts.reindent_linewise`'] = function()
   move('up')
   validate_state({ 'XX', '\taa' }, { { 1, 1 }, { 1, 1 } })
 
-  child.lua('MiniMove.config.options.reindent_linewise = false')
+  child.lua['MiniMove.config.options.reindent_linewise'] = false
   move('down')
   validate_state({ '\taa', 'XX' }, { { 2, 1 }, { 2, 1 } })
 end
@@ -966,7 +967,7 @@ T['move_selection()']['respects `vim.{g,b}.minimove_disable`'] = new_set({
 
 T['move_line()'] = new_set()
 
-local move_line = function(direction, opts) child.lua('MiniMove.move_line(...)', { direction, opts }) end
+local move_line = forward_lua('MiniMove.move_line')
 
 T['move_line()']['works vertically'] = function()
   set_lines({ 'XX', 'aa', 'bb', 'cc' })
@@ -1080,7 +1081,7 @@ T['move_line()']['respects `opts.reindent_linewise`'] = function()
   move_line('up')
   validate_line_state({ 'XX', '\taa' }, { 1, 1 })
 
-  child.lua('MiniMove.config.options.reindent_linewise = false')
+  child.lua['MiniMove.config.options.reindent_linewise'] = false
   move_line('down')
   validate_line_state({ '\taa', 'XX' }, { 2, 1 })
 end

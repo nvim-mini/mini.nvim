@@ -85,8 +85,8 @@ T['toggle_diagnostic()'] = new_set()
 local toggle_diagnostic = function() return child.lua_get('MiniBasics.toggle_diagnostic()') end
 
 T['toggle_diagnostic()']['works'] = function()
-  child.lua('vim.diagnostic.enable = function(enable) vim.b.diag_status = enable and "enabled" or "disabled" end')
-  child.lua('vim.diagnostic.is_enabled = function(enable) return vim.b.diag_status ~= "disabled" end')
+  child.lua['vim.diagnostic.enable'] = function(enable) vim.b.diag_status = enable and 'enabled' or 'disabled' end
+  child.lua['vim.diagnostic.is_enabled'] = function() return vim.b.diag_status ~= 'disabled' end
   load_module()
 
   -- Should disable on per-buffer basis
@@ -638,8 +638,8 @@ T['Mappings']['Toggle options']['shows feedback about new value'] = function()
 end
 
 T['Mappings']['Toggle options']['works with diagnostic'] = function()
-  child.lua('vim.diagnostic.enable = function(enable) vim.b.diag_status = enable and "enabled" or "disabled" end')
-  child.lua('vim.diagnostic.is_enabled = function(enable) return vim.b.diag_status ~= "disabled" end')
+  child.lua['vim.diagnostic.enable'] = function(enable) vim.b.diag_status = enable and 'enabled' or 'disabled' end
+  child.lua['vim.diagnostic.is_enabled'] = function() return vim.b.diag_status ~= 'disabled' end
   load_module()
 
   -- Should disable on per-buffer basis
@@ -1044,7 +1044,8 @@ T['Autocommands']['start Terminal mode only if target terminal is current'] = fu
   load_module()
 
   local init_buf_id = child.api.nvim_get_current_buf()
-  child.lua([[vim.api.nvim_buf_call(vim.api.nvim_create_buf(true, false), function() vim.cmd('terminal') end)]])
+  child.lua.new_buf_id = child.api.nvim_create_buf(true, false)
+  child.lua('vim.api.nvim_buf_call(_G.new_buf_id, function() vim.cmd("terminal") end)')
 
   eq(child.api.nvim_get_current_buf(), init_buf_id)
   eq(child.fn.mode(), 'n')

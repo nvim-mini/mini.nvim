@@ -99,7 +99,7 @@ T['highlight()']['respects `config.only_in_normal_buffers`'] = new_set({
   },
 }, {
   test = function(option_value, buftype)
-    child.lua('MiniTrailspace.config.only_in_normal_buffers = ' .. tostring(option_value))
+    child.lua['MiniTrailspace.config.only_in_normal_buffers'] = option_value
     child.bo.buftype = buftype
     child.lua('MiniTrailspace.highlight()')
     child.expect_screenshot()

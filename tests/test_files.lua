@@ -55,25 +55,12 @@ end
 local validate_file_content = function(path, lines) eq(child.fn.readfile(path), lines) end
 
 local validate_tree = function(dir, ref_tree)
-  child.lua('_G.dir = ' .. vim.inspect(dir))
-  local tree = child.lua([[
-    local read_dir
-    read_dir = function(path, res)
-      res = res or {}
-      local fs = vim.uv.fs_scandir(path)
-      local name, fs_type = vim.uv.fs_scandir_next(fs)
-      while name do
-        local cur_path = path .. '/' .. name
-        table.insert(res, cur_path .. (fs_type == 'directory' and '/' or ''))
-        if fs_type == 'directory' then read_dir(cur_path, res) end
-        name, fs_type = vim.uv.fs_scandir_next(fs)
-      end
-      return res
-    end
-    local dir_len = _G.dir:len()
-    return vim.tbl_map(function(p) return p:sub(dir_len + 2) end, read_dir(_G.dir))
-  ]])
+  local tree = {}
+  for name, fs_type in vim.fs.dir(dir, { depth = math.huge }) do
+    table.insert(tree, name .. (fs_type == 'directory' and '/' or ''))
+  end
   table.sort(tree)
+
   local ref = vim.deepcopy(ref_tree)
   table.sort(ref)
   eq(tree, ref)
@@ -140,21 +127,18 @@ end
 local mock_win_functions = function() child.cmd('source tests/dir-files/mock-win-functions.lua') end
 
 local mock_confirm = function(user_choice)
-  child.lua(string.format('vim.fn.confirm = _G.with_args_log(function(...) return %d end, "confirm")', user_choice))
+  child.lua.user_choice = user_choice
+  child.lua('vim.fn.confirm = _G.with_args_log(function() return _G.user_choice end, "confirm")')
 end
 
 local mock_stdpath_data = function()
   local data_dir = make_test_path('data')
-  local lua_cmd = string.format(
-    [[
-    _G.stdpath_orig = vim.fn.stdpath
-    vim.fn.stdpath = function(what)
-      if what == 'data' then return %s end
-      return _G.stdpath_orig(what)
-    end]],
-    vim.inspect(data_dir)
-  )
-  child.lua(lua_cmd)
+  child.lua.data_dir = data_dir
+  child.lua('_G.stdpath_orig = vim.fn.stdpath')
+  child.lua['vim.fn.stdpath'] = function(what)
+    if what == 'data' then return _G.data_dir end
+    return _G.stdpath_orig(what)
+  end
   return data_dir
 end
 
@@ -450,7 +434,7 @@ T['open()']['uses icon provider'] = function()
   close()
 
   -- Should fall back to 'nvim-web-devicons'
-  child.lua('_G.MiniIcons = nil')
+  child.lua.MiniIcons = nil
 
   open(make_test_path('real'))
   child.expect_screenshot()
@@ -458,7 +442,7 @@ end
 
 T['open()']['uses `MiniIcons.get()` with full path'] = function()
   child.set_size(15, 60)
-  child.lua([[vim.filetype.add({ pattern = { ['.*/common/.*%-file'] = 'make' } })]])
+  child.lua('vim.filetype.add({ pattern = { [".*/common/.*%-file"] = "make" } })')
   child.lua('require("mini.icons").setup()')
   open(test_dir_path)
   child.expect_screenshot()
@@ -508,20 +492,13 @@ T['open()']['history']['respects `use_latest`'] = function()
 end
 
 T['open()']['history']['prefers global config before taking from history'] = function()
-  child.lua([[
-    _G.filter_starts_from_a = function(fs_entry) return vim.startswith(fs_entry.name, 'a') end
-    _G.filter_starts_from_b = function(fs_entry) return vim.startswith(fs_entry.name, 'b') end
-  ]])
-
-  local lua_cmd = string.format(
-    'MiniFiles.open(%s, false, { content = { filter = _G.filter_starts_from_a } })',
-    vim.inspect(test_dir_path)
-  )
-  child.lua(lua_cmd)
+  child.lua.filter_starts_from_a = function(fs_entry) return vim.startswith(fs_entry.name, 'a') end
+  child.lua.test_dir_path = test_dir_path
+  child.lua('MiniFiles.open(_G.test_dir_path, false, { content = { filter = _G.filter_starts_from_a } })')
   child.expect_screenshot()
 
   close()
-  child.lua('MiniFiles.config.content.filter = _G.filter_starts_from_b')
+  child.lua['MiniFiles.config.content.filter'] = function(fs_entry) return vim.startswith(fs_entry.name, 'b') end
   open(test_dir_path, true)
   child.expect_screenshot()
 end
@@ -614,14 +591,7 @@ T['open()']['normalizes before first refresh when focused on file'] = function()
   close()
 
   -- Mock `nvim_open_win()`
-  child.lua([[
-    _G.init_nvim_open_win = vim.api.nvim_open_win
-    _G.open_win_count = 0
-    vim.api.nvim_open_win = function(...)
-      _G.open_win_count = _G.open_win_count + 1
-      return init_nvim_open_win(...)
-    end
-  ]])
+  child.lua('vim.api.nvim_open_win = _G.with_args_log(vim.api.nvim_open_win, "test")')
 
   -- Test. Opening file in 'common' directory makes previous two-window view
   -- not synchronized with cursor (pointing at file while right window is for
@@ -629,7 +599,7 @@ T['open()']['normalizes before first refresh when focused on file'] = function()
   -- to rendering, otherwise it might result in flickering.
   open(make_test_path('common/a-file'))
   child.expect_screenshot()
-  eq(child.lua_get('_G.open_win_count'), 1)
+  eq(child.get_n_log('test'), 1)
 end
 
 T['open()']['normalizes before first refresh when focused on directory with `windows.preview`'] = function()
@@ -639,56 +609,36 @@ T['open()']['normalizes before first refresh when focused on directory with `win
   close()
 
   -- Mock `nvim_open_win()`
-  child.lua([[
-    _G.init_nvim_open_win = vim.api.nvim_open_win
-    _G.open_win_count = 0
-    vim.api.nvim_open_win = function(...)
-      _G.open_win_count = _G.open_win_count + 1
-      return init_nvim_open_win(...)
-    end
-  ]])
+  child.lua('vim.api.nvim_open_win = _G.with_args_log(vim.api.nvim_open_win, "test")')
 
   -- Test. It should preview right away without extra window manipulations.
   open(test_dir_path, true, { windows = { preview = true } })
   child.expect_screenshot()
-  eq(child.lua_get('_G.open_win_count'), 2)
+  eq(child.get_n_log('test'), 2)
 end
 
 T['open()']['respects `content.filter`'] = function()
-  child.lua([[
-    _G.filter_arg = {}
-    MiniFiles.config.content.filter = function(fs_entry)
-      _G.filter_arg = fs_entry
-
-      -- Show only directories
-      return fs_entry.fs_type == 'directory'
-    end
-  ]])
+  child.lua.only_dirs = function(fs_entry) return fs_entry.fs_type == 'directory' end
+  child.lua('MiniFiles.config.content.filter = _G.with_args_log(_G.only_dirs, "filter")')
 
   open(test_dir_path)
   child.expect_screenshot()
-  validate_fs_entry(child.lua_get('_G.filter_arg'))
+  validate_fs_entry(child.get_log('filter')[1][1])
 
   -- Local value from argument should take precedence
-  child.lua([[_G.filter_starts_from_a = function(fs_entry) return vim.startswith(fs_entry.name, 'a') end ]])
-
-  local lua_cmd = string.format(
-    [[MiniFiles.open(%s, false, { content = { filter = _G.filter_starts_from_a } })]],
-    vim.inspect(test_dir_path)
-  )
-  child.lua(lua_cmd)
+  -- TODO: forward_lua
+  -- local filter_starts_from_a = function(fs_entry) return vim.startswith(fs_entry.name, 'a') end
+  -- open(test_dir_path, false, { content = { filter = filter_starts_from_a } })
+  child.lua.test_dir_path = test_dir_path
+  child.lua.filter_starts_from_a = function(fs_entry) return vim.startswith(fs_entry.name, 'a') end
+  child.lua('MiniFiles.open(_G.test_dir_path, false, { content = { filter = _G.filter_starts_from_a } })')
   child.expect_screenshot()
 end
 
 T['open()']['respects `content.highlight`'] = function()
-  child.lua([[
-    _G.highlight_arg = {}
-    MiniFiles.config.content.highlight = function(fs_entry)
-      _G.highlight_arg = fs_entry
-      -- Should use 'MiniFilesNormal' as a fallback
-      return nil
-    end
-  ]])
+  -- Should use 'MiniFilesNormal' as a fallback
+  child.lua.none = function(_) return nil end
+  child.lua('MiniFiles.config.content.highlight = _G.with_args_log(_G.none, "highlight")')
 
   local expect_screenshot = function()
     -- Test only on Neovim>=0.12 because there window-local `Normal` (which is
@@ -698,52 +648,48 @@ T['open()']['respects `content.highlight`'] = function()
 
   open(test_dir_path)
   expect_screenshot()
-  validate_fs_entry(child.lua_get('_G.highlight_arg'))
+  validate_fs_entry(child.get_log('highlight')[1][1])
 
   -- Local value from argument should take precedence
-  child.lua([[_G.highlight_starts_from_a = function(fs_entry)
-    return vim.startswith(fs_entry.name, 'a') and 'String' or 'Comment'
-  end]])
+  -- TODO: forward_lua
+  -- local highlight_starts_from_a = function(fs_entry)
+  --   return vim.startswith(fs_entry.name, 'a') and 'String' or 'Comment'
+  -- end
+  -- open(test_dir_path, false, { content = { highlight = highlight_starts_from_a } })
 
-  local lua_cmd = string.format(
-    'MiniFiles.open(%s, false, { content = { highlight = _G.highlight_starts_from_a } })',
-    vim.inspect(test_dir_path)
-  )
-  child.lua(lua_cmd)
+  child.lua.test_dir_path = test_dir_path
+  child.lua.highlight_starts_from_a = function(fs_entry)
+    return vim.startswith(fs_entry.name, 'a') and 'String' or 'Comment'
+  end
+  child.lua('MiniFiles.open(_G.test_dir_path, false, { content = { highlight = _G.highlight_starts_from_a } })')
   expect_screenshot()
 end
 
 T['open()']['respects `content.prefix`'] = function()
   child.set_size(15, 60)
 
-  child.lua([[
-    _G.prefix_arg = {}
-    MiniFiles.config.content.prefix = function(fs_entry)
-      _G.prefix_arg = fs_entry
-
-      if fs_entry.fs_type == 'directory' then
-        return '-', 'Comment'
-      else
-        return '|', 'Special'
-      end
-    end
-  ]])
+  child.lua.prefix = function(fs_entry)
+    if fs_entry.fs_type == 'directory' then return '-', 'Comment' end
+    return '|', 'Special'
+  end
+  child.lua('MiniFiles.config.content.prefix = _G.with_args_log(_G.prefix, "prefix")')
 
   open(test_dir_path)
   child.expect_screenshot()
-  validate_fs_entry(child.lua_get('_G.prefix_arg'))
+  validate_fs_entry(child.get_log('prefix')[1][1])
 
   -- Local value from argument should take precedence
-  child.lua([[_G.prefix_2 = function(fs_entry) return '|', 'Special' end ]])
-
-  local lua_cmd =
-    string.format([[MiniFiles.open(%s, false, { content = { prefix = _G.prefix_2 } })]], vim.inspect(test_dir_path))
-  child.lua(lua_cmd)
+  -- TODO: forward_lua
+  -- local prefix_2 = function() return '|', 'Special' end
+  -- open(test_dir_path, false, { content = { prefix = prefix_2 } })
+  child.lua.test_dir_path = test_dir_path
+  child.lua.prefix_2 = function() return '|', 'Special' end
+  child.lua('MiniFiles.open(_G.test_dir_path, false, { content = { prefix = _G.prefix_2 } })')
   child.expect_screenshot()
 end
 
 T['open()']['`content.prefix` can be used to not show prefix'] = function()
-  child.lua([[MiniFiles.config.content.prefix = function() return '', '' end]])
+  child.lua['MiniFiles.config.content.prefix'] = function() return '', '' end
   open(test_dir_path)
   go_in()
   child.expect_screenshot()
@@ -752,31 +698,28 @@ end
 T['open()']['`content.prefix` can return `nil`'] = function()
   child.set_size(15, 60)
 
-  local validate = function(return_expr)
-    local lua_cmd = string.format([[MiniFiles.config.content.prefix = function() return %s end]], return_expr)
-    child.lua(lua_cmd)
+  local validate = function(return_data)
+    child.lua.return_data = return_data
+    child.lua['MiniFiles.config.content.prefix'] = function() return unpack(_G.return_data) end
     open(test_dir_path)
     child.expect_screenshot()
     close()
   end
 
-  validate()
-  validate([['', nil]])
-  validate([[nil, '']])
+  validate({})
+  validate({ '', nil })
+  validate({ nil, '' })
 end
 
 T['open()']['`content.prefix` is called only on visible part of preview'] = function()
   child.set_size(5, 100)
-  child.lua([[
-    MiniFiles.config.windows.preview = true
+  child.lua['MiniFiles.config.windows.preview'] = true
+  child.lua['MiniFiles.config.content.prefix'] = function(fs_entry)
+    log('prefix', fs_entry.name)
+    return '-', 'Comment'
+  end
 
-    MiniFiles.config.content.prefix = function(fs_entry)
-      log('prefix', fs_entry.name)
-      return '-', 'Comment'
-    end
-
-    vim.uv.fs_scandir = _G.with_args_log(vim.uv.fs_scandir, 'scandir')
-  ]])
+  child.lua('vim.uv.fs_scandir = _G.with_args_log(vim.uv.fs_scandir, "scandir")')
 
   local validate_prefix_log = function(ref_prefix_log)
     local computed_prefix = child.get_log('prefix')
@@ -819,35 +762,31 @@ end
 
 T['open()']['respects `content.sort`'] = function()
   child.lua([[
-    _G.sort_arg = {}
-    MiniFiles.config.content.sort = function(fs_entries)
-      _G.sort_arg = fs_entries
-
+    MiniFiles.config.content.sort = _G.with_args_log(function(fs_entries)
       -- Sort alphabetically without paying attention to file system type
-      local res = vim.deepcopy(fs_entries)
-      table.sort(res, function(a, b) return a.name < b.name end)
-      return res
-    end
+      table.sort(fs_entries, function(a, b) return a.name < b.name end)
+      return fs_entries
+    end, 'sort')
   ]])
 
   open(test_dir_path)
   child.expect_screenshot()
 
-  local sort_arg = child.lua_get('_G.sort_arg')
+  local sort_arg = child.get_log('sort')[1][1]
   eq(type(sort_arg), 'table')
   for _, val in pairs(sort_arg) do
     validate_fs_entry(val)
   end
 
   -- Local value from argument should take precedence
-  child.lua([[
-    _G.sort_rev_alpha = function(fs_entries)
-      local res = vim.deepcopy(fs_entries)
-      table.sort(res, function(a, b) return a.name > b.name end)
-      return res
-    end
-  ]])
+  child.lua['sort_rev_alpha'] = function(fs_entries)
+    local res = vim.deepcopy(fs_entries)
+    table.sort(res, function(a, b) return a.name > b.name end)
+    return res
+  end
 
+  -- TODO: forward_lua
+  -- open(test_dir_path, false, { content = { sort = sort_rev_alpha } })
   local lua_cmd =
     string.format([[MiniFiles.open(%s, false, { content = { sort = _G.sort_rev_alpha } })]], vim.inspect(test_dir_path))
   child.lua(lua_cmd)
@@ -855,21 +794,19 @@ T['open()']['respects `content.sort`'] = function()
 end
 
 T['open()']['`content.sort` can be used to also filter items'] = function()
-  child.lua([[
-    MiniFiles.config.content.sort = function(fs_entries)
-      -- Sort alphabetically without paying attention to file system type
-      local res = vim.tbl_filter(function(x) return x.fs_type == 'directory' end, fs_entries)
-      table.sort(res, function(a, b) return a.name > b.name end)
-      return res
-    end
-  ]])
+  child.lua['MiniFiles.config.content.sort'] = function(fs_entries)
+    -- Sort alphabetically without paying attention to file system type
+    local res = vim.tbl_filter(function(x) return x.fs_type == 'directory' end, fs_entries)
+    table.sort(res, function(a, b) return a.name > b.name end)
+    return res
+  end
 
   open(test_dir_path)
   child.expect_screenshot()
 end
 
 T['open()']['respects `mappings`'] = function()
-  child.lua([[MiniFiles.config.mappings.go_in = '<CR>']])
+  child.lua['MiniFiles.config.mappings.go_in'] = '<CR>'
   open(test_dir_path)
   type_keys('<CR>')
   child.expect_screenshot()
@@ -885,7 +822,7 @@ T['open()']['does not create mapping for empty string'] = function()
   local has_map = function(lhs, pattern) return child.cmd_capture('nmap ' .. lhs):find(pattern) ~= nil end
 
   -- Supplying empty string should mean "don't create keymap"
-  child.lua('MiniFiles.config.mappings.go_in = ""')
+  child.lua['MiniFiles.config.mappings.go_in'] = ''
   open()
 
   eq(has_map('q', 'Close'), true)
@@ -893,7 +830,7 @@ T['open()']['does not create mapping for empty string'] = function()
 end
 
 T['open()']['respects `windows.max_number`'] = function()
-  child.lua('MiniFiles.config.windows.max_number = 1')
+  child.lua['MiniFiles.config.windows.max_number'] = 1
   open(test_dir_path)
   go_in()
   child.expect_screenshot()
@@ -906,7 +843,7 @@ T['open()']['respects `windows.max_number`'] = function()
 end
 
 T['open()']['respects `windows.preview`'] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   open(test_dir_path)
   child.expect_screenshot()
   close()
@@ -917,8 +854,8 @@ T['open()']['respects `windows.preview`'] = function()
 end
 
 T['open()']['respects `windows.width_focus` and `windows.width_nofocus`'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 40')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 40
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
   open(test_dir_path)
   go_in()
   child.expect_screenshot()
@@ -931,10 +868,10 @@ T['open()']['respects `windows.width_focus` and `windows.width_nofocus`'] = func
 end
 
 T['open()']['respects `windows.width_preview`'] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
-  child.lua('MiniFiles.config.windows.width_preview = 15')
+  child.lua['MiniFiles.config.windows.preview'] = true
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
+  child.lua['MiniFiles.config.windows.width_preview'] = 15
 
   local test_path = make_test_path('nested')
 
@@ -997,7 +934,7 @@ T['open()']['properly closes currently opened explorer with pending file system 
 end
 
 T['open()']['tracks lost focus'] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
 
   local validate = function(loose_focus)
     open(test_dir_path)
@@ -1025,15 +962,12 @@ T['open()']['tracks lost focus'] = function()
 end
 
 T['open()']['does not track lost focus during `vim.ui.select()`'] = function()
-  child.lua([[
-    require('mini.pick').setup()
-
-    vim.ui.select = function(items, opts, on_choice)
-      -- Check that exactly this `vim.ui.select` function is called
-      log('select', 'vim.ui.select is called')
-      return MiniPick.ui_select(items, opts, on_choice)
-    end
-  ]])
+  child.lua('require("mini.pick").setup()')
+  child.lua['vim.ui.select'] = function(items, opts, on_choice)
+    -- Check that exactly this `vim.ui.select` function is called
+    log('select', 'vim.ui.select is called')
+    return MiniPick.ui_select(items, opts, on_choice)
+  end
 
   local ui_select = function()
     child.lua_notify('vim.ui.select({ "a", "b" }, {}, function(item) log("select", vim.inspect(item)) end)')
@@ -1068,34 +1002,32 @@ T['open()']['does not track lost focus during `vim.ui.select()`'] = function()
 end
 
 T['open()']['does not track lost focus during `vim.ui.input()`'] = function()
-  child.lua([[
-    -- Custom implementation of `vim.ui.input()`.
-    -- TODO: Replace with 'mini.input' after it is a thing
-    vim.ui.input = function(opts, on_confirm)
-      -- Check that exactly this `vim.ui.input` function is called
-      log('input', 'vim.ui.input is called')
+  -- Custom implementation of `vim.ui.input()`.
+  -- TODO: Replace with 'mini.input' after it is a thing
+  child.lua['vim.ui.input'] = function(opts, on_confirm)
+    -- Check that exactly this `vim.ui.input` function is called
+    log('input', 'vim.ui.input is called')
 
-      local buf_id = vim.api.nvim_create_buf(false, true)
-      local win_opts = { relative = 'editor', row = vim.o.lines - 2, col = 0, height = 1, width = 10 }
-      win_opts.title = opts.prompt or ' Prompt '
-      win_opts.border = 'single'
-      local win_id = vim.api.nvim_open_win(buf_id, true, win_opts)
+    local buf_id = vim.api.nvim_create_buf(false, true)
+    local win_opts = { relative = 'editor', row = vim.o.lines - 2, col = 0, height = 1, width = 10 }
+    win_opts.title = opts.prompt or ' Prompt '
+    win_opts.border = 'single'
+    local win_id = vim.api.nvim_open_win(buf_id, true, win_opts)
 
-      -- Confirm and cancel
-      local close = function(input)
-        vim.api.nvim_win_close(win_id, true)
-        vim.api.nvim_buf_delete(buf_id, { force = true })
-        if vim.fn.mode() == 'i' then vim.cmd('stopinsert') end
-        on_confirm(input)
-      end
-
-      vim.keymap.set('i', '<CR>', function() close(vim.fn.getline('.')) end, { buffer = buf_id })
-      vim.keymap.set('i', '<Esc>', function() close() end, { buffer = buf_id })
-
-      -- Start Insert mode
-      vim.cmd('startinsert')
+    -- Confirm and cancel
+    local close = function(input)
+      vim.api.nvim_win_close(win_id, true)
+      vim.api.nvim_buf_delete(buf_id, { force = true })
+      if vim.fn.mode() == 'i' then vim.cmd('stopinsert') end
+      on_confirm(input)
     end
-  ]])
+
+    vim.keymap.set('i', '<CR>', function() close(vim.fn.getline('.')) end, { buffer = buf_id })
+    vim.keymap.set('i', '<Esc>', function() close() end, { buffer = buf_id })
+
+    -- Start Insert mode
+    vim.cmd('startinsert')
+  end
 
   local ui_input = function()
     child.lua_notify('vim.ui.input({ prompt = "Hello?" }, function(inp) log("input", vim.inspect(inp)) end)')
@@ -1144,7 +1076,7 @@ T['open()']['validates input'] = function()
 end
 
 T['open()']['respects `vim.b.minifiles_config`'] = function()
-  child.lua([[_G.filter_starts_from_a = function(fs_entry) return vim.startswith(fs_entry.name, 'a') end ]])
+  child.lua.filter_starts_from_a = function(fs_entry) return vim.startswith(fs_entry.name, 'a') end
   child.lua('vim.b.minifiles_config = { content = { filter = _G.filter_starts_from_a } }')
 
   open(test_dir_path)
@@ -1197,32 +1129,35 @@ T['refresh()']['does not update buffers with `nil` `filter` and `sort`'] = funct
 end
 
 T['refresh()']['updates buffers with non-empty `content`'] = function()
-  child.lua([[
-    _G.hide_dotfiles = function(fs_entry) return not vim.startswith(fs_entry.name, '.') end
-    _G.hide_prefix = function() return '', '' end
-    _G.sort_rev_alpha = function(fs_entries)
-      local res = vim.deepcopy(fs_entries)
-      table.sort(res, function(a, b) return a.name > b.name end)
-      return res
-    end
-  ]])
+  child.lua.hide_dotfiles = function(fs_entry) return not vim.startswith(fs_entry.name, '.') end
+  child.lua.hide_prefix = function() return '', '' end
+  child.lua.sort_rev_alpha = function(fs_entries)
+    local res = vim.deepcopy(fs_entries)
+    table.sort(res, function(a, b) return a.name > b.name end)
+    return res
+  end
 
   open(test_dir_path)
   child.expect_screenshot()
 
+  -- TODO: forward_lua
+
+  -- refresh({ content = { filter = hide_dotfiles } })
   child.lua('MiniFiles.refresh({ content = { filter = _G.hide_dotfiles } })')
   child.expect_screenshot()
 
+  -- refresh({ content = { prefix = hide_prefix } })
   child.lua('MiniFiles.refresh({ content = { prefix = _G.hide_prefix } })')
   child.expect_screenshot()
 
+  -- refresh({ content = { sort = sort_rev_alpha } })
   child.lua('MiniFiles.refresh({ content = { sort = _G.sort_rev_alpha } })')
   child.expect_screenshot()
 end
 
 T['refresh()']['handles presence of pending file system actions'] = function()
   child.set_size(10, 60)
-  child.lua([[_G.hide_dotfiles = function(fs_entry) return not vim.startswith(fs_entry.name, '.') end ]])
+  child.lua.hide_dotfiles = function(fs_entry) return not vim.startswith(fs_entry.name, '.') end
 
   local temp_dir = make_temp_dir('temp', { 'file', '.file' })
   open(temp_dir)
@@ -1232,6 +1167,8 @@ T['refresh()']['handles presence of pending file system actions'] = function()
   child.expect_screenshot()
 
   mock_confirm(1)
+  -- TODO: forward_lua
+  -- refresh({ content = { filter = hide_dotfiles }, windows = { width_focus = 30 } })
   child.lua('MiniFiles.refresh({ content = { filter = _G.hide_dotfiles }, windows = { width_focus = 30 } })')
   child.expect_screenshot()
 
@@ -1242,6 +1179,7 @@ T['refresh()']['handles presence of pending file system actions'] = function()
   child.expect_screenshot()
 
   mock_confirm(2)
+  -- refresh({ content = { filter = function() return true end }, windows = { width_focus = 15 } })
   child.lua('MiniFiles.refresh({ content = { filter = function() return true end }, windows = { width_focus = 15 } })')
   child.expect_screenshot()
 
@@ -1688,7 +1626,7 @@ T['go_in()']['warns about paths not present on disk'] = function()
   validate_single_warn('Path .* is not present on disk%.$')
 
   -- Entry with possibly miscreated symlink
-  child.lua('vim.fn.resolve = function() return "miscreated-symlink" end')
+  child.lua['vim.fn.resolve'] = function() return 'miscreated-symlink' end
   go_in()
   validate_single_warn('Path.*is not present on disk.*miscreated symlink %(resolved to miscreated%-symlink%)')
 end
@@ -1741,7 +1679,7 @@ T['trim_left()']['works'] = function()
 end
 
 T['trim_left()']['works when in the middle of the branch'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
 
   open(make_test_path('nested'))
   go_in()
@@ -1770,7 +1708,7 @@ T['trim_right()']['works'] = function()
 end
 
 T['trim_right()']['works when in the middle of the branch'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
 
   open(make_test_path('nested'))
   go_in()
@@ -1791,7 +1729,7 @@ local reveal_cwd = forward_lua('MiniFiles.reveal_cwd')
 T['reveal_cwd()']['works'] = function()
   child.set_size(10, 80)
 
-  child.lua('MiniFiles.config.windows.width_focus = 20')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
   local nested_path = make_test_path('nested')
   child.fn.chdir(nested_path)
 
@@ -1808,9 +1746,9 @@ end
 T['reveal_cwd()']['works with preview'] = function()
   child.set_size(10, 80)
 
-  child.lua('MiniFiles.config.windows.preview = true')
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_preview = 10')
+  child.lua['MiniFiles.config.windows.preview'] = true
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_preview'] = 10
   local nested_path = make_test_path('nested')
   child.fn.chdir(nested_path)
 
@@ -1825,7 +1763,7 @@ T['reveal_cwd()']['works with preview'] = function()
 end
 
 T['reveal_cwd()']['works when not inside cwd'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
   local open_path = full_path(test_dir_path)
   local temp_dir = make_temp_dir('temp', {})
   child.fn.chdir(temp_dir)
@@ -1838,7 +1776,7 @@ T['reveal_cwd()']['works when not inside cwd'] = function()
 end
 
 T['reveal_cwd()']['works when root is already cwd'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
   local open_path = full_path(test_dir_path)
   child.fn.chdir(test_dir_path)
 
@@ -1864,7 +1802,7 @@ T['reveal_cwd()']['works when cwd is `/`'] = function()
 end
 
 T['reveal_cwd()']['properly places cursors'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
   local temp_dir =
     make_temp_dir('temp', { 'dir-1/', 'dir-2/', 'dir-3/', 'dir-2/dir-21/', 'dir-2/dir-22/', 'dir-2/dir-23/' })
   temp_dir = full_path(temp_dir)
@@ -1910,7 +1848,7 @@ end
 
 T['show_help()']['opens relatively current window'] = function()
   child.set_size(22, 60)
-  child.lua('MiniFiles.config.windows.width_focus = 30')
+  child.lua['MiniFiles.config.windows.width_focus'] = 30
 
   open(test_dir_path)
   go_in()
@@ -1921,8 +1859,8 @@ end
 
 T['show_help()']['handles non-default mappings'] = function()
   child.set_size(22, 60)
-  child.lua('MiniFiles.config.mappings.go_in = ""')
-  child.lua('MiniFiles.config.mappings.go_in_plus = "l"')
+  child.lua['MiniFiles.config.mappings.go_in'] = ''
+  child.lua['MiniFiles.config.mappings.go_in_plus'] = 'l'
 
   open(test_dir_path)
   show_help()
@@ -1933,7 +1871,7 @@ T['show_help()']['handles mappings without description'] = function()
   child.set_size(22, 60)
 
   open(test_dir_path)
-  child.lua([[vim.keymap.set('n', 'g.', '<Cmd>echo 1<CR>', { buffer = vim.api.nvim_get_current_buf() })]])
+  child.lua('vim.keymap.set("n", "g.", "<Cmd>echo 1<CR>", { buffer = vim.api.nvim_get_current_buf() })')
   show_help()
   child.expect_screenshot()
 end
@@ -1948,6 +1886,11 @@ T['show_help()']['handles bookmarks'] = function()
   set_bookmark('b', root .. '/common', { desc = 'Desc' })
   -- Not normalized
   set_bookmark('~', '~')
+  -- TODO: forward_lua
+  -- -- Function without description (should be called and use output)
+  -- set_bookmark('c', function() return '~/' end)
+  -- -- Function with description
+  -- set_bookmark('d', function() return vim.fn.getcwd() end, { desc = 'Cwd' })
   child.lua([[
     -- Function without description (should be called and use output)
     MiniFiles.set_bookmark('c', function() return '~/' end)
@@ -1963,7 +1906,7 @@ end
 
 T['show_help()']['adjusts window width'] = function()
   child.set_size(22, 60)
-  child.lua('MiniFiles.config.mappings.go_in = "<C-l>"')
+  child.lua['MiniFiles.config.mappings.go_in'] = '<C-l>'
 
   open(test_dir_path)
   show_help()
@@ -1987,17 +1930,14 @@ T['show_help()']["respects 'winborder' option"] = function()
   validate('rounded')
 
   -- Should prefer explicitly configured value over 'winborder'
-  local au_id = child.lua([[
-    return vim.api.nvim_create_autocmd('User', {
-      pattern = 'MiniFilesWindowOpen',
-      callback = function(args)
-        local win_id = args.data.win_id
-        local config = vim.api.nvim_win_get_config(win_id)
-        config.border = 'double'
-        vim.api.nvim_win_set_config(win_id, config)
-      end,
-    })
-  ]])
+  local cb = function(args)
+    local win_id = args.data.win_id
+    local config = vim.api.nvim_win_get_config(win_id)
+    config.border = 'double'
+    vim.api.nvim_win_set_config(win_id, config)
+  end
+  child.lua.user_opts = { pattern = 'MiniFilesWindowOpen', callback = cb }
+  local au_id = child.lua('return vim.api.nvim_create_autocmd("User", _G.user_opts)')
   validate('rounded')
 
   -- Should work with "string array" 'winborder'
@@ -2081,7 +2021,7 @@ T['get_explorer_state()']['works'] = function()
 end
 
 T['get_explorer_state()']['works with preview'] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   local ref_target_win = child.api.nvim_get_current_win()
   local anchor = full_path(test_dir_path)
 
@@ -2108,7 +2048,7 @@ T['get_explorer_state()']['works with preview'] = function()
 end
 
 T['get_explorer_state()']['works when explorer is opened with file path'] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   local file_full = full_path(test_file_path)
   local file_parent_dir = file_full:gsub('[\\/][^\\/]-$', '')
 
@@ -2128,7 +2068,7 @@ end
 
 T['get_explorer_state()']['works when branch is not fully visible'] = function()
   child.set_size(10, 40)
-  child.lua('MiniFiles.config.windows.width_focus = 35')
+  child.lua['MiniFiles.config.windows.width_focus'] = 35
 
   local test_path = make_test_path('nested')
   open(test_path)
@@ -2178,16 +2118,16 @@ T['get_explorer_state()']['ensures valid target window'] = function()
 end
 
 T['get_explorer_state()']['can be used in events'] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
-  child.lua([[
-    local cb = function() MiniFiles.get_explorer_state() end
-    local pattern = {
-      'MiniFilesExplorerOpen', 'MiniFilesExplorerClose',
-      'MiniFilesBufferCreate', 'MiniFilesBufferUpdate',
-      'MiniFilesWindowOpen',   'MiniFilesWindowUpdate',
-    }
-    vim.api.nvim_create_autocmd('User', { pattern = pattern, callback = cb })
-  ]])
+  child.lua['MiniFiles.config.windows.preview'] = true
+  local cb = function() MiniFiles.get_explorer_state() end
+  --stylua: ignore
+  local pattern = {
+    'MiniFilesExplorerOpen', 'MiniFilesExplorerClose',
+    'MiniFilesBufferCreate', 'MiniFilesBufferUpdate',
+    'MiniFilesWindowOpen',   'MiniFilesWindowUpdate',
+  }
+  child.lua.user_opts = { pattern = pattern, callback = cb }
+  child.lua('vim.api.nvim_create_autocmd("User", _G.user_opts)')
   open(test_dir_path)
 
   -- Trigger events in a way that in the past resulted in errors due explorer
@@ -2230,9 +2170,9 @@ local get_depth_focus = function() return (get_explorer_state() or {}).depth_foc
 
 T['set_branch()']['works'] = function()
   child.set_size(12, 30)
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
-  child.lua('MiniFiles.config.windows.width_preview = 15')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
+  child.lua['MiniFiles.config.windows.width_preview'] = 15
   open()
 
   local path = full_path(test_dir_path)
@@ -2255,9 +2195,9 @@ T['set_branch()']['works'] = function()
 end
 
 T['set_branch()']['works with file path in branch'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
-  child.lua('MiniFiles.config.windows.width_preview = 15')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
+  child.lua['MiniFiles.config.windows.width_preview'] = 15
   child.set_size(12, 40)
   local anchor = child.fn.getcwd()
   open(anchor)
@@ -2276,18 +2216,18 @@ T['set_branch()']['works with file path in branch'] = function()
   close()
 
   -- Should use `width_preview` when preview is enabled
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   open(anchor, false)
   set_branch({ real_dir, real_dir .. '/LICENSE' })
   child.expect_screenshot()
 end
 
 T['set_branch()']['works with preview'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
-  child.lua('MiniFiles.config.windows.width_preview = 15')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
+  child.lua['MiniFiles.config.windows.width_preview'] = 15
   child.set_size(12, 40)
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   open()
 
   -- Preview should be applied after setting branch
@@ -2434,6 +2374,9 @@ T['set_bookmark()']['works'] = function()
   set_bookmark('b', path_b, { desc = 'Path b' })
 
   -- Allows callable path
+  -- TODO: forward_lua
+  -- set_bookmark('c', function() return vim.fn.getcwd() .. '/tests/dir-files/nested' end)
+  -- set_bookmark('d', function() return vim.fn.getcwd() .. '/tests/dir-files/real' end, { desc = 'Path d' })
   child.lua([[
     local root = vim.fn.getcwd() .. '/tests/dir-files'
     MiniFiles.set_bookmark('c', function() return root .. '/nested' end)
@@ -2482,6 +2425,8 @@ T['set_bookmark()']['preserves path as is'] = function()
   eq(get_explorer_state().bookmarks['~'], { path = '~' })
 
   -- Callable
+  -- TODO: forward_lua
+  -- set_bookmark("c", function() return vim.fn.getcwd() end)
   child.lua('MiniFiles.set_bookmark("c", vim.fn.getcwd)')
   eq(child.lua_get('MiniFiles.get_explorer_state().bookmarks.c.path()'), child.fn.getcwd())
 end
@@ -2593,7 +2538,7 @@ end
 
 T['Windows']['does not wrap content'] = function()
   child.set_size(10, 20)
-  child.lua('MiniFiles.config.windows.width_focus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 10
   local temp_dir = make_temp_dir('temp', { 'a a a a a a a a a a', 'file' })
 
   open(temp_dir)
@@ -2603,8 +2548,8 @@ end
 T['Windows']['correctly computes part of branch to show'] = function()
   child.set_size(10, 80)
 
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
 
   open(make_test_path('nested'))
   for _ = 1, 5 do
@@ -2627,17 +2572,17 @@ end
 T['Windows']['correctly computes part of branch to show with preview'] = function()
   child.set_size(10, 80)
 
-  child.lua('MiniFiles.config.windows.preview = true')
-  child.lua('MiniFiles.config.windows.width_preview = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.preview'] = true
+  child.lua['MiniFiles.config.windows.width_preview'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
   open(test_dir_path)
   go_in()
   child.expect_screenshot()
 end
 
 T['Windows']['is in sync with cursor'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
 
   open(make_test_path('nested'))
   go_in()
@@ -2858,7 +2803,7 @@ T['Windows']['restricts manual buffer navigation'] = function()
 end
 
 T['Windows']["do not evaluate 'foldexpr' too much"] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   child.lua('_G.foldexpr = _G.with_args_log(function() return 0 end, "foldexpr")')
   child.o.foldmethod = 'expr'
   child.o.foldexpr = 'v:lua.foldexpr()'
@@ -2888,17 +2833,14 @@ T['Windows']["respect 'winborder' option"] = function()
   validate('rounded')
 
   -- Should prefer explicitly configured value over 'winborder'
-  local au_id = child.lua([[
-    return vim.api.nvim_create_autocmd('User', {
-      pattern = 'MiniFilesWindowOpen',
-      callback = function(args)
-        local win_id = args.data.win_id
-        local config = vim.api.nvim_win_get_config(win_id)
-        config.border = 'double'
-        vim.api.nvim_win_set_config(win_id, config)
-      end,
-    })
-  ]])
+  local cb = function(args)
+    local win_id = args.data.win_id
+    local config = vim.api.nvim_win_get_config(win_id)
+    config.border = 'double'
+    vim.api.nvim_win_set_config(win_id, config)
+  end
+  child.lua.user_opts = { pattern = 'MiniFilesWindowOpen', callback = cb }
+  local au_id = child.lua('return vim.api.nvim_create_autocmd("User", _G.user_opts)')
   validate('rounded')
 
   -- Should work with "string array" 'winborder'
@@ -2917,8 +2859,8 @@ end
 T['Preview'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('MiniFiles.config.windows.preview = true')
-      child.lua('MiniFiles.config.windows.width_focus = 25')
+      child.lua['MiniFiles.config.windows.preview'] = true
+      child.lua['MiniFiles.config.windows.width_focus'] = 25
     end,
   },
 })
@@ -2974,8 +2916,8 @@ T['Preview']['works for files'] = function()
 
   -- Should not error on files which failed to read (looks like on Windows it
   -- can be different from "non-readable" files)
-  child.lua('vim.uv.fs_open = function() return nil end')
-  child.lua('vim.uv.fs_stat = function() return { size = nil } end')
+  child.lua['vim.uv.fs_open'] = function() return nil end
+  child.lua['vim.uv.fs_stat'] = function() return { size = nil } end
   type_keys('j')
   child.expect_screenshot()
 end
@@ -3060,8 +3002,8 @@ T['Preview']['does not trigger unnecessary events'] = function()
 end
 
 T['Preview']['is not removed when going out'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 15')
-  child.lua('MiniFiles.config.windows.width_preview = 15')
+  child.lua['MiniFiles.config.windows.width_focus'] = 15
+  child.lua['MiniFiles.config.windows.width_preview'] = 15
 
   open(test_dir_path)
 
@@ -3094,7 +3036,7 @@ T['Preview']['reuses buffers'] = function()
 end
 
 T['Preview']['is not shown if not enough space'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 50')
+  child.lua['MiniFiles.config.windows.width_focus'] = 50
   child.set_size(15, 60)
   open(test_dir_path)
   child.expect_screenshot()
@@ -3118,20 +3060,20 @@ T['Preview']['works after `trim_left()`'] = function()
 end
 
 T['Preview']['does not result in flicker'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 50')
+  child.lua['MiniFiles.config.windows.width_focus'] = 50
   -- Exact width is important: it is just enough to fit focused (52) and two
   -- non-focused (17+17) windows which was the computed visible range range
   child.set_size(10, 86)
-  child.lua([[
-    _G.get_visible_bufs = function()
-      local res = {}
-      for _, win_id in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-        table.insert(res, vim.api.nvim_win_get_buf(win_id))
-      end
-      table.sort(res)
-      return res
+  -- Do it as a function inside a child process to be able to compute the
+  -- visible bufs immediately after going in (and not on the next event loop).
+  child.lua['get_visible_bufs'] = function()
+    local res = {}
+    for _, win_id in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      table.insert(res, vim.api.nvim_win_get_buf(win_id))
     end
-  ]])
+    table.sort(res)
+    return res
+  end
 
   open(test_dir)
   child.lua([[
@@ -3146,7 +3088,7 @@ T['Preview']['does not result in flicker'] = function()
 end
 
 T['Preview']['always updates with cursor'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 50')
+  child.lua['MiniFiles.config.windows.width_focus'] = 50
   -- Exact width is important: it is just enough to fit focused (52) and two
   -- non-focused (17+17) windows which was the computed visible range range
   child.set_size(10, 86)
@@ -3158,9 +3100,9 @@ T['Preview']['always updates with cursor'] = function()
 end
 
 T['Preview']['can work after renaming with small overall width'] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_preview = 15')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_preview'] = 15
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
   child.set_size(10, 54)
 
   local temp_dir = make_temp_dir('temp', { 'dir/', 'dir/nested/', 'dir/nested/nested-2/', 'dir/nested/nested-2/file' })
@@ -3179,8 +3121,8 @@ T['Preview']['can work after renaming with small overall width'] = function()
 end
 
 T['Preview']["respects global value of 'list' and 'listchars' option"] = function()
-  child.lua('MiniFiles.config.windows.width_focus = 10')
-  child.lua('MiniFiles.config.windows.width_preview = 8')
+  child.lua['MiniFiles.config.windows.width_focus'] = 10
+  child.lua['MiniFiles.config.windows.width_preview'] = 8
 
   local temp_dir = make_temp_dir('temp', { 'long-directory-name/', 'long-directory-name/subfile', 'file' })
   child.fn.writefile({ '\tTabs', '    Spaces' }, join_path(temp_dir, 'file'))
@@ -3315,8 +3257,8 @@ end
 
 T['Mappings']['`go_in` supports <count>'] = function()
   child.set_size(15, 60)
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
 
   open(make_test_path('nested'))
   type_keys('2l')
@@ -3379,8 +3321,8 @@ end
 
 T['Mappings']['`go_in_plus` supports <count>'] = function()
   child.set_size(10, 50)
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
 
   open(make_test_path('nested'))
   type_keys('2L')
@@ -3422,8 +3364,8 @@ end
 
 T['Mappings']['`go_out` supports <count>'] = function()
   child.set_size(10, 70)
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
 
   open(make_test_path('nested', 'dir-1', 'dir-11'))
   go_in()
@@ -3462,8 +3404,8 @@ end
 
 T['Mappings']['`go_out_plus` supports <count>'] = function()
   child.set_size(10, 70)
-  child.lua('MiniFiles.config.windows.width_focus = 20')
-  child.lua('MiniFiles.config.windows.width_nofocus = 10')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
+  child.lua['MiniFiles.config.windows.width_nofocus'] = 10
 
   open(make_test_path('nested', 'dir-1', 'dir-11'))
   go_in()
@@ -3563,19 +3505,24 @@ T['Mappings']['`mark_goto` works with special paths'] = function()
   expect.no_equality(get_branch(), { full_path(path_rel) })
   validate_log('notify', {})
 
+  -- TODO: forward_lua
+
   -- Function paths
+  -- set_bookmark('b', function() return vim.fn.getcwd() end)
   child.lua([[MiniFiles.set_bookmark('b', vim.fn.getcwd)]])
   type_keys("'", 'b')
   eq(get_branch(), { cwd })
 
   -- Not existing on disk
+  -- set_bookmark('c', function() return vim.fn.getcwd() .. '/not-present' end)
   child.lua([[MiniFiles.set_bookmark('c', function() return vim.fn.getcwd() .. '/not-present' end)]])
   type_keys("'", 'c')
   eq(get_branch(), { cwd })
   validate_log('notify', { { '(mini.files) Bookmark path should be a valid path to directory', 'WARN' } })
 
   -- Not directory path
-  child.lua('_G.file_path = ' .. vim.inspect(full_path(test_file_path)))
+  child.lua.file_path = full_path(test_file_path)
+  -- set_bookmark('d', function() return _G.file_path end)
   child.lua([[MiniFiles.set_bookmark('d', function() return _G.file_path end)]])
   type_keys("'", 'd')
   eq(get_branch(), { cwd })
@@ -3646,7 +3593,7 @@ end
 T['Mappings']['`reveal_cwd` works'] = function()
   child.set_size(10, 80)
 
-  child.lua('MiniFiles.config.windows.width_focus = 20')
+  child.lua['MiniFiles.config.windows.width_focus'] = 20
   local nested_path = make_test_path('nested')
   child.fn.chdir(nested_path)
 
@@ -3916,7 +3863,7 @@ T['File manipulation']['delete respects `options.permanent_delete`'] = function(
   local trash_dir = join_path(data_dir, 'mini.files', 'trash')
 
   -- Create temporary data, open file from it, and delete it
-  child.lua('MiniFiles.config.options.permanent_delete = false')
+  child.lua['MiniFiles.config.options.permanent_delete'] = false
   local temp_dir = make_temp_dir('temp', { 'file', 'dir/', 'dir/subfile' })
   child.cmd('edit ' .. (temp_dir .. '/file'))
   local buf_id = child.api.nvim_get_current_buf()
@@ -3966,10 +3913,10 @@ T['File manipulation']['can move to trash across devices'] = function()
 
   local data_dir = mock_stdpath_data()
   local trash_dir = join_path(data_dir, 'mini.files', 'trash')
-  child.lua('MiniFiles.config.options.permanent_delete = false')
+  child.lua['MiniFiles.config.options.permanent_delete'] = false
 
   -- Mock `vim.uv.fs_rename()` not working across devices/volumes/partitions
-  child.lua('vim.uv.fs_rename = function() return nil, "EXDEV: cross-device link not permitted:", "EXDEV" end')
+  child.lua['vim.uv.fs_rename'] = function() return nil, 'EXDEV: cross-device link not permitted:', 'EXDEV' end
 
   local temp_dir = make_temp_dir('temp', { 'file', 'dir/', 'dir/nested/', 'dir/nested/file' })
   open(temp_dir)
@@ -4294,7 +4241,7 @@ T['File manipulation']['can move across devices'] = function()
   child.set_size(10, 60)
 
   -- Mock `vim.uv.fs_rename()` not working across devices/volumes/partitions
-  child.lua('vim.uv.fs_rename = function() return nil, "EXDEV: cross-device link not permitted:", "EXDEV" end')
+  child.lua['vim.uv.fs_rename'] = function() return nil, 'EXDEV: cross-device link not permitted:', 'EXDEV' end
 
   local tmp_children = { 'dir/', 'dir/file', 'dir/nested/', 'dir/nested/sub/', 'dir/nested/sub/file' }
   local temp_dir = make_temp_dir('temp', tmp_children)
@@ -4590,7 +4537,7 @@ T['File manipulation']['can be not confirmed'] = function()
 end
 
 T['File manipulation']['can be not confirmed with preview'] = function()
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   open(test_dir_path)
   type_keys('o', 'new-file', '<Esc>')
 
@@ -5402,14 +5349,12 @@ T['Cursors']['works with multicursor'] = function()
 end
 
 T['Cursors']['handle `content.prefix` returning different lengths'] = function()
-  child.lua([[
-    _G.cur_prefix = ''
-    MiniFiles.config.content.prefix = function()
-      local res_prefix = _G.cur_prefix
-      _G.cur_prefix = _G.cur_prefix .. '+'
-      return res_prefix, 'Comment'
-    end
-  ]])
+  child.lua.cur_prefix = ''
+  child.lua['MiniFiles.config.content.prefix'] = function()
+    local res_prefix = _G.cur_prefix
+    _G.cur_prefix = _G.cur_prefix .. '+'
+    return res_prefix, 'Comment'
+  end
 
   open(test_dir_path)
   child.expect_screenshot()
@@ -5444,12 +5389,9 @@ end
 T['Events'] = new_set()
 
 local log_user_event = function(event_name)
-  child.lua('_G.event_name = ' .. vim.inspect(event_name))
-  local lua_cmd = [[
-    local cb = function(ev) log('events', ev.data or {}) end
-    vim.api.nvim_create_autocmd('User', { pattern = _G.event_name, callback = cb })
-  ]]
-  child.lua(lua_cmd)
+  child.lua.event_name = event_name
+  child.lua.cb = function(ev) log('events', ev.data or {}) end
+  child.lua('vim.api.nvim_create_autocmd("User", { pattern = _G.event_name, callback = cb })')
 end
 
 T['Events']['`MiniFilesExplorerOpen` triggers'] = function()
@@ -5489,10 +5431,8 @@ end
 
 T['Events']['`MiniFilesBufferCreate` triggers'] = function()
   log_user_event('MiniFilesBufferCreate')
-  child.lua([[
-    local f = function(args) _G.buf_name = vim.api.nvim_buf_get_name(args.data.buf_id) end
-    vim.api.nvim_create_autocmd('User', { pattern = 'MiniFilesBufferCreate', callback = f })
-  ]])
+  child.lua.cb = function(args) _G.buf_name = vim.api.nvim_buf_get_name(args.data.buf_id) end
+  child.lua('vim.api.nvim_create_autocmd("User", { pattern = "MiniFilesBufferCreate", callback = _G.cb })')
 
   local open_path = full_path(test_dir_path)
 
@@ -5518,7 +5458,7 @@ end
 T['Events']['`MiniFilesBufferCreate` triggers inside preview'] = function()
   log_user_event('MiniFilesBufferCreate')
 
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   open(test_dir_path)
   eq(child.get_n_log('events'), 2)
 
@@ -5544,17 +5484,10 @@ T['Events']['`MiniFilesBufferCreate` triggers inside preview'] = function()
 end
 
 T['Events']['`MiniFilesBufferCreate` can be used to create buffer-local mappings'] = function()
-  child.lua([[
-    _G.n = 0
-    local rhs = function() _G.n = _G.n + 1 end
-    vim.api.nvim_create_autocmd(
-      'User',
-      {
-        pattern = 'MiniFilesBufferCreate',
-        callback = function(args) vim.keymap.set('n', 'W', rhs, { buffer = args.data.buf_id }) end,
-      }
-    )
-  ]])
+  child.lua.n = 0
+  child.lua.rhs = function() _G.n = _G.n + 1 end
+  child.lua.cb = function(args) vim.keymap.set('n', 'W', _G.rhs, { buffer = args.data.buf_id }) end
+  child.lua('vim.api.nvim_create_autocmd("User", { pattern = "MiniFilesBufferCreate", callback = _G.cb })')
 
   type_keys('W')
   eq(child.lua_get('_G.n'), 0)
@@ -5596,7 +5529,7 @@ end
 T['Events']['`MiniFilesBufferUpdate` triggers inside preview'] = function()
   log_user_event('MiniFilesBufferUpdate')
 
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
   open(test_dir_path)
   eq(child.get_n_log('events'), 2)
 
@@ -5642,17 +5575,13 @@ T['Events']['`MiniFilesWindowOpen` triggers'] = function()
 end
 
 T['Events']['`MiniFilesWindowOpen` can be used to tweak window config'] = function()
-  child.lua([[
-    vim.api.nvim_create_autocmd('User', {
-      pattern = 'MiniFilesWindowOpen',
-      callback = function(args)
-        local win_id = args.data.win_id
-        local config = vim.api.nvim_win_get_config(win_id)
-        config.border, config.title_pos, config.footer_pos = 'double', 'right', 'center'
-        vim.api.nvim_win_set_config(win_id, config)
-      end,
-    })
-  ]])
+  child.lua.cb = function(args)
+    local win_id = args.data.win_id
+    local config = vim.api.nvim_win_get_config(win_id)
+    config.border, config.title_pos, config.footer_pos = 'double', 'right', 'center'
+    vim.api.nvim_win_set_config(win_id, config)
+  end
+  child.lua('vim.api.nvim_create_autocmd("User", { pattern = "MiniFilesWindowOpen", callback = _G.cb })')
 
   open(test_dir_path)
   child.expect_screenshot()
@@ -5697,7 +5626,7 @@ T['Events']['`MiniFilesWindowUpdate` is triggered after every possible window co
   open(test_dir_path)
 
   -- Windows have to adjust configs on every cursor move if preview is set
-  child.lua('MiniFiles.config.windows.preview = true')
+  child.lua['MiniFiles.config.windows.preview'] = true
 
   local validate = function(keys)
     clear_log('events')
@@ -5732,31 +5661,20 @@ end
 T['Events']['`MiniFilesWindowUpdate` can customize internally set window config parts'] = function()
   child.set_size(15, 80)
 
-  load_module({
-    windows = {
-      preview = true,
-      width_focus = 40,
-      width_nofocus = 10,
-      width_preview = 20,
-    },
-  })
+  load_module({ windows = { preview = true, width_focus = 40, width_nofocus = 10, width_preview = 20 } })
 
-  child.lua([[
-    vim.api.nvim_create_autocmd('User', {
-      pattern = 'MiniFilesWindowUpdate',
-      callback = function(args)
-        local config = vim.api.nvim_win_get_config(args.data.win_id)
-        -- Ensure fixed height
-        config.height = 5
-        -- Ensure title padding
-        local n = #config.title
-        config.title[1][1] = config.title[1][1]:gsub('^ ', '')
-        config.title[n][1] = config.title[n][1]:gsub(' $', '')
-        config.footer = ''
-        vim.api.nvim_win_set_config(args.data.win_id, config)
-      end
-    })
-  ]])
+  child.lua.cb = function(args)
+    local config = vim.api.nvim_win_get_config(args.data.win_id)
+    -- Ensure fixed height
+    config.height = 5
+    -- Ensure title padding
+    local n = #config.title
+    config.title[1][1] = config.title[1][1]:gsub('^ ', '')
+    config.title[n][1] = config.title[n][1]:gsub(' $', '')
+    config.footer = ''
+    vim.api.nvim_win_set_config(args.data.win_id, config)
+  end
+  child.lua('vim.api.nvim_create_autocmd("User", { pattern = "MiniFilesWindowUpdate", callback = _G.cb })')
 
   open(test_dir_path)
   go_in()
@@ -5852,7 +5770,7 @@ T['Events']['`MiniFilesActionDelete` triggers for `options.permanent_delete = fa
 
   local data_dir = mock_stdpath_data()
   local trash_dir = join_path(data_dir, 'mini.files', 'trash')
-  child.lua('MiniFiles.config.options.permanent_delete = false')
+  child.lua['MiniFiles.config.options.permanent_delete'] = false
   local temp_dir = make_temp_dir('temp', { 'file', 'dir/', 'dir/subfile' })
   open(temp_dir)
 
@@ -5999,7 +5917,7 @@ end
 local validate_lsp_will = function(method, files, lines)
   eq(child.lua_get('_G.lsp_requests["file-methods-lsp"]'), { { method, { files = files } } })
   eq(get_lines(), lines)
-  child.lua('_G.lsp_requests = {}')
+  child.lua.lsp_requests = {}
 end
 
 local make_test_lsp_uri = function(...)
@@ -6009,12 +5927,11 @@ local make_test_lsp_uri = function(...)
 end
 
 T['LSP']['works with `willCreateFiles`'] = function()
-  child.lua([[
-    local edit_range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 0 } }
-    local path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
-    local uri = _G.uri_from_fname(path)
-    _G.workspace_edit_response = { changes = { [uri] = { { range = edit_range, newText = '-- willCreate\n' } } } }
-  ]])
+  child.lua.path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
+  local uri = child.lua['uri_from_fname(path)']
+  local edit_range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 0 } }
+  child.lua.workspace_edit_response = { changes = { [uri] = { { range = edit_range, newText = '-- willCreate\n' } } } }
+
   setup_lsp()
   local temp_dir = make_temp_dir('temp', {})
 
@@ -6029,12 +5946,11 @@ T['LSP']['works with `willCreateFiles`'] = function()
 end
 
 T['LSP']['works with `willRenameFiles`'] = function()
-  child.lua([[
-    local edit_range = { start = { line = 0, character = 9 }, ['end'] = { line = 0, character = 18 } }
-    local path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
-    local uri = _G.uri_from_fname(path)
-    _G.workspace_edit_response = { changes = { [uri] = { { range = edit_range, newText = 'something_else' } } } }
-  ]])
+  child.lua.path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
+  local uri = child.lua['uri_from_fname(path)']
+  local edit_range = { start = { line = 0, character = 9 }, ['end'] = { line = 0, character = 18 } }
+  child.lua.workspace_edit_response = { changes = { [uri] = { { range = edit_range, newText = 'something_else' } } } }
+
   setup_lsp()
   local file_name = 'something.lua'
   local temp_dir = make_temp_dir('temp', { file_name })
@@ -6051,12 +5967,11 @@ T['LSP']['works with `willRenameFiles`'] = function()
 end
 
 T['LSP']['works with `willDeleteFiles`'] = function()
-  child.lua([[
-    local edit_range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 0 } }
-    local path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
-    local uri = _G.uri_from_fname(path)
-    _G.workspace_edit_response = { changes = { [uri] = { { range = edit_range, newText = '-- willDelete\n' } } } }
-  ]])
+  child.lua.path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
+  local uri = child.lua['uri_from_fname(path)']
+  local edit_range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 0 } }
+  child.lua.workspace_edit_response = { changes = { [uri] = { { range = edit_range, newText = '-- willDelete\n' } } } }
+
   setup_lsp()
   local file_name = 'something.lua'
   local temp_dir = make_temp_dir('temp', { file_name })
@@ -6073,7 +5988,7 @@ end
 local validate_lsp_did = function(method, files, lines)
   eq(child.lua_get('_G.lsp_notifications["file-methods-lsp"]'), { { method, { files = files } } })
   if lines ~= nil then eq(get_lines(), lines) end
-  child.lua('_G.lsp_notifications = {}')
+  child.lua.lsp_notifications = {}
 end
 
 T['LSP']['works with `didCreateFiles`'] = function()
@@ -6108,15 +6023,14 @@ T['LSP']['works with `didRenameFiles`'] = function()
 end
 
 T['LSP']['works with `didRenameFiles` that applies workspace edit'] = function()
-  child.lua([[
-    _G.did_callback = function(_, dispatchers)
-      local path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
-      local uri = _G.uri_from_fname(path)
-      local edit_range = { start = { line = 0, character = 9 }, ['end'] = { line = 0, character = 18 } }
-      local text_edit = { range = edit_range, newText = 'something_else' }
-      dispatchers.server_request('workspace/applyEdit', { edit = { changes = { [uri] = { text_edit } } } })
-    end
-  ]])
+  child.lua['did_callback'] = function(_, dispatchers)
+    local path = vim.fn.fnamemodify('tests/dir-files/lsp-files/main.lua', ':p')
+    local uri = _G.uri_from_fname(path)
+    local edit_range = { start = { line = 0, character = 9 }, ['end'] = { line = 0, character = 18 } }
+    local text_edit = { range = edit_range, newText = 'something_else' }
+    dispatchers.server_request('workspace/applyEdit', { edit = { changes = { [uri] = { text_edit } } } })
+  end
+
   setup_lsp()
   local file_name = 'something.lua'
   local temp_dir = make_temp_dir('temp', { file_name })
@@ -6134,20 +6048,19 @@ T['LSP']['works with `didRenameFiles` that applies workspace edit'] = function()
 end
 
 T['LSP']['works with `didRenameFiles` that applies workspace edit after confirmation'] = function()
-  child.lua([[
-    _G.did_callback = function(_, dispatchers)
-      local msg = 'Do you want to modify the require path?'
-      local show_msg_params = { type = 'info', message = msg, actions = { { title = 'Confirm' } } }
-      local selected = dispatchers.server_request('window/showMessageRequest', show_msg_params)
-      if selected.title ~= 'Confirm' then return end
+  child.lua['did_callback'] = function(_, dispatchers)
+    local msg = 'Do you want to modify the require path?'
+    local show_msg_params = { type = 'info', message = msg, actions = { { title = 'Confirm' } } }
+    local selected = dispatchers.server_request('window/showMessageRequest', show_msg_params)
+    if selected.title ~= 'Confirm' then return end
 
-      local path = 'tests/dir-files/lsp-files/main.lua'
-      local uri = _G.uri_from_fname(vim.fn.fnamemodify(path, ':p'))
-      local edit_range = { start = { line = 0, character = 9 }, ['end'] = { line = 0, character = 18 } }
-      local text_edit = { range = edit_range, newText = 'something_else' }
-      dispatchers.server_request('workspace/applyEdit', { edit = { changes = { [uri] = { text_edit } } } })
-    end
-  ]])
+    local path = 'tests/dir-files/lsp-files/main.lua'
+    local uri = _G.uri_from_fname(vim.fn.fnamemodify(path, ':p'))
+    local edit_range = { start = { line = 0, character = 9 }, ['end'] = { line = 0, character = 18 } }
+    local text_edit = { range = edit_range, newText = 'something_else' }
+    dispatchers.server_request('workspace/applyEdit', { edit = { changes = { [uri] = { text_edit } } } })
+  end
+
   setup_lsp()
   local file_name = 'something.lua'
   local temp_dir = make_temp_dir('temp', { file_name })
@@ -6157,7 +6070,7 @@ T['LSP']['works with `didRenameFiles` that applies workspace edit after confirma
   mock_confirm(1)
   -- NOTE: Neovim's implementation of 'window/showMessageRequest' seems to use
   -- `vim.fn.inputlist` directly here instead of `vim.ui.select`
-  child.lua('vim.fn.inputlist = function() return 1 end')
+  child.lua['vim.fn.inputlist'] = function() return 1 end
   synchronize()
   close()
 
@@ -6183,17 +6096,16 @@ T['LSP']['works with `didDeleteFiles`'] = function()
 end
 
 T['LSP']['works with filters'] = function()
-  child.lua([[
-    _G.filter_configs = {
-      filters = {
-        { pattern = { matches = 'file', glob = '**/*.lua' }, scheme = 'file' },
-        { pattern = { matches = 'folder', glob = '**' }, scheme = 'file' },
-        { pattern = { matches = 'file', glob = '**/{aaa,bbb}' }, scheme = 'file' },
-        { pattern = { matches = 'file', glob = '**/C' }, scheme = 'file' },
-        { pattern = { matches = 'file', glob = '**/D', options = { ignoreCase = true } }, scheme = 'file' },
-      },
-    }
-  ]])
+  child.lua['filter_configs'] = {
+    filters = {
+      { pattern = { matches = 'file', glob = '**/*.lua' }, scheme = 'file' },
+      { pattern = { matches = 'folder', glob = '**' }, scheme = 'file' },
+      { pattern = { matches = 'file', glob = '**/{aaa,bbb}' }, scheme = 'file' },
+      { pattern = { matches = 'file', glob = '**/C' }, scheme = 'file' },
+      { pattern = { matches = 'file', glob = '**/D', options = { ignoreCase = true } }, scheme = 'file' },
+    },
+  }
+
   setup_lsp()
   local temp_dir = make_temp_dir('temp', {})
 
@@ -6209,7 +6121,7 @@ T['LSP']['works with filters'] = function()
     local files = should_match and { { uri = new_file_uri } } or {}
 
     eq(child.lua_get('_G.lsp_requests["file-methods-lsp"]'), { { 'workspace/willCreateFiles', { files = files } } })
-    child.lua('_G.lsp_requests = {}')
+    child.lua.lsp_requests = {}
   end
 
   validate('something.lua', true)
@@ -6227,9 +6139,8 @@ T['LSP']['works with filters'] = function()
 end
 
 T['LSP']['correctly identifies "folder" type for filters'] = function()
-  child.lua([[
-    _G.filter_configs = { filters = { { pattern = { matches = 'folder', glob = '**' }, scheme = 'file' } } }
-  ]])
+  child.lua['filter_configs'] = { filters = { { pattern = { matches = 'folder', glob = '**' }, scheme = 'file' } } }
+
   setup_lsp()
   local temp_dir = make_temp_dir('temp', {})
   local make_test_uri = function(name) return make_test_lsp_uri('temp', name) .. (vim.endswith(name, '/') and '/' or '') end
@@ -6241,7 +6152,8 @@ T['LSP']['correctly identifies "folder" type for filters'] = function()
     local ref_lsp_notifications = { { 'workspace/did' .. method .. 'Files', { files = files } } }
     eq(child.lua_get('_G.lsp_notifications["file-methods-lsp"]'), ref_lsp_notifications)
 
-    child.lua('_G.lsp_requests, _G.lsp_notifications = {}, {}')
+    child.lua.lsp_requests = {}
+    child.lua.lsp_notifications = {}
   end
 
   open(temp_dir)
@@ -6268,16 +6180,12 @@ end
 T['LSP']['works with multiple language servers'] = function()
   setup_lsp()
 
-  child.lua([[
-    _G.server_name = 'only-will-rename-lsp'
-    _G.file_operations_config = { willRename = { filters = { { pattern = { glob = '**' } } } } }
-  ]])
+  child.lua.server_name = 'only-will-rename-lsp'
+  child.lua.file_operations_config = { willRename = { filters = { { pattern = { glob = '**' } } } } }
   setup_lsp(true)
 
-  child.lua([[
-    _G.server_name = 'only-did-rename-lsp'
-    _G.file_operations_config = { didRename = { filters = { { pattern = { glob = '**' } } } } }
-  ]])
+  child.lua.server_name = 'only-did-rename-lsp'
+  child.lua.file_operations_config = { didRename = { filters = { { pattern = { glob = '**' } } } } }
   setup_lsp(true)
   local file_name = 'something.lua'
   local temp_dir = make_temp_dir('temp', { file_name })
@@ -6303,7 +6211,7 @@ T['LSP']['works with multiple language servers'] = function()
 end
 
 T['LSP']['respects `options.lsp_timeout`'] = function()
-  child.lua('MiniFiles.config.options.lsp_timeout = 0')
+  child.lua['MiniFiles.config.options.lsp_timeout'] = 0
   setup_lsp()
   local temp_dir = make_temp_dir('temp', {})
 
@@ -6378,7 +6286,7 @@ T['Default explorer']['works in `:tabfind .`'] = function()
 end
 
 T['Default explorer']['is opened only for the current buffer'] = function()
-  child.lua("vim.cmd('edit .'); vim.cmd('enew')")
+  child.lua('vim.cmd("edit ."); vim.cmd("enew")')
   eq(is_explorer_active(), false)
   child.cmd('bprev')
   eq(is_explorer_active(), true)
@@ -6386,14 +6294,13 @@ end
 
 T['Default explorer']['is not opened during diff-mode'] = function()
   child.wo.diff = true
-  child.lua("vim.cmd('edit .')")
+  child.lua('vim.cmd("edit .")')
   eq(is_explorer_active(), false)
 end
 
 T['Default explorer']['handles close without opening file'] = function()
-  child.lua([[
-    vim.api.nvim_create_autocmd('BufWinEnter', { callback = function(data) log('test', data.buf) end })
-  ]])
+  child.lua.cb = function(data) log('test', data.buf) end
+  child.lua('vim.api.nvim_create_autocmd("BufWinEnter", { callback = _G.cb })')
 
   local validate = function()
     local buf_name = child.api.nvim_buf_get_name(0)

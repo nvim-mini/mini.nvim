@@ -244,11 +244,9 @@ T['default_autocorrect_func()']['respects `opts.strict_type`'] = function()
 end
 
 T['default_autocorrect_func()']['respects `opts.get_candidates`'] = function()
-  local out = child.lua([[
-    local get_cand = function(...) log('test', { ... }); return { 'xxx' } end
-    return MiniCmdline.default_autocorrect_func({ word = 'ste', type = 'color' }, { get_candidates = get_cand })
-  ]])
-  eq(out, 'xxx')
+  child.lua('_G.get_candidates = _G.with_args_log(function() return { "xxx" } end, "test")')
+  child.lua.data = { word = 'ste', type = 'color' }
+  eq(child.lua_get('MiniCmdline.default_autocorrect_func(data, { get_candidates = get_candidates })'), 'xxx')
   validate_log('test', { { { type = 'color', word = 'ste' } } })
 end
 
@@ -279,10 +277,10 @@ T['default_autopeek_predicate()']['works'] = function()
   validate({ left = 1, right = 1, cmd = 'snomagic' }, false)
 
   -- - User commands
+  child.lua.opts = { preview = function() end, addr = 'lines', range = true }
   child.lua([[
-    local opts = { preview = function() end, addr = 'lines', range = true }
-    vim.api.nvim_create_user_command('WithPreview', function()  end, opts)
-    vim.api.nvim_buf_create_user_command(0, 'BufWithPreview', function()  end, opts)
+    vim.api.nvim_create_user_command('WithPreview', function() end, _G.opts)
+    vim.api.nvim_buf_create_user_command(0, 'BufWithPreview', function() end, _G.opts)
   ]])
 
   validate({ left = 1, right = 1, cmd = 'WithPreview' }, false)
@@ -303,16 +301,14 @@ T['default_autopeek_statuscolumn()'] = new_set({
 })
 
 local setup_statuscolumn = function(data, opts)
-  child.lua('_G.data = ' .. vim.inspect(data))
-  child.lua('_G.opts = ' .. vim.inspect(opts))
-  child.lua([[
-    _G.test_statuscolumn = function()
-      _G.res = MiniCmdline.default_autopeek_statuscolumn(_G.data, _G.opts)
-      return _G.res
-    end
-    vim.wo.statuscolumn = '%{%v:lua.test_statuscolumn()%}'
-    vim.cmd('redraw')
-  ]])
+  child.lua.data = data
+  child.lua.opts = opts
+  child.lua.test_statuscolumn = function()
+    _G.res = MiniCmdline.default_autopeek_statuscolumn(_G.data, _G.opts)
+    return _G.res
+  end
+  child.wo.statuscolumn = '%{%v:lua.test_statuscolumn()%}'
+  child.cmd('redraw')
 
   -- Ensure more informative screenshots
   child.cmd('hi MiniCmdlinePeekLineNr guibg=Red ctermbg=Red')
@@ -527,7 +523,7 @@ T['Autocomplete']['is not triggered when wildmenu is visible'] = function()
   type_keys('<Esc>')
 
   -- In combination with autocorrection
-  child.lua('MiniCmdline.config.autocorrect.enable = true')
+  child.lua['MiniCmdline.config.autocorrect.enable'] = true
   child.fn.chdir(test_dir)
   child.cmd('argadd fileA fileB')
   type_keys(':', 'argdel fla', ' ')
@@ -571,7 +567,7 @@ end
 
 T['Autocomplete']['respects `config.autocomplete.delay`'] = function()
   local delay = 10 * small_time
-  child.lua('MiniCmdline.config.autocomplete.delay = ' .. delay)
+  child.lua['MiniCmdline.config.autocomplete.delay'] = delay
 
   type_keys(':', 'b')
   eq(has_pum(), false)
@@ -604,7 +600,7 @@ end
 
 T['Autocomplete']['should be triggered only during Command-line mode'] = function()
   local delay = 10 * small_time
-  child.lua('MiniCmdline.config.autocomplete.delay = ' .. delay)
+  child.lua['MiniCmdline.config.autocomplete.delay'] = delay
 
   set_lines({ 'Line 1', 'Line 2' })
   set_cursor(1, 0)
@@ -620,13 +616,8 @@ T['Autocomplete']['should be triggered only during Command-line mode'] = functio
 end
 
 T['Autocomplete']['respects `config.autocomplete.predicate`'] = function()
-  child.lua([[
-    _G.res = true
-    MiniCmdline.config.autocomplete.predicate = function(...)
-      log('predicate', { ... })
-      return _G.res
-    end
-  ]])
+  child.lua.res = true
+  child.lua('MiniCmdline.config.autocomplete.predicate = _G.with_args_log(function() return _G.res end, "predicate")')
 
   local has_012 = child.fn.has('nvim-0.12') == 1
 
@@ -649,7 +640,7 @@ T['Autocomplete']['respects `config.autocomplete.predicate`'] = function()
   type_keys('<Esc>')
 
   -- Should not show if `false`
-  child.lua('_G.res = false')
+  child.lua.res = false
   type_keys(':')
   type_keys('s')
   eq(has_pum(), false)
@@ -951,9 +942,7 @@ T['Autocorrect']['respects mappings'] = function()
 end
 
 T['Autocorrect']['respects abbreviations'] = function()
-  child.lua([[
-    MiniCmdline.default_autocorrect_func = _G.with_args_log(MiniCmdline.default_autocorrect_func, 'test')
-  ]])
+  child.lua('MiniCmdline.default_autocorrect_func = _G.with_args_log(MiniCmdline.default_autocorrect_func, "test")')
 
   child.cmd('cabbrev Y wincmd')
   child.cmd('cnoreabbrev <buffer> D bwipeout')
@@ -1020,7 +1009,7 @@ T['Autocorrect']['does not correct valid words'] = function()
 
   local validate = function(word)
     type_keys(':', word)
-    child.lua('_G.n = 0')
+    child.lua.n = 0
     type_keys(' ')
     validate_cmdline(word .. ' ')
     eq(child.lua_get('_G.n'), 1)
@@ -1058,28 +1047,23 @@ T['Autocorrect']['suggests only valid abbreviations'] = function()
 end
 
 T['Autocorrect']['respects `config.autocorrect.func`'] = function()
-  child.lua([[
-    MiniCmdline.config.autocorrect.func = function(data)
-      log('test', data)
-      return _G.correction
-    end
-  ]])
+  child.lua('MiniCmdline.config.autocorrect.func = _G.with_args_log(function() return _G.correction end, "test")')
 
-  child.lua('_G.correction = "xxxx"')
+  child.lua.correction = 'xxxx'
   type_keys(':', 'srot')
   validate_log('test', {})
   type_keys(' ')
   -- NOTE: Should not autocorrect output
   validate_cmdline('xxxx ')
-  validate_log('test', { { word = 'srot', type = 'command' } })
+  validate_log('test', { { { word = 'srot', type = 'command' } } })
   type_keys('<Esc>')
 
   -- Should not change command line if output is same word or `nil`
   child.cmd('au CmdlineChanged * lua _G.n = (_G.n or 0) + 1')
   local validate_no_change = function(correction)
-    child.lua('_G.correction = ' .. vim.inspect(correction))
+    child.lua.correction = correction
     type_keys(':', 'srot')
-    child.lua('_G.n = 0')
+    child.lua.n = 0
 
     type_keys(' ')
     validate_cmdline('srot ')
@@ -1092,7 +1076,7 @@ T['Autocorrect']['respects `config.autocorrect.func`'] = function()
   validate_no_change(nil)
 
   -- Handles improper output
-  child.lua('MiniCmdline.config.autocorrect.func = function() return 1 end')
+  child.lua['MiniCmdline.config.autocorrect.func'] = function() return 1 end
   type_keys(':', 'srot', ' ')
   validate_cmdline('srot ')
   validate_log('notify', { { '(mini.cmdline) Can not autocorrect for "srot"', 'WARN' } })
@@ -1127,12 +1111,7 @@ T['Autocorrect']['is not applied when abandoning command line'] = function()
 end
 
 T['Autocorrect']['uses correct state before final <CR>'] = function()
-  child.lua([[
-    MiniCmdline.config.autocorrect.func = function(data)
-      log('test', data)
-      return data.word
-    end
-  ]])
+  child.lua('MiniCmdline.config.autocorrect.func = _G.with_args_log(function(data) return data.word end, "test")')
 
   -- Changing `type` just before `<CR>`
   type_every_key(':', 'cnoremap <LT>C-x> www', '<CR>')
@@ -1141,14 +1120,14 @@ T['Autocorrect']['uses correct state before final <CR>'] = function()
   clear_log('test')
   type_keys('<CR>')
   local ref_word = child.fn.has('nvim-0.11') == 1 and '<C-x> www' or 'www'
-  validate_log('test', { { word = ref_word, type = 'mapping' } })
+  validate_log('test', { { { word = ref_word, type = 'mapping' } } })
 
   -- Should include `!` in the word (when using `vim.fn.getcmdcomplpat()`)
   if child.fn.has('nvim-0.11') == 0 then return end
   child.cmd('split')
   clear_log('test')
   type_every_key(':', 'q!', '<CR>')
-  validate_log('test', { { word = 'q!', type = '' } })
+  validate_log('test', { { { word = 'q!', type = '' } } })
 end
 
 T['Autocorrect']['respects `vim.{g,b}.minicmdline_disable`'] = new_set({
@@ -1292,7 +1271,7 @@ end
 T['Autopeek']["works with 'inccommand'"] = function()
   -- Explicitly enable autopeek, as by default it is not shown for commands
   -- with preview
-  child.lua('MiniCmdline.config.autopeek.predicate = function() return true end')
+  child.lua['MiniCmdline.config.autopeek.predicate'] = function() return true end
 
   type_keys(':')
   local validate = function(keys)
@@ -1388,7 +1367,7 @@ T['Autopeek']['works with virtual lines'] = function()
   type_keys('<Esc>')
 
   -- Zero context should work better
-  child.lua('MiniCmdline.config.autopeek.n_context = 0')
+  child.lua['MiniCmdline.config.autopeek.n_context'] = 0
   type_keys(':')
   expect_screenshot_after_keys('<C-u>2')
   expect_screenshot_after_keys('<C-u>4')
@@ -1490,10 +1469,10 @@ T['Autopeek']['is not shown for commands with preview'] = function()
   validate('sno')
 
   -- User commands
+  child.lua.opts = { preview = function() end, addr = 'lines', range = true }
   child.lua([[
-    local opts = { preview = function() end, addr = 'lines', range = true }
-    vim.api.nvim_create_user_command('WithPreview', function()  end, opts)
-    vim.api.nvim_buf_create_user_command(0, 'BufWithPreview', function()  end, opts)
+    vim.api.nvim_create_user_command('WithPreview', function() end, _G.opts)
+    vim.api.nvim_buf_create_user_command(0, 'BufWithPreview', function() end, _G.opts)
   ]])
 
   validate('WithPreview')
@@ -1589,22 +1568,20 @@ end
 
 T['Autopeek']['respects `config.autopeek.window.config`'] = function()
   -- As table
-  child.lua([[MiniCmdline.config.autopeek.window.config = { border = 'none', width = 15 }]])
+  child.lua['MiniCmdline.config.autopeek.window.config'] = { border = 'none', width = 15 }
   expect_screenshot_after_keys({ ':', '2' })
   type_keys('<Esc>')
 
   -- As callable
-  child.lua([[MiniCmdline.config.autopeek.window.config = function()
+  child.lua['MiniCmdline.config.autopeek.window.config'] = function()
     return { border = 'double', width = 0.25 * vim.o.columns, height = 5, title = 'Custom title to check truncation' }
-  end]])
+  end
   expect_screenshot_after_keys({ ':', '2' })
   type_keys('<Esc>')
 
   -- Should properly truncate title
-  child.lua([[
-    local title = 'abcdefgijklmnopqrstuvwxyz😈ツ'
-    MiniCmdline.config.autopeek.window.config = { width = vim.o.columns, title = title }
-  ]])
+  local title = 'abcdefgijklmnopqrstuvwxyz😈ツ'
+  child.lua['MiniCmdline.config.autopeek.window.config'] = { width = vim.o.columns, title = title }
   expect_screenshot_after_keys({ ':', '2' })
 end
 
@@ -1644,17 +1621,17 @@ T['Autopeek']["respects 'winborder'"] = function()
   validate('rounded')
 
   -- Should prefer explicitly configured value over 'winborder'
-  child.lua('MiniCmdline.config.autopeek.window.config = { border = "double" }')
+  child.lua['MiniCmdline.config.autopeek.window.config'] = { border = 'double' }
   validate('rounded')
 
   -- Should work with "string array" 'winborder'
   if child.fn.has('nvim-0.12') == 0 then MiniTest.skip("String array 'winborder' is present on Neovim>=0.12") end
-  child.lua('MiniCmdline.config.autopeek.window.config.border = nil')
+  child.lua['MiniCmdline.config.autopeek.window.config.border'] = nil
   validate('+,-,+,|,+,-,+,|')
 end
 
 T['Autopeek']['correctly shows window without border'] = function()
-  child.lua('MiniCmdline.config.autopeek.window.config = { border = "none" }')
+  child.lua['MiniCmdline.config.autopeek.window.config'] = { border = 'none' }
 
   local validate = function(screen_lines, range)
     child.set_size(screen_lines, 20)
@@ -1669,7 +1646,7 @@ T['Autopeek']['correctly shows window without border'] = function()
   validate(10, '2,2')
 
   -- No context
-  child.lua('MiniCmdline.config.autopeek.n_context = 0')
+  child.lua['MiniCmdline.config.autopeek.n_context'] = 0
   validate(10, '2,101')
 
   -- Extreme available height
@@ -1677,7 +1654,7 @@ T['Autopeek']['correctly shows window without border'] = function()
 end
 
 T['Autopeek']['respects `config.autopeek.n_context`'] = function()
-  child.lua('MiniCmdline.config.autopeek.n_context = 0')
+  child.lua['MiniCmdline.config.autopeek.n_context'] = 0
 
   type_keys(':')
   expect_screenshot_after_keys('<C-u>1,101')
@@ -1691,10 +1668,9 @@ end
 
 T['Autopeek']['respects `config.autopeek.predicate`'] = function()
   child.lua([[
-    MiniCmdline.config.autopeek.predicate = function(data)
-      log('test', data)
+    MiniCmdline.config.autopeek.predicate = _G.with_args_log(function(data)
       return data.left > 9 and data.right > 9 and (data.cmd == '' or data.cmd == 'change')
-    end
+    end, 'test')
   ]])
 
   local validate = function(key, is_shown, ref_log)
@@ -1708,38 +1684,38 @@ T['Autopeek']['respects `config.autopeek.predicate`'] = function()
   set_cursor(9, 0)
 
   type_keys(':')
-  validate('1', false, { { left = 1, right = 1, cmd = '' } })
-  validate('0', true, { { left = 10, right = 10, cmd = '' } })
+  validate('1', false, { { { left = 1, right = 1, cmd = '' } } })
+  validate('0', true, { { { left = 10, right = 10, cmd = '' } } })
 
-  validate(',', false, { { left = 10, right = 9, cmd = '' } })
-  validate('1', false, { { left = 10, right = 1, cmd = '' } })
-  validate('0', true, { { left = 10, right = 10, cmd = '' } })
+  validate(',', false, { { { left = 10, right = 9, cmd = '' } } })
+  validate('1', false, { { { left = 10, right = 1, cmd = '' } } })
+  validate('0', true, { { { left = 10, right = 10, cmd = '' } } })
 
-  validate('c', true, { { left = 10, right = 10, cmd = 'change' } })
-  validate('b', false, { { left = 10, right = 10, cmd = 'cbuffer' } })
+  validate('c', true, { { { left = 10, right = 10, cmd = 'change' } } })
+  validate('b', false, { { { left = 10, right = 10, cmd = 'cbuffer' } } })
 
   -- Should be called when deleting text
   type_keys('<Home><Right><Right>')
-  validate('<BS>', false, { { left = 1, right = 10, cmd = 'cbuffer' } })
+  validate('<BS>', false, { { { left = 1, right = 10, cmd = 'cbuffer' } } })
 
   type_keys('<Esc>')
 
   -- Should be called only for valid buffer lines range
   type_keys(':')
-  validate('1', false, { { left = 1, right = 1, cmd = '' } })
-  validate('d', false, { { left = 1, right = 1, cmd = 'delete' } })
-  validate('x', false, { { left = 1, right = 1, cmd = '' } })
+  validate('1', false, { { { left = 1, right = 1, cmd = '' } } })
+  validate('d', false, { { { left = 1, right = 1, cmd = 'delete' } } })
+  validate('x', false, { { { left = 1, right = 1, cmd = '' } } })
   type_keys('<Esc>')
 
   type_keys(':')
-  validate('%', false, { { left = 1, right = 101, cmd = '' } })
+  validate('%', false, { { { left = 1, right = 101, cmd = '' } } })
   validate('b', false, {})
   validate('w', false, {})
   type_keys('<Esc>')
 end
 
 T['Autopeek']['fits into available height'] = function()
-  child.lua('MiniCmdline.config.autopeek.n_context = 2')
+  child.lua['MiniCmdline.config.autopeek.n_context'] = 2
 
   local validate = function(screen_lines, range)
     child.set_size(screen_lines, 20)
@@ -1817,13 +1793,11 @@ end
 T['Autopeek']['works with command window'] = function()
   -- Command window seems to block child process, so use a workaround to test
   -- if autopeek was shown
-  child.lua([[
-    _G.statuscolumn_was_used = false
-    MiniCmdline.config.autopeek.window.statuscolumn = function(...)
-      _G.statuscolumn_was_used = true
-      return MiniCmdline.default_autopeek_statuscolumn(...)
-    end
-  ]])
+  child.lua.statuscolumn_was_used = false
+  child.lua['MiniCmdline.config.autopeek.window.statuscolumn'] = function(...)
+    _G.statuscolumn_was_used = true
+    return MiniCmdline.default_autopeek_statuscolumn(...)
+  end
 
   -- Should not be shown if command is typed inside command window
   -- NOTE: It would be good to also show it, but it would require much more
@@ -1840,7 +1814,7 @@ T['Autopeek']['works with command window'] = function()
   -- Should hide already visible peek when entering command window
   type_keys(':', '2')
   validate_peek()
-  child.lua('_G.statuscolumn_was_used = false')
+  child.lua.statuscolumn_was_used = false
   type_keys('<C-f>')
   type_keys(',5', '<CR>')
   eq(child.lua_get('_G.statuscolumn_was_used'), false)

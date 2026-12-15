@@ -509,11 +509,12 @@ T['apply_palette()']['respects `plugins`'] = function()
 
   -- Uses the one from `config` by default
   child.cmd('hi clear')
-  child.lua([[require('mini.hues').setup({
+  child.lua.config = {
     background = '#222222',
     foreground = '#dddddd',
-    plugins = { default = true, ["nvim-mini/mini.nvim"] = false },
-  })]])
+    plugins = { default = true, ['nvim-mini/mini.nvim'] = false },
+  }
+  child.lua('require("mini.hues").setup(_G.config)')
   apply_palette(palette)
   validate_hl_group('MiniCursorword', 'cleared')
   validate_hl_group('WhichKey', 'guifg=#a1efdf')
@@ -523,7 +524,7 @@ T['apply_palette()']['respects `opts.autoadjust`'] = function()
   local palette = make_palette({ background = '#222222', foreground = '#dddddd' })
 
   -- By default it should follow `config.autoadjust`
-  child.lua('MiniHues.config.autoadjust = false')
+  child.lua['MiniHues.config.autoadjust'] = false
   child.cmd('highlight clear')
   child.o.fillchars = 'msgsep:-'
 
@@ -631,7 +632,7 @@ end
 
 T['gen_random_base_colors()']['validates arguments'] = function()
   expect.error(
-    function() child.lua([[require('mini.hues').gen_random_base_colors({ gen_hue = 1 })]]) end,
+    function() child.lua('require("mini.hues").gen_random_base_colors({ gen_hue = 1 })') end,
     '`gen_hue`.*callable'
   )
 end

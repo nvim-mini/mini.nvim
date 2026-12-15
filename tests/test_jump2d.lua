@@ -14,6 +14,11 @@ local set_lines = function(...) return child.set_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local get_latest_message = function() return child.cmd_capture('1messages') end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
+local forward_lua_notify = function(fun_str) return helpers.forward_lua_notify(child, fun_str) end
+
+-- Common test wrappers
+local stop = forward_lua('MiniJump2d.stop')
 
 -- Make helpers
 -- Window setups
@@ -88,10 +93,6 @@ local T = new_set({
     pre_case = function()
       child.setup()
       load_module()
-
-      -- Make `start()` non-blocking to be able to execute tests. Otherwise it
-      -- will block child state waiting for `getcharstr()` to finish.
-      child.lua('MiniJump2d.start = vim.schedule_wrap(MiniJump2d.start)')
     end,
     post_once = child.stop,
   },
@@ -250,10 +251,7 @@ T['start()'] = new_set({
   },
 })
 
-local start = function(...)
-  child.lua('MiniJump2d.start(...)', { ... })
-  child.poke_eventloop()
-end
+local start = forward_lua_notify('MiniJump2d.start')
 
 T['start()']['works'] = function()
   local init_curpos = get_cursor()
@@ -379,7 +377,7 @@ T['start()']['shows reminder after one idle second'] = function()
   -- Helps create hit-enter-prompt
   child.set_size(5, 60)
 
-  child.lua([[MiniJump2d.config.labels = 'jk']])
+  child.lua['MiniJump2d.config.labels'] = 'jk'
 
   start()
   sleep(reminder_delay + small_time)
@@ -483,18 +481,18 @@ T['start()']['traverses floating windows at the end'] = function()
 end
 
 T['start()']['overrides `config` from `opts` argument'] = function()
-  child.lua([[MiniJump2d.config.labels = 'jk']])
+  child.lua['MiniJump2d.config.labels'] = 'jk'
   start({ allowed_lines = { blank = false } })
   child.expect_screenshot()
 end
 
 T['start()']['respects `spotter`'] = function()
-  child.lua('MiniJump2d.start({ spotter = function() return { 1 } end })')
+  start({ spotter = function() return { 1 } end })
   child.expect_screenshot()
 
-  child.lua('MiniJump2d.stop()')
-  child.lua('vim.b.minijump2d_config = { spotter = function() return { 2 } end }')
-  child.lua('MiniJump2d.start()')
+  stop()
+  child.lua['vim.b.minijump2d_config'] = { spotter = function() return { 2 } end }
+  start()
   child.expect_screenshot()
 end
 
@@ -520,7 +518,7 @@ T['start()']['uses `spotter` with correct arguments'] = function()
   -- `<line number>, {win_id = <number>, win_id_init = <number>}`
   -- Shouldn't be called on blank and fold lines
   child.lua('_G.spotter = _G.with_args_log(function() return { 1 } end, "spotter")')
-  child.lua(' MiniJump2d.start({ labels = "jk", spotter = spotter })')
+  child.lua_notify('MiniJump2d.start({ labels = "jk", spotter = _G.spotter })')
   child.validate_log('spotter', {
     { 1, { win_id = win_init, win_id_init = win_init } },
     -- Line 2 is blank, shouldn't be called
@@ -543,7 +541,7 @@ T['start()']['respects `labels`'] = function()
   eq(get_cursor(), { 2, 0 })
 
   -- Should also use buffer local config
-  child.lua('MiniJump2d.stop()')
+  stop()
   child.b.minijump2d_config = { labels = 'ab' }
   start()
   child.expect_screenshot()
@@ -559,10 +557,10 @@ T['start()']['respects `view.dim`'] = function()
 
   type_keys('j')
   child.expect_screenshot()
-  child.lua('MiniJump2d.stop()')
+  stop()
 
   -- In global config
-  child.lua('MiniJump2d.config.view.dim = true')
+  child.lua['MiniJump2d.config.view.dim'] = true
   start({ labels = 'jk' })
   type_keys('j', 'j')
   child.expect_screenshot()
@@ -583,7 +581,7 @@ T['start()']['respects `view.n_steps_ahead`'] = function()
   eq(get_cursor(), { 1, 3 })
 
   -- In global config
-  child.lua('MiniJump2d.config.view.n_steps_ahead = 2')
+  child.lua['MiniJump2d.config.view.n_steps_ahead'] = 2
   start({ labels = 'jk' })
   child.expect_screenshot()
 
@@ -594,14 +592,14 @@ end
 T['start()']['handles very big `view.n_steps_ahead`'] = function()
   start({ labels = 'jk', view = { n_steps_ahead = math.huge } })
   child.expect_screenshot()
-  child.lua('MiniJump2d.stop()')
+  stop()
 
   start({ labels = 'hjkl', view = { n_steps_ahead = math.huge } })
   child.expect_screenshot()
 end
 
 T['start()']['handles overlapping multi-step labels'] = function()
-  child.lua([[MiniJump2d.config.spotter = MiniJump2d.gen_spotter.pattern('.')]])
+  child.lua('MiniJump2d.config.spotter = MiniJump2d.gen_spotter.pattern(".")')
   start({ labels = 'jk', view = { n_steps_ahead = 2 } })
   child.expect_screenshot()
 
@@ -620,7 +618,7 @@ T['start()']['respects `allowed_lines.blank`'] = function()
   child.expect_screenshot()
 
   -- Should also use buffer local config
-  child.lua('MiniJump2d.stop()')
+  stop()
   child.b.minijump2d_config = { allowed_lines = { blank = true } }
   start()
   child.expect_screenshot()
@@ -641,7 +639,7 @@ T['start()']['respects `allowed_lines.cursor_*`'] = new_set({
     child.expect_screenshot()
 
     -- Should also use buffer local config
-    child.lua('MiniJump2d.stop()')
+    stop()
     opts.allowed_lines[option_name] = true
     child.b.minijump2d_config = opts
     start()
@@ -682,7 +680,7 @@ T['start()']['respects `allowed_lines.fold`'] = function()
   child.expect_screenshot()
 
   -- Should also use buffer local config
-  child.lua('MiniJump2d.stop()')
+  stop()
   child.b.minijump2d_config = { allowed_lines = { fold = true } }
   start()
   child.expect_screenshot()
@@ -712,7 +710,7 @@ T['start()']['respects `allowed_windows`'] = new_set({
     end
 
     -- Should also use buffer local config
-    child.lua('MiniJump2d.stop()')
+    stop()
     local opts = vim.deepcopy(allowed_windows_opts)
     opts.current, opts.not_current = not opts.current, not opts.not_current
     child.b.minijump2d_config = opts
@@ -741,22 +739,21 @@ T['start()']['ignores not focusable windows'] = function()
 end
 
 T['start()']['respects `hooks`'] = function()
-  child.lua('_G.n_before_start = 0; _G.n_after_jump = 0')
-
-  child.lua([[MiniJump2d.start({
-      hooks = {
-        before_start = function() _G.n_before_start = _G.n_before_start + 1 end,
-        after_jump = function() _G.n_after_jump = _G.n_after_jump + 1 end,
-      },
-    })]])
+  child.lua.n_before_start = 0
+  child.lua.n_after_jump = 0
+  local hooks = {
+    before_start = function() _G.n_before_start = _G.n_before_start + 1 end,
+    after_jump = function() _G.n_after_jump = _G.n_after_jump + 1 end,
+  }
+  start({ hooks = hooks })
   eq(child.lua_get('{ _G.n_before_start, _G.n_after_jump }'), { 1, 0 })
   type_keys('<CR>')
   eq(child.lua_get('{ _G.n_before_start, _G.n_after_jump }'), { 1, 1 })
 
-  child.lua('MiniJump2d.stop()')
-  child.lua([[vim.b.minijump2d_config = {
-    hooks = { before_start = function() _G.n_before_start = _G.n_before_start + 10 end }
-  }]])
+  stop()
+  child.lua['vim.b.minijump2d_config'] = {
+    hooks = { before_start = function() _G.n_before_start = _G.n_before_start + 10 end },
+  }
   start()
   eq(child.lua_get('{ _G.n_before_start, _G.n_after_jump }'), { 11, 1 })
   type_keys('<CR>')
@@ -764,32 +761,30 @@ T['start()']['respects `hooks`'] = function()
 end
 
 T['start()']['allows `hook.before_start` to modify spotter'] = function()
-  child.lua('_G.opts = { spotter = function() return { 1 } end }')
-  child.lua([[_G.opts.hooks = {
+  child.lua([[
+    _G.opts = { spotter = function() return { 1 } end }
+    _G.opts.hooks = {
       before_start = function()
         _G.opts.spotter = function() return { 2 } end
       end
-    }]])
-
+    }
+  ]])
   set_lines({ 'xxxx', 'xxxx' })
-  child.lua('MiniJump2d.start(_G.opts)')
+  child.lua_notify('MiniJump2d.start(_G.opts)')
   child.expect_screenshot()
 end
 
 T['start()']['does not call `hook.after_jump` on jump cancel'] = new_set({
   parametrize = {
-    { function() child.lua('MiniJump2d.stop()') end },
+    { stop },
     { function() type_keys('<Esc>') end },
     { function() type_keys('<C-c>') end },
   },
 }, {
   test = function(cancel_action)
-    child.lua('_G.n_after_jump = 0')
-
-    child.lua([[
-      MiniJump2d.start({
-        hooks = { after_jump = function() _G.n_after_jump = _G.n_after_jump + 1 end },
-      })]])
+    child.lua.n_after_jump = 0
+    local after_jump = function() _G.n_after_jump = _G.n_after_jump + 1 end
+    start({ hooks = { after_jump = after_jump } })
 
     eq(child.lua_get('_G.n_after_jump'), 0)
     cancel_action()
@@ -904,7 +899,7 @@ T['start()']['respects `vim.{g,b}.minijump2d_disable`'] = new_set({
 })
 
 T['start()']['respects `config.silent`'] = function()
-  child.lua('MiniJump2d.config.silent = true')
+  child.lua['MiniJump2d.config.silent'] = true
   child.set_size(10, 20)
 
   start()
@@ -920,10 +915,10 @@ T['stop()']['works'] = function()
   child.set_size(10, 12)
 
   set_lines({ 'xxxx', 'xxxx' })
-  child.lua('MiniJump2d.start()')
+  start()
   child.expect_screenshot()
 
-  child.lua('MiniJump2d.stop()')
+  stop()
   child.expect_screenshot()
 end
 
@@ -934,14 +929,14 @@ T['stop()']['clears all highlighting'] = function()
   start({ view = { dim = true, n_steps_ahead = 1 }, allowed_lines = { blank = false } })
   child.expect_screenshot()
 
-  child.lua('MiniJump2d.stop()')
+  stop()
   child.expect_screenshot()
 end
 
 T['stop()']['works even if not jumping'] = function()
   -- Shouldn't move
   local init_cursor = get_cursor()
-  expect.no_error(function() child.lua('MiniJump2d.stop()') end)
+  expect.no_error(stop)
   eq(get_cursor(), init_cursor)
 end
 
@@ -957,12 +952,8 @@ T['gen_spotter']['pattern()'] = new_set({
 })
 
 local start_gen_pattern = function(pattern, side)
-  local command = string.format(
-    [[MiniJump2d.start({ spotter = MiniJump2d.gen_spotter.pattern(%s, %s) })]],
-    vim.inspect(pattern),
-    vim.inspect(side)
-  )
-  child.lua(command)
+  child.lua.pattern, child.lua.side = pattern, side
+  child.lua_notify('MiniJump2d.start({ spotter = MiniJump2d.gen_spotter.pattern(_G.pattern, _G.side) })')
 end
 
 T['gen_spotter']['pattern()']['works'] = function()
@@ -1007,7 +998,7 @@ T['gen_spotter']['pattern()']['works with multibyte characters'] = function()
   start_gen_pattern('%S')
   child.expect_screenshot()
 
-  child.lua('MiniJump2d.stop()')
+  stop()
 
   -- It should also work with three and four byte characters
   set_lines({ '███ 🬤🬤🬤 🬤█🬤 █🬤🬤🬤█' })
@@ -1030,15 +1021,14 @@ T['gen_spotter']['vimpattern'] = new_set({
 })
 
 local start_gen_vimpattern = function(pattern)
-  local command =
-    string.format([[MiniJump2d.start({ spotter = MiniJump2d.gen_spotter.vimpattern(%s) })]], vim.inspect(pattern))
-  child.lua(command)
+  child.lua.pattern = pattern
+  child.lua_notify('MiniJump2d.start({ spotter = MiniJump2d.gen_spotter.vimpattern(_G.pattern) })')
 end
 
 T['gen_spotter']['vimpattern']['works'] = function()
   start_gen_vimpattern()
   child.expect_screenshot()
-  child.lua('MiniJump2d.stop()')
+  stop()
 
   child.o.iskeyword = child.o.iskeyword .. ',.'
   start_gen_vimpattern()
@@ -1063,7 +1053,7 @@ T['gen_spotter']['vimpattern']['works with anchored patterns'] = function()
   local validate = function(pattern)
     start_gen_vimpattern(pattern)
     child.expect_screenshot()
-    child.lua('MiniJump2d.stop()')
+    stop()
   end
 
   validate('^')
@@ -1088,7 +1078,7 @@ T['gen_spotter']['union()']['works'] = function()
   ]])
 
   set_lines({ 'xxx x_x x_x xxx' })
-  child.lua('MiniJump2d.start({spotter = _G.union_spotter})')
+  child.lua_notify('MiniJump2d.start({ spotter = _G.union_spotter })')
   child.expect_screenshot()
 end
 
@@ -1112,7 +1102,7 @@ T['default_spotter()'] = new_set({
   },
 })
 
-local start_default_spotter = function() child.lua('MiniJump2d.start({ spotter = MiniJump2d.default_spotter })') end
+local start_default_spotter = function() child.lua_notify('MiniJump2d.start({ spotter = MiniJump2d.default_spotter })') end
 
 T['default_spotter()']['works'] = function()
   set_lines({ 'xxx x_x (x) xXXx xXXX' })
@@ -1156,7 +1146,7 @@ T['builtin_opts.line_start'] = new_set({ hooks = { pre_case = function() child.s
 
 T['builtin_opts.line_start']['works'] = function()
   set_lines({ 'xxx', '  xxx', '' })
-  child.lua('MiniJump2d.start(MiniJump2d.builtin_opts.line_start)')
+  child.lua_notify('MiniJump2d.start(MiniJump2d.builtin_opts.line_start)')
   child.expect_screenshot()
 
   -- It should jump to first non-blank character
@@ -1168,19 +1158,19 @@ T['builtin_opts.word_start'] = new_set({ hooks = { pre_case = function() child.s
 
 T['builtin_opts.word_start']['works'] = function()
   set_lines({ 'x xx xx.xx _xx' })
-  child.lua('MiniJump2d.start(MiniJump2d.builtin_opts.word_start)')
+  child.lua_notify('MiniJump2d.start(MiniJump2d.builtin_opts.word_start)')
   child.expect_screenshot()
-  child.lua('MiniJump2d.stop()')
+  stop()
 
   -- Should respect 'iskeyword' when computing word boundaries
   child.o.iskeyword = child.o.iskeyword .. ',.'
-  child.lua('MiniJump2d.start(MiniJump2d.builtin_opts.word_start)')
+  child.lua_notify('MiniJump2d.start(MiniJump2d.builtin_opts.word_start)')
   child.expect_screenshot()
 end
 
 T['builtin_opts.word_start']['works with multibyte characters'] = function()
   set_lines({ 'ы ыы ыы.ыы _ыы' })
-  child.lua('MiniJump2d.start(MiniJump2d.builtin_opts.word_start)')
+  child.lua_notify('MiniJump2d.start(MiniJump2d.builtin_opts.word_start)')
   child.expect_screenshot()
 end
 
@@ -1338,12 +1328,9 @@ end
 T['builtin_opts.query']["works with 'mini.input'"] = function()
   child.lua('require("mini.input").setup()')
   local validate_miniinput = function(prompt, scope, input)
-    local out = child.lua([[
-      local state = MiniInput.get_state()
-      if state == nil then return {} end
-      return { state.opts.prompt, state.opts.scope, state.input }
-    ]])
-    eq(out, { prompt, scope, input })
+    local state = child.lua['MiniInput.get_state()']
+    if state == nil then state = { opts = {} } end
+    eq({ state.opts.prompt, state.opts.scope, state.input }, { prompt, scope, input })
   end
 
   set_lines({ 'xyzxy' })
