@@ -18,11 +18,17 @@ local empty_dir_path = project_root .. '/' .. empty_dir_relpath
 local load_module = function(config) child.mini_load('sessions', config) end
 local unload_module = function() child.mini_unload('sessions') end
 local reload_module = function(config) child.mini_reload('sessions', config) end
-local reload_from_strconfig = function(strconfig) child.mini_reload_strconfig('sessions', strconfig) end
 local set_lines = function(...) return child.set_lines(...) end
 local make_path = function(...) return vim.fs.normalize(table.concat({ ... }, '/')) end
 local cd = function(...) child.cmd('cd ' .. make_path(...)) end
+local validate_log = function(...) return child.validate_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
+
+-- Common test wrappers
+local read = forward_lua('MiniSessions.read')
+local write = forward_lua('MiniSessions.write')
+local delete = forward_lua('MiniSessions.delete')
 
 -- Make helpers
 local cleanup_directories = function()
@@ -89,40 +95,29 @@ end
 
 local validate_no_session_loaded = function() eq(child.lua_get('type(_G.session_file)'), 'nil') end
 
-local reset_session_indicator = function() child.lua('_G.session_file = nil') end
+local reset_session_indicator = function() child.lua.session_file = nil end
 
 -- Helpers for testing hooks
---stylua: ignore
-local make_hook_string = function(pre_post, action, hook_type)
-  if hook_type == 'config' then
-    return string.format(
-      [[{ %s = { %s = function(...) _G.hooks_args = { ... }; _G.hooks_%s_%s = 'config' end }}]],
-      pre_post, action, pre_post, action
-    )
-  end
-  if hook_type == 'opts' then
-    return string.format(
-      [[{ %s = function(...) _G.hooks_args = { ... }; _G.hooks_%s_%s = 'opts' end }]],
-      pre_post, pre_post, action
-    )
-  end
+local make_hook = function(string_id)
+  child.lua.string_id = string_id
+  return function(...) log('hooks', { string_id, ... }) end
 end
 
-local validate_executed_hook = function(pre_post, action, value)
-  local var_name = ('_G.hooks_%s_%s'):format(pre_post, action)
-  eq(child.lua_get(var_name), value)
-
-  -- Only one argument should be passed
-  local hooks_args = child.lua_get('_G.hooks_args')
-  eq(vim.tbl_keys(hooks_args), { 1 })
-
-  -- It is a session data
-  local data = hooks_args[1]
-  local keys = vim.tbl_keys(data)
-  table.sort(keys)
-  eq(keys, { 'modify_time', 'name', 'path', 'type' })
-  eq(vim.tbl_map(function(x) return type(data[x]) end, keys), { 'number', 'string', 'string', 'string' })
-end
+-- local validate_executed_hook = function(pre_post, action, value)
+--   local var_name = ('_G.hooks_%s_%s'):format(pre_post, action)
+--   eq(child.lua_get(var_name), value)
+--
+--   -- Only one argument should be passed
+--   local hooks_args = child.lua_get('_G.hooks_args')
+--   eq(vim.tbl_keys(hooks_args), { 1 })
+--
+--   -- It is a session data
+--   local data = hooks_args[1]
+--   local keys = vim.tbl_keys(data)
+--   table.sort(keys)
+--   eq(keys, { 'modify_time', 'name', 'path', 'type' })
+--   eq(vim.tbl_map(function(x) return type(data[x]) end, keys), { 'number', 'string', 'string', 'string' })
+-- end
 
 -- Time constants
 local one_second_delay = 1000
@@ -323,7 +318,7 @@ T['read()'] = new_set()
 
 T['read()']['works'] = function()
   reload_module({ autowrite = false, directory = 'tests/dir-sessions/global' })
-  child.lua([[MiniSessions.read('session1')]])
+  read('session1')
   validate_session_loaded('global/session1')
 end
 
@@ -337,7 +332,7 @@ end
 T['read()']['accepts only name of detected session'] = function()
   reload_module({ autowrite = false, directory = 'tests/dir-sessions/global' })
   expect.error(
-    function() child.lua([[MiniSessions.read('session-absent')]]) end,
+    function() child.lua('MiniSessions.read("session-absent")') end,
     '%(mini%.sessions%) "session%-absent" is not a name for detected session'
   )
   validate_no_session_loaded()
@@ -350,17 +345,17 @@ T['read()']['removes stale local session from detected'] = function()
   eq(child.lua_get([[MiniSessions.detected['Session.vim'] ~= nil]]), true)
 
   -- Test yes local -> no local
-  child.lua([[MiniSessions.read('session_cd_global')]])
+  read('session_cd_global')
   validate_session_loaded('global/session_cd_global')
   eq(child.lua_get([[MiniSessions.detected['Session.vim'] ~= nil]]), false)
 
   -- Test no local -> yes local
-  child.lua([[MiniSessions.read('session_cd_local')]])
+  read('session_cd_local')
   validate_session_loaded('global/session_cd_local')
   eq(child.lua_get([[MiniSessions.detected['Session.vim'] ~= nil]]), true)
 
   -- Test yes local -> yes other local
-  child.lua([[MiniSessions.read('session_cd_local_2')]])
+  read('session_cd_local_2')
   validate_session_loaded('global/session_cd_local_2')
   eq(child.lua_get([[MiniSessions.detected['Session.vim'] ~= nil]]), true)
   local other_local_path = project_root .. '/tests/dir-sessions/local-2/Session.vim'
@@ -379,7 +374,7 @@ T['read()']['makes detected sessions up to date'] = function()
   -- reloading whole module.
   child.fn.writefile({ 'lua _G.session_file = ' .. vim.inspect(new_session) }, new_session)
 
-  child.lua([[MiniSessions.read('new_session')]])
+  read('new_session')
   validate_session_loaded('global/new_session')
 end
 
@@ -405,7 +400,7 @@ T['read()']['does not source if there are unsaved listed buffers'] = function()
   -- Session should not be sourced
   local error_pattern =
     vim.pesc('(mini.sessions) There are unsaved listed buffers: ' .. table.concat(unsaved_buffers, ', ') .. '.')
-  expect.error(function() child.lua([[MiniSessions.read('session1')]]) end, error_pattern)
+  expect.error(function() child.lua('MiniSessions.read("session1")') end, error_pattern)
   validate_no_session_loaded()
 end
 
@@ -416,7 +411,7 @@ T['read()']['ignores unsaved not listed buffers'] = function()
   eq(child.api.nvim_buf_get_option(buf_id, 'modified'), true)
   eq(child.api.nvim_buf_get_option(buf_id, 'buflisted'), false)
 
-  child.lua([[MiniSessions.read('session1')]])
+  read('session1')
   validate_session_loaded('global/session1')
 end
 
@@ -425,7 +420,7 @@ T['read()']['uses by default local session'] = function()
   reload_module({ autowrite = false, directory = 'tests/dir-sessions/global' })
 
   eq(child.lua_get([[MiniSessions.detected['Session.vim'].type]]), 'local')
-  child.lua('MiniSessions.read()')
+  read()
   validate_session_loaded('local/Session.vim')
 end
 
@@ -433,7 +428,7 @@ T['read()']['uses by default latest global session'] = function()
   local session_dir = populate_sessions(one_second_delay + small_time)
 
   reload_module({ autowrite = false, directory = session_dir })
-  child.lua('MiniSessions.read()')
+  read()
   validate_session_loaded('empty/session_b')
 end
 
@@ -442,14 +437,14 @@ T['read()']['respects `force` from `config` and `opts` argument'] = function()
 
   -- Should overwrite unsaved buffers and load session if `force` is `true`
   setup_unsaved_buffers()
-  child.lua([[MiniSessions.read('session1')]])
+  read('session1')
   validate_session_loaded('global/session1')
 
   -- Should prefer `opts` over `config`
   setup_unsaved_buffers()
   reset_session_indicator()
   expect.error(
-    function() child.lua([[MiniSessions.read('session2.vim', { force = false })]]) end,
+    function() child.lua('MiniSessions.read("session2.vim", { force = false })') end,
     '%(mini%.sessions%) There are unsaved listed buffers'
   )
   validate_no_session_loaded()
@@ -495,7 +490,7 @@ T['read()']['does not stop on source error'] = function()
   child.restart()
   load_module({ autowrite = false, directory = 'tests/dir-sessions/global' })
 
-  expect.no_error(function() child.lua([[MiniSessions.read('session_with_error')]]) end)
+  expect.no_error(function() child.lua('MiniSessions.read("session_with_error")') end)
 
   local buffers = child.api.nvim_list_bufs()
   eq(#buffers, 2)
@@ -518,10 +513,10 @@ T['read()']['writes current session prior to reading a new one'] = function()
   local validate = function(ref_autowrite)
     reload_module({ autowrite = false, directory = 'tests/dir-sessions/global' })
     child.v.this_session = cur_session
-    child.lua('MiniSessions.config.autowrite = ' .. tostring(ref_autowrite))
+    child.lua['MiniSessions.config.autowrite'] = ref_autowrite
 
     eq(child.fn.filereadable(cur_session), 0)
-    child.lua('MiniSessions.read("session1")')
+    read('session1')
     -- Should only write current if `autowrite` is enabled
     eq(child.fn.filereadable(cur_session), ref_autowrite and 1 or 0)
     child.fn.delete(cur_session)
@@ -531,38 +526,47 @@ T['read()']['writes current session prior to reading a new one'] = function()
   validate(false)
 end
 
-T['read()']['respects hooks from `config` and `opts` argument'] = new_set({
-  parametrize = { { 'pre' }, { 'post' } },
-}, {
-  test = function(pre_post)
-    -- Should use `config`
-    local hook_string_config = make_hook_string(pre_post, 'read', 'config')
-    reload_from_strconfig({
-      autowrite = 'false',
-      directory = [['tests/dir-sessions/global']],
-      hooks = hook_string_config,
-    })
-    child.lua([[MiniSessions.read('session1')]])
+T['read()']['respects hooks'] = function()
+  -- Should use `config`
+  unload_module()
+  child.lua.config = {
+    autowrite = false,
+    directory = 'tests/dir-sessions/global',
+    hooks = {
+      pre = { read = function(...) log('hooks', { 'pre_config', ... }) end },
+      post = { read = function(...) log('hooks', { 'post_config', ... }) end },
+    },
+  }
+  child.lua('require("mini.sessions").setup(_G.config)')
 
-    validate_session_loaded('global/session1')
-    validate_executed_hook(pre_post, 'read', 'config')
-    -- - Make sure that current session is not written
-    child.v.this_session = ''
+  read('session1')
+  local session1_data = child.lua['MiniSessions.detected.session1']
 
-    -- Should prefer `opts` over `config`
-    local hook_string_opts = make_hook_string(pre_post, 'read', 'opts')
-    child.lua(([[MiniSessions.read('session2.vim', { hooks = %s })]]):format(hook_string_opts))
+  validate_session_loaded('global/session1')
+  validate_log('hooks', { { 'pre_config', session1_data }, { 'post_config', session1_data } })
+  -- - Make sure that current session is not written
+  child.v.this_session = ''
 
-    validate_session_loaded('global/session2.vim')
-    validate_executed_hook(pre_post, 'read', 'opts')
-  end,
-})
+  -- Should prefer `opts` over `config`
+  child.lua.opts = {
+    hooks = {
+      pre = function(...) log('hooks', { 'pre_opts', ... }) end,
+      post = function(...) log('hooks', { 'post_opts', ... }) end,
+    },
+  }
+  -- TODO: forward_lua
+  child.lua('MiniSessions.read("session2.vim", _G.opts)')
+  local session2_data = child.lua['MiniSessions.detected["session2.vim"]']
+
+  validate_session_loaded('global/session2.vim')
+  validate_log('hooks', { { 'pre_opts', session2_data }, { 'post_opts', session2_data } })
+end
 
 T['read()']['respects `verbose` from `config` and `opts` argument'] = function()
   reload_module({ autowrite = false, directory = 'tests/dir-sessions/global', verbose = { read = true } })
 
   -- Should give message about read session
-  child.lua([[MiniSessions.read('session1')]])
+  read('session1')
   validate_session_loaded('global/session1')
   expect.match(get_latest_message(), '%(mini%.sessions%) Read session.*session1')
   -- - Make sure that current session is not written
@@ -570,7 +574,7 @@ T['read()']['respects `verbose` from `config` and `opts` argument'] = function()
 
   -- Should prefer `opts` over `config`
   reset_session_indicator()
-  child.lua([[MiniSessions.read('session2.vim', { verbose = false })]])
+  read('session2.vim', { verbose = false })
   validate_session_loaded('global/session2.vim')
 end
 
@@ -582,7 +586,7 @@ T['read()']['respects `vim.{g,b}.minisessions_disable`'] = new_set({
     child[var_type].minisessions_disable = true
 
     reset_session_indicator()
-    child.lua([[MiniSessions.read('session1')]])
+    read('session1')
     validate_no_session_loaded()
   end,
 })
@@ -596,11 +600,12 @@ T['write()']['works'] = function()
   -- Setup buffers and autocommands
   child.cmd('e foo | e bar')
   local buf_names_expected = get_buf_names()
-  child.lua('_G.n_pre, _G.n_post = 0, 0')
+  child.lua.n_pre = 0
+  child.lua.n_post = 0
   child.cmd('au SessionWritePost * lua _G.n_post = _G.n_post + 1')
   if child.fn.has('nvim-0.13') == 1 then child.cmd('au SessionWritePre * lua _G.n_pre = _G.n_pre + 1') end
 
-  child.lua('MiniSessions.write("new_session")')
+  write('new_session')
 
   -- Should trigger session-related events
   eq(child.lua_get('_G.n_post'), 1)
@@ -621,7 +626,7 @@ T['write()']['updates `v:this_session`'] = function()
   reload_module({ autowrite = false, directory = empty_dir_path })
 
   eq(child.v.this_session, '')
-  child.lua([[MiniSessions.write('new_session')]])
+  write('new_session')
   eq(child.v.this_session, make_path(empty_dir_path, 'new_session'))
 end
 
@@ -637,7 +642,7 @@ T['write()']['updates `MiniSessions.detected` with new session'] = function()
   eq(child.lua_get('MiniSessions.detected'), {})
 
   local validate = function(name, ref_detected)
-    child.lua('MiniSessions.write(' .. vim.inspect(name) .. ')')
+    write(name)
     local detected_new = child.lua_get('MiniSessions.detected[' .. vim.inspect(name) .. ']')
     detected_new.modify_time = nil
     eq(detected_new, ref_detected)
@@ -651,9 +656,9 @@ T['write()']['updates `MiniSessions.detected` for present session'] = function()
   local session_dir = populate_sessions(one_second_delay + small_time)
   reload_module({ directory = session_dir })
 
-  child.lua([[MiniSessions.read('session_a')]])
+  read('session_a')
   sleep(one_second_delay + small_time)
-  child.lua([[MiniSessions.write('session_a')]])
+  write('session_a')
 
   local detected = child.lua_get('MiniSessions.detected')
   eq(detected.session_a.modify_time > detected.session_b.modify_time, true)
@@ -661,16 +666,13 @@ end
 
 T['write()']['validates `session_name`'] = function()
   reload_module({ autowrite = false, directory = 'tests/dir-sessions/global' })
-  expect.error(
-    function() child.lua([[MiniSessions.write('')]]) end,
-    '%(mini%.sessions%) Supply non%-empty session name'
-  )
+  expect.error(function() child.lua('MiniSessions.write("")') end, '%(mini%.sessions%) Supply non%-empty session name')
 end
 
 T['write()']['writes by default to `v:this_session`'] = function()
   local session_dir = populate_sessions()
   reload_module({ directory = session_dir })
-  child.lua([[MiniSessions.read('session_a')]])
+  read('session_a')
 
   -- Verify that `v:this_session` points to correct place
   local session_path = make_path(session_dir, 'session_a')
@@ -679,7 +681,7 @@ T['write()']['writes by default to `v:this_session`'] = function()
   -- Write session with `session_name = nil`
   child.cmd('e foo | e bar')
   local buf_names_expected = get_buf_names()
-  child.lua('MiniSessions.write()')
+  write()
 
   -- Verify that it was actually written to `v:this_session`
   child.cmd('%bwipeout!')
@@ -692,7 +694,7 @@ T['write()']['writes to current directory if passed name of local session file']
 
   child.fn.mkdir(empty_dir_path)
   cd(empty_dir_path)
-  child.lua([[MiniSessions.write('new-local-session')]])
+  write('new-local-session')
 
   local path = make_path(empty_dir_path, 'new-local-session')
   eq(child.fn.filereadable(path), 1)
@@ -702,7 +704,7 @@ T['write()']['writes to global directory'] = function()
   child.fn.mkdir(empty_dir_path)
   reload_module({ file = '', directory = empty_dir_path })
 
-  child.lua([[MiniSessions.write('new-global-session')]])
+  write('new-global-session')
 
   local target_path = make_path(empty_dir_path, 'new-global-session')
   eq(child.fn.filereadable(target_path), 1)
@@ -717,41 +719,55 @@ T['write()']['respects `force` from `config` and `opts` argument'] = function()
   child.fn.writefile({}, path)
 
   expect.error(
-    function() child.lua([[MiniSessions.write('existing-file')]]) end,
+    function() child.lua('MiniSessions.write("existing-file")') end,
     [[%(mini%.sessions%) Can't write to existing]]
   )
   eq(child.fn.readfile(path), {})
 
   -- Should prefer `opts` over `config`
-  child.lua([[MiniSessions.write('existing-file', { force = true })]])
+  write('existing-file', { force = true })
   eq(#child.fn.readfile(path) > 0, true)
 end
 
-T['write()']['respects hooks from `config` and `opts` argument'] = new_set({
-  parametrize = { { 'pre' }, { 'post' } },
-}, {
-  test = function(pre_post)
-    child.fn.mkdir(empty_dir_path)
-    local path
+T['write()']['respects hooks'] = function()
+  child.fn.mkdir(empty_dir_path)
+  local path
 
-    -- Should use `config`
-    local hook_string_config = make_hook_string(pre_post, 'write', 'config')
-    reload_from_strconfig({ directory = vim.inspect(empty_dir_path), hooks = hook_string_config })
-    child.lua([[MiniSessions.write('file_01')]])
+  -- Should use `config`
+  unload_module()
+  child.lua.config = {
+    directory = empty_dir_path,
+    hooks = {
+      pre = { write = function(...) log('hooks', { 'pre_config', ... }) end },
+      post = { write = function(...) log('hooks', { 'post_config', ... }) end },
+    },
+  }
+  child.lua('require("mini.sessions").setup(_G.config)')
+  write('file_01')
+  local session1_data_post = child.lua['MiniSessions.detected.file_01']
+  local session1_data_pre = vim.deepcopy(session1_data_post)
+  session1_data_pre.modify_time = -1
 
-    path = make_path(empty_dir_path, 'file_01')
-    eq(#child.fn.readfile(path) > 0, true)
-    validate_executed_hook(pre_post, 'write', 'config')
+  path = make_path(empty_dir_path, 'file_01')
+  eq(#child.fn.readfile(path) > 0, true)
+  validate_log('hooks', { { 'pre_config', session1_data_pre }, { 'post_config', session1_data_post } })
 
-    -- Should prefer `opts` over `config`
-    local hook_string_opts = make_hook_string(pre_post, 'write', 'opts')
-    child.lua(([[MiniSessions.write('file_02', { hooks = %s })]]):format(hook_string_opts))
+  -- Should prefer `opts` over `config`
+  child.lua.opts = {
+    hooks = {
+      pre = function(...) log('hooks', { 'pre_opts', ... }) end,
+      post = function(...) log('hooks', { 'post_opts', ... }) end,
+    },
+  }
+  child.lua('MiniSessions.write("file_02", _G.opts)')
+  local session2_data_post = child.lua['MiniSessions.detected.file_02']
+  local session2_data_pre = vim.deepcopy(session2_data_post)
+  session2_data_pre.modify_time = -1
 
-    path = make_path(empty_dir_path, 'file_02')
-    eq(#child.fn.readfile(path) > 0, true)
-    validate_executed_hook(pre_post, 'write', 'opts')
-  end,
-})
+  path = make_path(empty_dir_path, 'file_02')
+  eq(#child.fn.readfile(path) > 0, true)
+  validate_log('hooks', { { 'pre_opts', session2_data_pre }, { 'post_opts', session2_data_post } })
+end
 
 T['write()']['respects `verbose` from `config` and `opts` argument'] = function()
   child.fn.mkdir(empty_dir_path)
@@ -759,14 +775,14 @@ T['write()']['respects `verbose` from `config` and `opts` argument'] = function(
   local msg_pattern = '%(mini%.sessions%) Written session.*session%-written'
 
   -- Should not give message about written session
-  child.lua([[MiniSessions.write('session-written')]])
+  write('session-written')
   local path = make_path(empty_dir_path, 'session-written')
   eq(#child.fn.readfile(path) > 0, true)
   expect.no_match(get_latest_message(), msg_pattern)
 
   -- Should prefer `opts` over `config`
   child.fn.delete(path)
-  child.lua([[MiniSessions.write('session-written', { verbose = true })]])
+  write('session-written', { verbose = true })
   eq(#child.fn.readfile(path) > 0, true)
   expect.match(get_latest_message(), msg_pattern)
 end
@@ -782,7 +798,7 @@ T['write()']['respects `vim.{g,b}.minisessions_disable`'] = new_set({
     child[var_type].minisessions_disable = true
 
     child.fn.delete(path)
-    child.lua([[MiniSessions.write('session-file')]])
+    write('session-file')
     eq(child.fn.filereadable('session-file'), 0)
   end,
 })
@@ -795,7 +811,7 @@ T['delete()']['works'] = function()
   local path = make_path(session_dir, 'session_a')
 
   eq(child.lua_get('MiniSessions.detected')['session_a'].path, path)
-  child.lua([[MiniSessions.delete('session_a')]])
+  delete('session_a')
   eq(child.fn.filereadable(path), 0)
 end
 
@@ -803,28 +819,25 @@ T['delete()']['validates presence of detected sessions'] = function()
   reload_module({ file = '', directory = '' })
 
   expect.error(
-    function() child.lua([[MiniSessions.delete('aaa')]]) end,
+    function() child.lua('MiniSessions.delete("aaa")') end,
     '%(mini%.sessions%) There are no detected sessions'
   )
 end
 
 T['delete()']['validates `session_name`'] = function()
   reload_module({ directory = 'tests/dir-sessions/global' })
-  expect.error(
-    function() child.lua([[MiniSessions.delete('')]]) end,
-    '%(mini%.sessions%) Supply non%-empty session name'
-  )
+  expect.error(function() child.lua('MiniSessions.delete("")') end, '%(mini%.sessions%) Supply non%-empty session name')
 end
 
 T['delete()']['deletes by default `v:this_session`'] = function()
   local session_dir = populate_sessions()
   reload_module({ directory = session_dir, force = { delete = true } })
 
-  child.lua([[MiniSessions.read('session_a')]])
+  read('session_a')
   local path = make_path(session_dir, 'session_a')
   eq(child.v.this_session, path)
 
-  child.lua('MiniSessions.delete()')
+  delete()
   eq(child.fn.filereadable(path), 0)
 
   -- Should also update `v:this_session`
@@ -837,7 +850,7 @@ T['delete()']['deletes from current directory if passed name of local session fi
   reload_module({ file = 'session_a', directory = '' })
   eq(child.lua_get('MiniSessions.detected.session_a.type'), 'local')
 
-  child.lua([[MiniSessions.delete('session_a')]])
+  delete('session_a')
 
   local path = make_path(session_dir, 'session_a')
   eq(child.fn.filereadable(path), 0)
@@ -848,7 +861,7 @@ T['delete()']['deletes from global directory'] = function()
   reload_module({ file = '', directory = session_dir })
   eq(child.lua_get('MiniSessions.detected.session_a.type'), 'global')
 
-  child.lua([[MiniSessions.delete('session_a')]])
+  delete('session_a')
 
   local path = make_path(session_dir, 'session_a')
   eq(child.fn.filereadable(path), 0)
@@ -866,7 +879,7 @@ T['delete()']['makes detected sessions up to date'] = function()
   -- reloading whole module.
   child.fn.writefile({ 'lua _G.session_file = ' .. vim.inspect(new_session) }, new_session)
 
-  child.lua([[MiniSessions.delete('new_session')]])
+  delete('new_session')
   eq(child.fn.filereadable(new_session), 0)
 end
 
@@ -876,50 +889,62 @@ T['delete()']['respects `force` from `config` and `opts` argument'] = function()
   local path
 
   -- Should allow deleting current session if `force` is `false`
-  child.lua([[MiniSessions.read('session_a')]])
+  read('session_a')
   path = make_path(session_dir, 'session_a')
   eq(child.v.this_session, path)
 
-  child.lua([[MiniSessions.delete('session_a')]])
+  delete('session_a')
   eq(child.fn.filereadable(path), 0)
 
   -- Should prefer `opts` over `config`
-  child.lua([[MiniSessions.read('session_b')]])
+  read('session_b')
   path = make_path(session_dir, 'session_b')
   eq(child.v.this_session, path)
 
   expect.error(
-    function() child.lua([[MiniSessions.delete('session_b', { force = false })]]) end,
+    function() child.lua('MiniSessions.delete("session_b", { force = false })') end,
     [[%(mini%.sessions%) Can't delete current session]]
   )
   eq(child.fn.filereadable(path), 1)
 end
 
-T['delete()']['respects hooks from `config` and `opts` argument'] = new_set({
-  parametrize = { { 'pre' }, { 'post' } },
-}, {
-  test = function(pre_post)
-    local session_dir = populate_sessions()
-    local path
+T['delete()']['respects hooks'] = function()
+  local session_dir = populate_sessions()
+  local path
 
-    -- Should use `config`
-    local hook_string_config = make_hook_string(pre_post, 'delete', 'config')
-    reload_from_strconfig({ directory = vim.inspect(session_dir), hooks = hook_string_config })
-    child.lua([[MiniSessions.delete('session_a')]])
+  -- Should use `config`
+  unload_module()
+  child.lua.config = {
+    directory = session_dir,
+    hooks = {
+      pre = { delete = function(...) log('hooks', { 'pre_config', ... }) end },
+      post = { delete = function(...) log('hooks', { 'post_config', ... }) end },
+    },
+  }
+  child.lua('require("mini.sessions").setup(_G.config)')
 
-    path = make_path(session_dir, 'session_a')
-    eq(child.fn.filereadable(path), 0)
-    validate_executed_hook(pre_post, 'delete', 'config')
+  local session_a_data = child.lua['MiniSessions.detected.session_a']
+  delete('session_a')
 
-    -- Should prefer `opts` over `config`
-    local hook_string_opts = make_hook_string(pre_post, 'delete', 'opts')
-    child.lua(([[MiniSessions.delete('session_b', { hooks = %s })]]):format(hook_string_opts))
+  path = make_path(session_dir, 'session_a')
+  eq(child.fn.filereadable(path), 0)
+  validate_log('hooks', { { 'pre_config', session_a_data }, { 'post_config', session_a_data } })
 
-    path = make_path(session_dir, 'session_b')
-    eq(child.fn.filereadable(path), 0)
-    validate_executed_hook(pre_post, 'delete', 'opts')
-  end,
-})
+  -- Should prefer `opts` over `config`
+  child.lua.opts = {
+    hooks = {
+      pre = function(...) log('hooks', { 'pre_opts', ... }) end,
+      post = function(...) log('hooks', { 'post_opts', ... }) end,
+    },
+  }
+  local session_b_data = child.lua['MiniSessions.detected.session_b']
+  -- TODO: forward_lua
+  child.lua('MiniSessions.delete("session_b", _G.opts)')
+
+  path = make_path(session_dir, 'session_b')
+  eq(child.fn.filereadable(path), 0)
+  validate_log('hooks', { { 'pre_opts', session_b_data }, { 'post_opts', session_b_data } })
+end
 
 T['delete()']['respects `verbose` from `config` and `opts` argument'] = function()
   local session_dir = populate_sessions()
@@ -928,13 +953,13 @@ T['delete()']['respects `verbose` from `config` and `opts` argument'] = function
   local path
 
   -- Should not give message about deleted session
-  child.lua([[MiniSessions.delete('session_a')]])
+  delete('session_a')
   path = make_path(session_dir, 'session_a')
   eq(child.fn.filereadable(path), 0)
   expect.no_match(get_latest_message(), msg_pattern .. 'session_a')
 
   -- Should prefer `opts` over `config`
-  child.lua([[MiniSessions.delete('session_b', { verbose = true })]])
+  delete('session_b', { verbose = true })
   path = make_path(session_dir, 'session_b')
   eq(child.fn.filereadable(path), 0)
   expect.match(get_latest_message(), msg_pattern .. 'session_b')
@@ -951,7 +976,7 @@ T['delete()']['respects `vim.{g,b}.minisessions_disable`'] = new_set({
     child[var_type].minisessions_disable = true
 
     if child.fn.filereadable(path) == 0 then populate_sessions() end
-    child.lua([[MiniSessions.delete('session_a')]])
+    delete('session_a')
     eq(child.fn.filereadable(path), 1)
   end,
 })
@@ -974,8 +999,8 @@ local restart = function(vimrc, restart_cmd)
   local prev_pid = child.fn.getpid()
 
   -- Monkey-patch `vim.cmd` inside child process to intercept `:restart` args
+  child.fn.writefile({}, 'track-vim-cmd')
   child.lua([[
-    vim.fn.writefile({}, 'track-vim-cmd')
     _G.cmd_orig = vim.cmd
     vim.cmd = function(command)
       -- Log into the file to be available even after child is stopped
@@ -1068,7 +1093,7 @@ T['restart()']["works with active 'mini.sessions' session"] = function()
   reload_module({ autowrite = false, directory = empty_dir_path })
 
   local validate = setup_cur_session()
-  child.lua('MiniSessions.write("new_session")')
+  write('new_session')
   local ref_this_session = child.v.this_session
 
   restart()
@@ -1142,7 +1167,7 @@ T['select()'] = new_set({
   hooks = {
     pre_case = function()
       -- Mock `vim.ui.select`
-      child.lua('vim.ui = { select = function(...) _G.ui_select_args = { ... } end }')
+      child.lua('vim.ui.select = _G.with_args_log(function() end, "select")')
 
       -- Load module with detected sessions
       local session_dir = populate_sessions()
@@ -1156,48 +1181,55 @@ T['select()'] = new_set({
   },
 })
 
+local select = forward_lua('MiniSessions.select')
+
 T['select()']['works'] = function()
-  child.lua('MiniSessions.select()')
+  select()
+
+  child.lua('_G.select_log = get_log("select")')
+  eq(child.lua['#select_log'], 1)
+  child.lua('_G.select_args = _G.select_log[1]')
 
   -- Should place local session first and then others alphabetically
-  eq(child.lua_get('_G.ui_select_args[1]'), { 'Session.vim', 'session_a', 'session_b' })
+  eq(child.lua_get('_G.select_args[1]'), { 'Session.vim', 'session_a', 'session_b' })
 
   -- Should give informative prompt
-  eq(child.lua_get('_G.ui_select_args[2].prompt'), 'Select session to read')
+  eq(child.lua_get('_G.select_args[2].prompt'), 'Select session to read')
 
   -- Should format items by appending session type
-  eq(child.lua_get([[_G.ui_select_args[2].format_item('Session.vim')]]), 'Session.vim (local)')
-  eq(child.lua_get([[_G.ui_select_args[2].format_item('session_a')]]), 'session_a (global)')
+  eq(child.lua_get('_G.select_args[2].format_item("Session.vim")'), 'Session.vim (local)')
+  eq(child.lua_get('_G.select_args[2].format_item("session_a")'), 'session_a (global)')
 
   -- By default should read selected session
   validate_no_session_loaded()
-  child.lua([[_G.ui_select_args[3]('session_a', 2)]])
+  child.lua([[_G.select_args[3]('session_a', 2)]])
   validate_session_loaded('empty/session_a')
 end
 
 T['select()']['makes detected sessions up to date'] = function()
   child.lua('MiniSessions.select()')
-  eq(child.lua_get('_G.ui_select_args[1]'), { 'Session.vim', 'session_a', 'session_b' })
+  eq(child.lua['get_log("select")[1][1]'], { 'Session.vim', 'session_a', 'session_b' })
+  child.clear_log('select')
 
   -- Remove 'session_a' manually which should be shown in `select()` output
   local directory = child.lua_get('MiniSessions.config.directory')
   child.fn.delete(make_path(directory, 'session_a'), 'rf')
 
   child.lua('MiniSessions.select()')
-  eq(child.lua_get('_G.ui_select_args[1]'), { 'Session.vim', 'session_b' })
+  eq(child.lua['get_log("select")[1][1]'], { 'Session.vim', 'session_b' })
 end
 
 T['select()']['verifies presence of `vim.ui` and `vim.ui.select`'] = function()
-  child.lua('vim.ui = 1')
+  child.lua['vim.ui'] = 1
   expect.error(function() child.lua('MiniSessions.select()') end, '%(mini%.sessions%).*vim%.ui')
 
-  child.lua('vim.ui = {}')
+  child.lua['vim.ui'] = {}
   expect.error(function() child.lua('MiniSessions.select()') end, '%(mini%.sessions%).*vim%.ui%.select')
 end
 
 T['select()']['validates `action` argument'] = function()
   expect.error(
-    function() child.lua([[MiniSessions.select('aaa')]]) end,
+    function() select('aaa') end,
     [[%(mini%.sessions%) `action` should be one of 'read', 'write', or 'delete'.]]
   )
 end
@@ -1207,17 +1239,17 @@ T['select()']['respects `action` argument'] = function()
   local path = make_path(session_dir, 'session_a')
   eq(child.fn.filereadable(path), 1)
 
-  child.lua([[MiniSessions.select('delete')]])
-  child.lua([[_G.ui_select_args[3]('session_a', 2)]])
+  select('delete')
+  child.lua('_G.get_log("select")[1][3]("session_a", 2)')
   eq(child.fn.filereadable(path), 0)
 end
 
 T['select()']['respects `opts` argument'] = function()
-  child.lua([[MiniSessions.select('read', { verbose = true })]])
+  select('read', { verbose = true })
 
   local msg_pattern = '%(mini%.sessions%) Read session.*session_a'
   expect.no_match(get_latest_message(), msg_pattern)
-  child.lua([[_G.ui_select_args[3]('session_a', 2)]])
+  child.lua('_G.get_log("select")[1][3]("session_a", 2)')
   validate_session_loaded('empty/session_a')
   expect.match(get_latest_message(), msg_pattern)
 end

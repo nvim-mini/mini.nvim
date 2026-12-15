@@ -165,7 +165,7 @@ T['make_tabline_string()']['respects `config.tabpage_section`'] = function()
   edit('aaa')
   child.cmd('tabedit bbb')
 
-  child.lua([[MiniTabline.config.tabpage_section = 'left']])
+  child.lua['MiniTabline.config.tabpage_section'] = 'left'
   child.cmd('1tabnext')
   eq(
     eval_tabline(true),
@@ -177,7 +177,7 @@ T['make_tabline_string()']['respects `config.tabpage_section`'] = function()
     '%#MiniTablineTabpagesection# Tab 2/2 %#MiniTablineHidden# aaa %#MiniTablineCurrent# bbb %#MiniTablineFill#'
   )
 
-  child.lua([[MiniTabline.config.tabpage_section = 'right']])
+  child.lua['MiniTabline.config.tabpage_section'] = 'right'
   child.cmd('1tabnext')
   eq(
     eval_tabline(true),
@@ -189,7 +189,7 @@ T['make_tabline_string()']['respects `config.tabpage_section`'] = function()
     '%#MiniTablineHidden# aaa %#MiniTablineCurrent# bbb %#MiniTablineFill#%=%#MiniTablineTabpagesection# Tab 2/2 '
   )
 
-  child.lua([[MiniTabline.config.tabpage_section = 'none']])
+  child.lua['MiniTabline.config.tabpage_section'] = 'none'
   child.cmd('1tabnext')
   eq(eval_tabline(true), '%#MiniTablineCurrent# aaa %#MiniTablineHidden# bbb %#MiniTablineFill#')
   child.cmd('2tabnext')
@@ -241,7 +241,7 @@ end
 T['make_tabline_string()']['works if nothing to be shown'] = function()
   child.api.nvim_create_buf(true, true)
   child.api.nvim_create_buf(true, true)
-  child.lua('MiniTabline.config.format = function(buf_id, label) return "" end')
+  child.lua['MiniTabline.config.format'] = function(_, _) return '' end
   eq(eval_tabline(), '')
 end
 
@@ -287,7 +287,7 @@ T['make_tabline_string()']['respects `config.show_icons`'] = function()
   eq(eval_tabline(true), '%#MiniTablineHidden#  LICENSE %#MiniTablineCurrent#  init.lua %#MiniTablineFill#')
 
   -- If `false`, should not add icons
-  child.lua('MiniTabline.config.show_icons = false')
+  child.lua['MiniTabline.config.show_icons'] = false
   child.cmd('bnext')
   eq(eval_tabline(true), '%#MiniTablineCurrent# LICENSE %#MiniTablineHidden# init.lua %#MiniTablineFill#')
 
@@ -301,7 +301,7 @@ T['make_tabline_string()']['respects `config.show_icons`'] = function()
   eq(eval_tabline(true), '%#MiniTablineCurrent#  LICENSE %#MiniTablineHidden#  init.lua %#MiniTablineFill#')
 
   -- If no 'mini.icons' is set up, should fall back to 'nvim-web-devicons'
-  child.lua('_G.MiniIcons = nil')
+  child.lua.MiniIcons = nil
   reload_module()
   eq(eval_tabline(true), '%#MiniTablineCurrent#  LICENSE %#MiniTablineHidden#  init.lua %#MiniTablineFill#')
 end
@@ -312,11 +312,10 @@ T['make_tabline_string()']['respects `config.format`'] = function()
   child.api.nvim_create_buf(true, true)
 
   -- Should be called for all buffers and already non-unique labels
-  child.lua([[
-    MiniTabline.config.format = function(buf_id, label)
-      log('test', (label:gsub('\\', '/')))
-      return string.format('[%d] |%s| ', buf_id, label)
-    end]])
+  child.lua['MiniTabline.config.format'] = function(buf_id, label)
+    log('test', (label:gsub('\\', '/')))
+    return string.format('[%d] |%s| ', buf_id, label)
+  end
   eq(
     eval_tabline(true),
     '%#MiniTablineHidden#[1] |dir1/aaa| %#MiniTablineCurrent#[2] |dir2/aaa| %#MiniTablineHidden#[3] |!(2)| %#MiniTablineFill#'
@@ -325,9 +324,9 @@ T['make_tabline_string()']['respects `config.format`'] = function()
   eq({ log[1], log[2], log[3] }, { 'dir1/aaa', 'dir2/aaa', '!(2)' })
 
   -- Should also use buffer local config
-  child.lua([[vim.b.minitabline_config = {
-    format = function(buf_id, label) return string.format('{%s} (%d)', label, buf_id) end
-  }]])
+  child.lua['vim.b.minitabline_config'] = {
+    format = function(buf_id, label) return string.format('{%s} (%d)', label, buf_id) end,
+  }
   eq(
     eval_tabline(true),
     '%#MiniTablineHidden#{dir1/aaa} (1)%#MiniTablineCurrent#{dir2/aaa} (2)%#MiniTablineHidden#{!(2)} (3)%#MiniTablineFill#'
@@ -335,9 +334,9 @@ T['make_tabline_string()']['respects `config.format`'] = function()
   child.b.minitabline_config = nil
 
   -- Should be possible to use buffer options
-  child.lua([[MiniTabline.config.format = function(buf_id, label)
+  child.lua['MiniTabline.config.format'] = function(buf_id, label)
     return ' ' .. label .. (vim.bo[buf_id].modified and ' +' or '')
-  end]])
+  end
 
   edit_path('dir1/aaa')
   set_lines({ 'Hello' })
@@ -348,7 +347,7 @@ T['make_tabline_string()']['respects `config.format`'] = function()
   )
 
   -- Should treat strictly as text (no 'statusline' like constructs)
-  child.lua([[MiniTabline.config.format = function(buf_id, label) return '%#HLname#' .. label end]])
+  child.lua['MiniTabline.config.format'] = function(_, label) return '%#HLname#' .. label end
   child.cmd('%bwipeout!')
   edit_path('file')
   eq(eval_tabline(true), '%#MiniTablineCurrent#%%#HLname#file%#MiniTablineFill#')
@@ -720,9 +719,9 @@ T['make_tabline_string()']['respects `vim.{g,b}.minitabline_disable`'] = new_set
 T['default_format()'] = new_set()
 
 T['default_format()']['works'] = function()
-  child.lua([[MiniTabline.config.format = function(buf_id, label)
+  child.lua['MiniTabline.config.format'] = function(buf_id, label)
     return '_' .. MiniTabline.default_format(buf_id, label) .. '_'
-  end]])
+  end
   edit('LICENSE')
   edit('init.lua')
 
@@ -732,15 +731,13 @@ T['default_format()']['works'] = function()
   eq(eval_tabline(true), '%#MiniTablineHidden#_  LICENSE _%#MiniTablineCurrent#_  init.lua _%#MiniTablineFill#')
 
   -- Should respect `config.use_icons`
-  child.lua('MiniTabline.config.show_icons = false')
+  child.lua['MiniTabline.config.show_icons'] = false
   eq(eval_tabline(true), '%#MiniTablineHidden#_ LICENSE _%#MiniTablineCurrent#_ init.lua _%#MiniTablineFill#')
 end
 
 T['default_format()']['uses full buffer name to compute icon with "mini.icons"'] = function()
-  child.lua([[
-    require("mini.icons").setup()
-    MiniIcons.get = _G.with_args_log(MiniIcons.get, 'icons')
-  ]])
+  mock_miniicons()
+  child.lua('MiniIcons.get = _G.with_args_log(MiniIcons.get, "icons")')
 
   edit('LICENSE')
   child.validate_log('icons', { { 'file', child.api.nvim_buf_get_name(0) } })

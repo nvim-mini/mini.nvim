@@ -66,9 +66,14 @@ local set_unique_progress_hl = function()
 end
 
 -- Common test wrappers
+local add = forward_lua('MiniNotify.add')
+local update = forward_lua('MiniNotify.update')
+local remove = forward_lua('MiniNotify.remove')
 local get = forward_lua('MiniNotify.get')
 local get_all = forward_lua('MiniNotify.get_all')
 local get_text = forward_lua('MiniNotify.get_text')
+
+local notify = forward_lua('vim.notify')
 
 -- Common mocks
 local ref_seconds, ref_microseconds = 1703680496, 0.123456
@@ -78,16 +83,13 @@ local mock_gettimeofday = function()
   child.uv.os_setenv('_TZ', 'Etc/UTC')
   child.cmd('language time en_US.UTF-8')
 
-  local lua_cmd = string.format(
-    [[local start, n = %d, -1
-      vim.uv.gettimeofday = function()
-        n = n + 1
-        return start + n, %d
-      end]],
-    ref_seconds,
-    1000000 * ref_microseconds
-  )
-  child.lua(lua_cmd)
+  child.lua.ref_seconds = ref_seconds
+  child.lua.ref_microseconds = ref_microseconds
+  child.lua.n = -1
+  child.lua['vim.uv.gettimeofday'] = function()
+    _G.n = _G.n + 1
+    return _G.ref_seconds + _G.n, 1000000 * _G.ref_microseconds
+  end
 end
 
 -- Time constants
@@ -140,7 +142,7 @@ T['setup()']['creates side effects'] = function()
   has_highlight('MiniNotifyTitle', 'links to FloatTitle')
 
   -- `vim.notify` implementation
-  child.lua('vim.notify("Hello", vim.log.levels.WARN)')
+  notify('Hello', child.lua_get('vim.log.levels.WARN'))
   eq(child.lua_get('#MiniNotify.get_all()'), 1)
 end
 
@@ -204,41 +206,34 @@ T['setup()']['ensures colors'] = function()
 end
 
 T['setup()']['clears the history'] = function()
-  child.lua([[
-    local id_1 = MiniNotify.add("Hello")
-    local id_2 = MiniNotify.add("Hello")
-    MiniNotify.remove(id_1)
-  ]])
-  eq(#child.lua_get('MiniNotify.get_all()'), 2)
+  local id_1 = add('Hello')
+  add('World')
+  remove(id_1)
+  eq(#get_all(), 2)
   eq(is_notif_window_shown(), true)
 
   child.lua('MiniNotify.setup(MiniNotify.config)')
   -- Should also remove possibly visible notification window
-  eq(#child.lua_get('MiniNotify.get_all()'), 0)
+  eq(#get_all(), 0)
   eq(is_notif_window_shown(), false)
 end
 
 T['make_notify()'] = new_set()
-
-local notify = forward_lua('vim.notify')
 
 T['make_notify()']['works'] = function()
   child.set_size(10, 45)
   mock_gettimeofday()
 
   local test_duration = 5 * small_time
-  child.lua('_G.dur = ' .. test_duration)
-  child.lua([[
-    local level_opts = {
-      ERROR = { duration = 6 * _G.dur },
-      WARN  = { duration = 5 * _G.dur },
-      INFO  = { duration = 4 * _G.dur },
-      DEBUG = { duration = 3 * _G.dur },
-      TRACE = { duration = 2 * _G.dur },
-      OFF   = { duration = 1 * _G.dur },
-    }
-    vim.notify = MiniNotify.make_notify(level_opts)
-  ]])
+  child.lua.level_opts = {
+    ERROR = { duration = 6 * test_duration },
+    WARN = { duration = 5 * test_duration },
+    INFO = { duration = 4 * test_duration },
+    DEBUG = { duration = 3 * test_duration },
+    TRACE = { duration = 2 * test_duration },
+    OFF = { duration = 1 * test_duration },
+  }
+  child.lua('vim.notify = MiniNotify.make_notify(level_opts)')
 
   local validate_active = function(ref)
     local active = vim.tbl_filter(function(notif) return notif.ts_remove == nil end, get_all())
@@ -288,7 +283,7 @@ T['make_notify()']['works'] = function()
 end
 
 T['make_notify()']['uses INFO level by default'] = function()
-  child.lua([[vim.notify = MiniNotify.make_notify()]])
+  child.lua('vim.notify = MiniNotify.make_notify()')
   notify('Hello')
   local notif = get_all()[1]
   eq(notif.level, 'INFO')
@@ -304,7 +299,7 @@ T['make_notify()']['does not show some levels by default'] = function()
 end
 
 T['make_notify()']['respects `opts.hl_group`'] = function()
-  child.lua([[vim.notify = MiniNotify.make_notify({ ERROR = { hl_group = 'Comment' } })]])
+  child.lua('vim.notify = MiniNotify.make_notify({ ERROR = { hl_group = "Comment" } })')
   notify('Hello', child.lua_get('vim.log.levels.ERROR'))
   eq(get_all()[1].hl_group, 'Comment')
 end
@@ -331,22 +326,18 @@ T['make_notify()']['validates arguments'] = function()
 end
 
 T['make_notify()']['has output working in fast event'] = function()
-  child.lua('_G.dur = ' .. small_time)
-  child.lua([[
-    vim.notify = MiniNotify.make_notify()
-    local timer = vim.uv.new_timer()
-    timer:start(_G.dur, 0, function() vim.notify('Hello', vim.log.levels.INFO) end)
-  ]])
+  child.lua.dur = small_time
+  child.lua('vim.notify = MiniNotify.make_notify()')
+  child.lua.f = function() vim.notify('Hello', vim.log.levels.INFO) end
+  child.lua('vim.uv.new_timer():start(_G.dur, 0, _G.f)')
   sleep(small_time + small_time)
   eq(child.cmd_capture('messages'), '')
   eq(get_all()[1].msg, 'Hello')
 end
 
 T['make_notify()']['has output working when completion is active'] = function()
-  child.lua([[
-    vim.notify = MiniNotify.make_notify()
-    _G.completefunc_notify = function() vim.notify("Hello", vim.log.levels.INFO) end
-  ]])
+  child.lua('vim.notify = MiniNotify.make_notify()')
+  child.lua.completefunc_notify = function() vim.notify('Hello', vim.log.levels.INFO) end
   child.o.completefunc = 'v:lua.completefunc_notify'
   child.type_keys('i', '<C-x><C-u>')
   sleep(small_time + small_time)
@@ -356,22 +347,20 @@ end
 
 T['make_notify()']['has output validating arguments'] = function()
   child.lua('vim.notify = MiniNotify.make_notify()')
-  child.lua([[vim.notify('Hello', 'ERROR')]])
+  notify('Hello', 'ERROR')
   sleep(small_time)
   expect.match(child.cmd_capture('messages'), 'valid values.*vim%.log%.levels')
 end
 
 T['make_notify()']['allows non-positive `duration`'] = function()
   -- Should not show notification at all
-  child.lua([[vim.notify = MiniNotify.make_notify({ ERROR = { duration = -100 }, WARN = { duration = 0 } })]])
+  child.lua('vim.notify = MiniNotify.make_notify({ ERROR = { duration = -100 }, WARN = { duration = 0 } })')
   notify('error', child.lua_get('vim.log.levels.ERROR'))
   notify('warn', child.lua_get('vim.log.levels.WARN'))
   eq(get_all(), {})
 end
 
 T['add()'] = new_set()
-
-local add = forward_lua('MiniNotify.add')
 
 T['add()']['works'] = function()
   mock_gettimeofday()
@@ -473,15 +462,11 @@ end
 
 T['update()'] = new_set()
 
-local update = forward_lua('MiniNotify.update')
-
 T['update()']['works'] = function()
   mock_gettimeofday()
-  child.lua([[
-    MiniNotify.config.content.format = function(notif)
-      return (notif.data.a > 10 and 'NEW' or 'OLD') .. ' ' .. notif.msg
-    end
-  ]])
+  child.lua['MiniNotify.config.content.format'] = function(notif)
+    return (notif.data.a > 10 and 'NEW' or 'OLD') .. ' ' .. notif.msg
+  end
 
   local id = add('Hello', 'ERROR', 'Comment', { a = 1, b = true, c = 'c' })
   child.expect_screenshot()
@@ -539,11 +524,8 @@ T['update()']['works with chunked message'] = function()
 end
 
 T['update()']['can update only active notification'] = function()
-  local id = child.lua([[
-    local id = MiniNotify.add('Hello')
-    MiniNotify.remove(id)
-    return id
-  ]])
+  local id = add('Hello')
+  remove(id)
   expect.error(function() update(id, { msg = 'World' }) end, '`id`.*not.*active')
 end
 
@@ -562,8 +544,6 @@ T['update()']['validates arguments'] = function()
 end
 
 T['remove()'] = new_set()
-
-local remove = forward_lua('MiniNotify.remove')
 
 T['remove()']['works'] = function()
   mock_gettimeofday()
@@ -672,11 +652,8 @@ end
 
 T['refresh()']['can be used inside fast event'] = function()
   add('Hello')
-  child.lua('_G.dur = ' .. small_time)
-  child.lua([[
-    local timer = vim.uv.new_timer()
-    timer:start(_G.dur, 0, function() MiniNotify.refresh() end)
-  ]])
+  child.lua.dur = small_time
+  child.lua('vim.uv.new_timer():start(_G.dur, 0, function() MiniNotify.refresh() end)')
   sleep(small_time + small_time)
   eq(child.cmd_capture('messages'), '')
 end
@@ -851,7 +828,7 @@ T['show_history()']['respects `content.format`'] = function()
   mock_gettimeofday()
 
   add('Hello')
-  child.lua([[MiniNotify.config.content.format = function() return 'New message' end]])
+  child.lua['MiniNotify.config.content.format'] = function() return 'New message' end
   show_history()
   child.expect_screenshot()
 end
@@ -931,17 +908,12 @@ T['default_sort()']['works'] = function()
 end
 
 T['default_sort()']['does not affect input'] = function()
-  local lua_cmd = string.format(
-    [[local notif_arr = {
-        { msg = 'Hello', level = 'WARN',  ts_update = %d },
-        { msg = 'World', level = 'ERROR', ts_update = %d },
-      }
-      MiniNotify.default_sort(notif_arr)
-      return notif_arr[1].msg == 'Hello']],
-    ref_seconds,
-    ref_seconds
-  )
-  eq(child.lua(lua_cmd), true)
+  child.lua.notif_arr = {
+    { msg = 'Hello', level = 'WARN', ts_update = ref_seconds },
+    { msg = 'World', level = 'ERROR', ts_update = ref_seconds },
+  }
+  child.lua('MiniNotify.default_sort(_G.notif_arr)')
+  eq(child.lua.notif_arr[1].msg, 'Hello')
 end
 
 T['get_text()'] = new_set()
@@ -980,7 +952,7 @@ T['Window']['works with multiline messages'] = function()
 end
 
 T['Window']['works with chunked messages'] = function()
-  child.lua('MiniNotify.config.window.max_width_share = 0.75')
+  child.lua['MiniNotify.config.window.max_width_share'] = 0.75
   child.api.nvim_set_hl(0, 'AAA', { fg = '#000001' })
   child.api.nvim_set_hl(0, 'BBB', { fg = '#000002' })
   child.api.nvim_set_hl(0, 'CCC', { fg = '#000003' })
@@ -1026,46 +998,41 @@ T['Window']["respects global value of 'list' and 'listchars' option"] = function
 end
 
 T['Window']['triggers relevant events'] = function()
-  child.lua([[
-    _G.event_log = {}
-    local pattern = { 'MiniNotifyWindowOpen','MiniNotifyWindowUpdate' }
-    local cb = function(ev)
-      local win_id_cur = vim.api.nvim_get_current_win()
-      table.insert(_G.event_log, { event = ev.match, win_id_cur = win_id_cur, data = ev.data })
+  child.lua.pattern = { 'MiniNotifyWindowOpen', 'MiniNotifyWindowUpdate' }
+  child.lua.cb = function(ev)
+    local win_id_cur = vim.api.nvim_get_current_win()
+    log('events', { event = ev.match, win_id_cur = win_id_cur, data = ev.data })
 
-      -- Should be possible to tweak window options as if it is current
-      vim.wo.winblend = 50
-      vim.wo.wrap = true
-    end
-    vim.api.nvim_create_autocmd('User', { pattern = pattern, callback = cb })
-  ]])
-
-  local validate_log = function(ref_log)
-    eq(child.lua_get('_G.event_log'), ref_log)
-    child.lua('_G.event_log = {}')
+    -- Should be possible to tweak window options as if it is current
+    vim.wo.winblend = 50
+    vim.wo.wrap = true
   end
+  child.lua('vim.api.nvim_create_autocmd("User", { pattern = _G.pattern, callback = _G.cb })')
 
   local validate = function()
     add('Hello')
     local win_id_ref = get_notif_win_id()
 
-    validate_log({
+    local ref_log = {
       { event = 'MiniNotifyWindowOpen', data = { win_id = win_id_ref }, win_id_cur = win_id_ref },
       { event = 'MiniNotifyWindowUpdate', data = { win_id = win_id_ref }, win_id_cur = win_id_ref },
-    })
+    }
+    child.validate_log('events', ref_log)
     eq(child.api.nvim_get_option_value('winblend', { win = win_id_ref }), 50)
     eq(child.api.nvim_get_option_value('wrap', { win = win_id_ref }), true)
 
     -- Should trigger on refresh
     add('World')
-    validate_log({ { event = 'MiniNotifyWindowUpdate', data = { win_id = win_id_ref }, win_id_cur = win_id_ref } })
+    ref_log = { { event = 'MiniNotifyWindowUpdate', data = { win_id = win_id_ref }, win_id_cur = win_id_ref } }
+    child.validate_log('events', ref_log)
 
     refresh()
-    validate_log({ { event = 'MiniNotifyWindowUpdate', data = { win_id = win_id_ref }, win_id_cur = win_id_ref } })
+    ref_log = { { event = 'MiniNotifyWindowUpdate', data = { win_id = win_id_ref }, win_id_cur = win_id_ref } }
+    child.validate_log('events', ref_log)
 
     -- Should not trigger on close
     clear()
-    validate_log({})
+    child.validate_log('events', {})
     eq(child.api.nvim_win_is_valid(win_id_ref), false)
   end
 
@@ -1113,26 +1080,26 @@ T['Window']['does not decrease width'] = function()
 end
 
 T['Window']['uses proper buffer filetype and name'] = function()
-  child.lua([[
-    local f = function(args) _G.is_correct = vim.api.nvim_buf_get_name(args.buf) == ('mininotify://') .. args.buf .. '/content' end
-    vim.api.nvim_create_autocmd('FileType', { pattern = 'mininotify', callback = f })
-  ]])
+  child.lua.cb = function(args)
+    _G.is_correct = vim.api.nvim_buf_get_name(args.buf) == 'mininotify://' .. args.buf .. '/content'
+  end
+  child.lua('vim.api.nvim_create_autocmd("FileType", { pattern = "mininotify", callback = _G.cb })')
   add('Hello')
   eq(child.lua_get('_G.is_correct'), true)
 end
 
 T['Window']['respects `content.format`'] = function()
-  child.lua('MiniNotify.config.content.format = function(notif) return notif.msg end')
+  child.lua['MiniNotify.config.content.format'] = function(notif) return notif.msg end
   add('Hello')
   child.expect_screenshot()
 end
 
 T['Window']['respects `content.sort`'] = function()
-  child.lua([[MiniNotify.config.content.sort = function(notif_arr)
+  child.lua['MiniNotify.config.content.sort'] = function(notif_arr)
     -- Show from earliest to latest
     table.sort(notif_arr, function(a, b) return a.ts_update > b.ts_update end)
     return notif_arr
-  end]])
+  end
   add('Hello')
   add('World')
   child.expect_screenshot()
@@ -1140,24 +1107,21 @@ end
 
 T['Window']['respects `window.config`'] = function()
   -- As table
-  child.lua([[MiniNotify.config.window.config = { border = 'none', zindex = 100, width = 30, height = 1 }]])
+  child.lua['MiniNotify.config.window.config'] = { border = 'none', zindex = 100, width = 30, height = 1 }
   add('Hello')
   add('World')
   child.expect_screenshot()
 
   -- As callable
-  child.lua([[MiniNotify.config.window.config = function(buf_id)
-    _G.buffer_filetype = vim.bo[buf_id].filetype
+  child.lua['MiniNotify.config.window.config'] = function(_)
     return { border = 'double', width = 25, height = 5, title = 'Custom title to check truncation' }
-  end]])
+  end
   refresh()
   child.expect_screenshot()
 
   -- Should properly truncate title
-  child.lua([[
-    local title = 'abcdefgijklmnopqrstuvwxyzabcdefgijklmnopqrstuvwxyz😈ツ'
-    MiniNotify.config.window.config = { width = vim.o.columns, title = title }
-  ]])
+  local title = 'abcdefgijklmnopqrstuvwxyzabcdefgijklmnopqrstuvwxyz😈ツ'
+  child.lua['MiniNotify.config.window.config'] = { width = vim.o.columns, title = title }
   refresh()
   child.expect_screenshot()
 end
@@ -1175,12 +1139,12 @@ T['Window']["respects 'winborder' option"] = function()
   validate('rounded')
 
   -- Should prefer explicitly configured value over 'winborder'
-  child.lua('MiniNotify.config.window.config.border = "double"')
+  child.lua['MiniNotify.config.window.config.border'] = 'double'
   validate('rounded')
 
   -- Should work with "string array" 'winborder'
   if child.fn.has('nvim-0.12') == 0 then MiniTest.skip("String array 'winborder' is present on Neovim>=0.12") end
-  child.lua('MiniNotify.config.window.config.border = nil')
+  child.lua['MiniNotify.config.window.config.border'] = nil
   validate('+,-,+,|,+,-,+,|')
 end
 
@@ -1194,7 +1158,7 @@ end
 
 T['Window']['respects `window.max_width_share`'] = function()
   local validate = function(max_width_share)
-    child.lua('MiniNotify.config.window.max_width_share = ' .. max_width_share)
+    child.lua['MiniNotify.config.window.max_width_share'] = max_width_share
     add('A very-very-very-very-very long notification')
     child.expect_screenshot()
     clear()
@@ -1229,14 +1193,14 @@ T['Window']['respects `window.winblend`'] = function()
   validate_winblend(10)
   clear()
 
-  child.lua('MiniNotify.config.window.winblend = 50')
+  child.lua['MiniNotify.config.window.winblend'] = 50
   add('Hello')
   validate_winblend(50)
 end
 
 T['Window']['respects tabline/statusline/cmdline'] = function()
   child.set_size(7, 20)
-  child.lua('MiniNotify.config.content.format = function(notif) return notif.msg end')
+  child.lua['MiniNotify.config.content.format'] = function(notif) return notif.msg end
   for i = 1, 7 do
     add('#' .. i)
   end
@@ -1266,7 +1230,7 @@ T['Window']['respects tabline/statusline/cmdline'] = function()
 
   -- Both with and without border
   validate_ui_lines()
-  child.lua([[MiniNotify.config.window.config = { border = 'none' }]])
+  child.lua['MiniNotify.config.window.config'] = { border = 'none' }
   validate_ui_lines()
 
   -- Command line
@@ -1315,9 +1279,9 @@ T['Window']['fully updates on vim resize'] = function()
   validate()
 
   -- With callable window config
-  child.lua([[MiniNotify.config.window.config = function()
+  child.lua['MiniNotify.config.window.config'] = function()
     return { row = math.floor(0.2 * vim.o.lines), col = math.floor(0.8 * vim.o.columns) }
-  end]])
+  end
   validate()
 end
 
@@ -1357,7 +1321,7 @@ end
 
 T['Window']['handles width computation for empty lines inside notification buffer'] = function()
   child.set_size(7, 20)
-  child.lua('MiniNotify.config.content.format = function(notif) return notif.msg end')
+  child.lua['MiniNotify.config.content.format'] = function(notif) return notif.msg end
 
   add('')
   add('')
@@ -1399,7 +1363,7 @@ T['LSP progress'] = new_set({
     pre_case = function()
       child.set_size(7, 50)
       mock_gettimeofday()
-      child.lua('MiniNotify.config.window.config = { width = 45, height = 1 }')
+      child.lua['MiniNotify.config.window.config'] = { width = 45, height = 1 }
 
       set_unique_progress_hl()
 
@@ -1410,10 +1374,9 @@ T['LSP progress'] = new_set({
 })
 
 local call_handler = function(result, ctx)
-  local result_str = vim.inspect(result, { newline = ' ', indent = '' })
-  local ctx_str = vim.inspect(ctx, { newline = ' ', indent = '' })
-  local lua_cmd = string.format([[vim.lsp.handlers['$/progress'](nil, %s, %s, {})]], result_str, ctx_str)
-  child.lua(lua_cmd)
+  child.lua.result = result
+  child.lua.ctx = ctx
+  child.lua('vim.lsp.handlers["$/progress"](nil, _G.result, _G.ctx, {})')
 end
 
 T['LSP progress']['works'] = function()
@@ -1503,7 +1466,7 @@ end
 
 T['LSP progress']['hides when needed'] = function()
   local duration_last = 4 * small_time
-  child.lua('MiniNotify.config.lsp_progress.duration_last = ' .. duration_last)
+  child.lua['MiniNotify.config.lsp_progress.duration_last'] = duration_last
   local n_token = 0
   local new_result = function(value)
     n_token = n_token + 1
@@ -1567,34 +1530,31 @@ T['LSP progress']['hides when needed'] = function()
 end
 
 T['LSP progress']['handles sent error'] = function()
-  child.lua('vim.notify = function(...) _G.notify_args = {...} end')
-  child.lua([[vim.lsp.handlers['$/progress'](
-    { code = 1, message = 'Error' },
-    {},
-    {bufnr = vim.api.nvim_get_current_buf(), client_id = _G.fruits_lsp_client_id},
-    {}
-  )]])
-  eq(
-    child.lua_get('_G.notify_args'),
-    { vim.inspect({ code = 1, message = 'Error' }), child.lua_get('vim.log.levels.ERROR') }
-  )
+  child.lua('vim.notify = _G.with_args_log(function() end, "test")')
+  local err = { code = 1, message = 'Error' }
+  child.lua.err = err
+  child.lua.ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua.fruits_lsp_client_id }
+  child.lua('vim.lsp.handlers["$/progress"](_G.err, {}, _G.ctx, {})')
+
+  local error_level = child.lua_get('vim.log.levels.ERROR')
+  child.validate_log('test', { { 'fruits-lsp: 1: Error', error_level }, { vim.inspect(err), error_level } })
 end
 
 T['LSP progress']['respects `lsp_progress.enable`'] = function()
   local ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua_get('_G.fruits_lsp_client_id') }
   local result = { token = 'test', value = { kind = 'begin', title = 'Testing', message = '0/1', percentage = 0 } }
 
-  child.lua('MiniNotify.config.lsp_progress.enable = false')
+  child.lua['MiniNotify.config.lsp_progress.enable'] = false
   call_handler(result, ctx)
   eq(is_notif_window_shown(), false)
 
-  child.lua('MiniNotify.config.lsp_progress.enable = true')
+  child.lua['MiniNotify.config.lsp_progress.enable'] = true
   call_handler(result, ctx)
   eq(is_notif_window_shown(), true)
 end
 
 T['LSP progress']['respects `lsp_progress.level`'] = function()
-  child.lua('MiniNotify.config.lsp_progress.level = "ERROR"')
+  child.lua['MiniNotify.config.lsp_progress.level'] = 'ERROR'
   local ctx = { bufnr = vim.api.nvim_get_current_buf(), client_id = child.lua_get('_G.fruits_lsp_client_id') }
   local result = { token = 'test', value = { kind = 'begin', title = 'Testing', message = '0/1', percentage = 0 } }
 
@@ -1611,7 +1571,7 @@ T['LSP progress']['respects `lsp_progress.duration_last`'] = function()
   call_handler(result, ctx)
 
   local new_duration_last = 6 * small_time
-  child.lua('MiniNotify.config.lsp_progress.duration_last = ' .. new_duration_last)
+  child.lua['MiniNotify.config.lsp_progress.duration_last'] = new_duration_last
   result.value.kind, result.value.message, result.value.percentage = 'end', 'done', nil
   call_handler(result, ctx)
   sleep(new_duration_last - 2 * small_time)
@@ -1631,7 +1591,7 @@ T['LSP progress']['reuses previous LSP handler'] = function()
 
   -- Should persist even if module was removed
   package.loaded['mini.notify'] = nil
-  child.lua([[require('mini.notify').setup()]])
+  child.lua('require("mini.notify").setup()')
   call_handler(result, ctx)
   eq(child.lua_get('_G.n_been_here'), 2)
 
@@ -1642,7 +1602,7 @@ end
 
 T['LSP progress']['handles two different servers with the same name'] = function()
   local client_id_1 = child.lua_get('_G.fruits_lsp_client_id')
-  child.lua('_G.root_dir = "./tests"')
+  child.lua.root_dir = './tests'
   child.cmd('luafile tests/mock-lsp/fruits.lua')
   local client_id_2 = child.lua_get('_G.fruits_lsp_client_id')
   eq(child.lua_get('#vim.lsp.get_clients()'), 2)
@@ -1668,7 +1628,7 @@ T['Nvim progress'] = new_set({
       if child.fn.has('nvim-0.12') == 0 then MiniTest.skip('Progress messages were added in Neovim=0.12') end
       child.set_size(10, 50)
       mock_gettimeofday()
-      child.lua('MiniNotify.config.window.max_width_share = 1')
+      child.lua['MiniNotify.config.window.max_width_share'] = 1
       set_unique_progress_hl()
     end,
   },
@@ -1767,7 +1727,7 @@ end
 
 T['Nvim progress']['handles several concurrent progress updates'] = function()
   local duration_last = 4 * small_time
-  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+  child.lua['MiniNotify.config.nvim_progress.duration_last'] = duration_last
 
   -- Should create one notification per one "true" progress `id`, even if the
   -- other data is the same
@@ -1788,7 +1748,7 @@ end
 
 T['Nvim progress']['hides when needed'] = function()
   local duration_last = 4 * small_time
-  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+  child.lua['MiniNotify.config.nvim_progress.duration_last'] = duration_last
 
   local validate_hide = function(final_status, final_percent)
     local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'It will be', percent = 99 }
@@ -1841,7 +1801,7 @@ end
 
 T['Nvim progress']['can re-show after hiding'] = function()
   local duration_last = 4 * small_time
-  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+  child.lua['MiniNotify.config.nvim_progress.duration_last'] = duration_last
 
   local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 99 }
   opts.id = emit_progress('Msg', opts)
@@ -1926,18 +1886,18 @@ T['Nvim progress']['handles complicated messages'] = function()
 end
 
 T['Nvim progress']['respects `nvim_progress.enable`'] = function()
-  child.lua('MiniNotify.config.nvim_progress.enable = false')
+  child.lua['MiniNotify.config.nvim_progress.enable'] = false
   local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
   opts.id = emit_progress('disabled', opts)
   eq(is_notif_window_shown(), false)
 
-  child.lua('MiniNotify.config.nvim_progress.enable = true')
+  child.lua['MiniNotify.config.nvim_progress.enable'] = true
   emit_progress('enabled', opts)
   eq(is_notif_window_shown(), true)
 end
 
 T['Nvim progress']['respects `nvim_progress.level`'] = function()
-  child.lua('MiniNotify.config.nvim_progress.level = "ERROR"')
+  child.lua['MiniNotify.config.nvim_progress.level'] = 'ERROR'
   local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 0 }
   emit_progress('disabled', opts)
   eq(get_all()[1].level, 'ERROR')
@@ -1945,7 +1905,7 @@ end
 
 T['Nvim progress']['respects `nvim_progress.duration_last`'] = function()
   local duration_last = 4 * small_time
-  child.lua('MiniNotify.config.nvim_progress.duration_last = ' .. duration_last)
+  child.lua['MiniNotify.config.nvim_progress.duration_last'] = duration_last
 
   local opts = { kind = 'progress', source = 'Src', status = 'running', title = 'Title', percent = 99 }
   opts.id = emit_progress('Msg', opts)

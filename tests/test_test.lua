@@ -13,6 +13,7 @@ local set_cursor = function(...) return child.set_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local validate_log = function(...) return child.validate_log(...) end
+local sleep = function(ms) helpers.sleep(ms, child) end
 
 local get_latest_message = function() return child.cmd_capture('1messages') end
 
@@ -53,18 +54,14 @@ local wait_till_not_executing = function()
 end
 
 local testrun_ref_file = function(name)
-  local find_files_command = string.format([[_G.find_files = function() return { '%s' } end]], get_ref_path(name))
-  child.lua(find_files_command)
-  child.lua([[
-    _G.report_in_log = {
-      start = function(...) log('reporter', { 'start', ... }) end,
-      update = function(...)
-        log('reporter', { 'update', vim.deepcopy(MiniTest.current.case.exec.state), ... })
-      end,
-      finish = function(...) log('reporter', { 'finish', ... }) end,
-    }
-  ]])
-  child.lua([[MiniTest.run({ collect = { find_files = _G.find_files }, execute = { reporter = _G.report_in_log } })]])
+  child.lua.ref_path = get_ref_path(name)
+  child.lua.find_files = function() return { _G.ref_path } end
+  child.lua.report_in_log = {
+    start = function(...) log('reporter', { 'start', ... }) end,
+    update = function(...) log('reporter', { 'update', MiniTest.current.case.exec.state, ... }) end,
+    finish = function(...) log('reporter', { 'finish', ... }) end,
+  }
+  child.lua('MiniTest.run({ collect = { find_files = _G.find_files }, execute = { reporter = _G.report_in_log } })')
   wait_till_not_executing()
   return get_current_all_cases()
 end
@@ -92,7 +89,7 @@ local T = new_set({
     pre_case = function()
       child.setup()
       -- Mock UI so that default reporter is as if used interactively
-      child.lua('vim.api.nvim_list_uis = function() return { 1 } end')
+      child.lua['vim.api.nvim_list_uis'] = function() return { 1 } end
       load_module()
     end,
     post_once = child.stop,
@@ -185,8 +182,9 @@ end
 
 T['new_set()']['stores `opts`'] = function()
   local opts = { parametrize = { { 'a' } }, n_retry = 10 }
-  child.lua([[_G.set = MiniTest.new_set(...)]], { opts })
-  eq(child.lua_get([[getmetatable(_G.set).opts]]), opts)
+  child.lua.opts = opts
+  child.lua('_G.set = MiniTest.new_set(_G.opts)')
+  eq(child.lua_get('getmetatable(_G.set).opts'), opts)
 end
 
 T['case helpers'] = new_set()
@@ -226,12 +224,8 @@ T['run()']['respects `opts` argument'] = function()
   eq(#get_current_all_cases(), 0)
 
   -- Should also use buffer local config
-  local general_file = get_ref_path('testref_general.lua')
-  local command = string.format(
-    [[vim.b.minitest_config = { collect = { find_files = function() return { '%s' } end } }]],
-    general_file
-  )
-  child.lua(command)
+  child.lua.general_file = get_ref_path('testref_general.lua')
+  child.lua['vim.b.minitest_config'] = { collect = { find_files = function() return { _G.general_file } end } }
   child.lua('MiniTest.run()')
   eq(#get_current_all_cases() > 0, true)
 end
@@ -250,12 +244,12 @@ T['run()']['tries to execute script if no arguments are supplied'] = function()
   end
 
   local script_path = get_ref_path('testref_custom-script.lua')
-  child.lua('MiniTest.config.script_path = ' .. vim.inspect(script_path))
+  child.lua['MiniTest.config.script_path'] = script_path
   validate()
 
   -- Should also use buffer local config
-  child.lua([[MiniTest.config.script_path = '']])
-  child.lua('_G.custom_script_result = nil')
+  child.lua['MiniTest.config.script_path'] = ''
+  child.lua.custom_script_result = nil
   child.b.minitest_config = { script_path = script_path }
   validate()
 end
@@ -382,14 +376,10 @@ T['run()']['handles `n_retry`'] = function()
   for i, case in ipairs(res) do
     if case.desc[2] == 'updates state on every retry' then update_case_num = i end
   end
-  child.lua('_G.target_case_num = ' .. (update_case_num or #res))
-  local updates_of_target_case = child.lua([[
-    local res = {}
-    for _, t in ipairs(get_log('reporter')) do
-      if t[1] == 'update' and t[3] == target_case_num then table.insert(res, t) end
-    end
-    return res
-  ]])
+  local target_case_num = update_case_num or #res
+  local is_update_or_target = function(t) return t[1] == 'update' and t[3] == target_case_num end
+  -- TODO: forward_lua
+  local updates_of_target_case = vim.tbl_filter(is_update_or_target, child.lua['get_log("reporter")'])
   local ref_updates = {
     { 'update', "Executing 'pre' hook #1", 12 },
     { 'update', "Executing 'pre' hook #2", 12 },
@@ -406,9 +396,8 @@ T['run()']['handles `n_retry`'] = function()
 end
 
 T['run()']['respects `stop_on_error` after all retries'] = function()
-  local path = get_ref_path('testref_run-n_retry-stop_on_error.lua')
-  local command = string.format([[_G.cases = MiniTest.collect({ find_files = function() return { '%s' } end })]], path)
-  child.lua(command)
+  child.lua.path = get_ref_path('testref_run-n_retry-stop_on_error.lua')
+  child.lua('_G.cases = MiniTest.collect({ find_files = function() return { _G.path } end })')
 
   -- Should indeed stop on first "final" error (i.e. ignore errors from tries)
   child.lua('MiniTest.execute(_G.cases, { stop_on_error = true })')
@@ -433,14 +422,15 @@ end
 T['run_file()'] = new_set()
 
 T['run_file()']['works'] = function()
-  child.lua([[MiniTest.run_file(...)]], { get_ref_path('testref_run.lua') })
-  local last_desc =
-    child.lua_get([[vim.tbl_map(function(case) return case.desc[#case.desc] end, MiniTest.current.all_cases)]])
-  eq(last_desc, { 'run_at_location()', 'extra case' })
+  child.lua.path = get_ref_path('testref_run.lua')
+  child.lua('MiniTest.run_file(_G.path)')
+  local get_last_desc = function(case) return case.desc[#case.desc] end
+  eq(vim.tbl_map(get_last_desc, child.lua['MiniTest.current.all_cases']), { 'run_at_location()', 'extra case' })
 end
 
 T['run_file()']['normalizes input path'] = function()
-  child.lua('MiniTest.run_file(...)', { './' .. get_ref_path('testref_run.lua') })
+  child.lua.path = './' .. get_ref_path('testref_run.lua')
+  child.lua('MiniTest.run_file(_G.path)')
   eq(child.lua_get('MiniTest.current.all_cases[1].desc[1]'):gsub('\\', '/'), 'tests/dir-test/testref_run.lua')
 end
 
@@ -448,9 +438,10 @@ T['run_at_location()'] = new_set()
 
 T['run_at_location()']['works with non-default input'] = new_set({ parametrize = { { 3 }, { 4 }, { 5 } } }, {
   function(line)
+    child.lua.line = line
     local path = get_ref_path('testref_run.lua')
-    local command = string.format([[MiniTest.run_at_location({ file = '%s', line = %s })]], path, line)
-    child.lua(command)
+    child.lua.path = path
+    child.lua('MiniTest.run_at_location({ file = _G.path, line = _G.line })')
 
     local all_cases = get_current_all_cases()
     eq(#all_cases, 1)
@@ -474,26 +465,22 @@ T['run_at_location()']['uses cursor position by default'] = function()
 end
 
 local collect_general = function()
-  local path = get_ref_path('testref_general.lua')
-  local command = string.format([[_G.cases = MiniTest.collect({ find_files = function() return { '%s' } end })]], path)
-  child.lua(command)
+  child.lua.path = get_ref_path('testref_general.lua')
+  child.lua('_G.cases = MiniTest.collect({ find_files = function() return { _G.path } end })')
 end
 
 T['collect()'] = new_set()
 
 T['collect()']['works'] = function()
-  child.lua('_G.cases = MiniTest.collect()')
+  local cases = child.lua['MiniTest.collect()']
 
-  -- Should return array of cases
-  eq(child.lua_get('vim.islist(_G.cases)'), true)
+  eq(vim.islist(cases), true)
 
-  local keys = child.lua_get('vim.tbl_keys(_G.cases[1])')
-  table.sort(keys)
-  eq(keys, { 'args', 'data', 'desc', 'hooks', 'n_retry', 'test' })
-
-  local hook_keys = child.lua_get('vim.tbl_keys(_G.cases[1].hooks)')
-  table.sort(hook_keys)
-  eq(hook_keys, { 'post', 'post_source', 'pre', 'pre_source' })
+  local this_desc = { 'tests/test_test.lua', 'collect()', 'works' }
+  local this_case = vim.tbl_filter(function(case) return vim.deep_equal(case.desc, this_desc) end, cases)[1]
+  local ref_hooks = { post = {}, post_source = {}, pre = { 'function' }, pre_source = { 'case' } }
+  local ref_this_case = { args = {}, data = {}, desc = this_desc, hooks = ref_hooks, n_retry = 1, test = 'function' }
+  eq(helpers.sanitize(this_case), ref_this_case)
 end
 
 T['collect()']['respects `emulate_busted` option'] = function()
@@ -521,42 +508,35 @@ T['collect()']['respects `emulate_busted` option'] = function()
   expect_all_state(filter_by_desc(cases_finally, 3, 'works with error'), 'Pass')
 
   -- Should also use buffer local config
-  child.lua([[vim.b.minitest_config = { collect = { emulate_busted = false } }]])
-  local busted_file = get_ref_path('testref_collect-busted.lua')
-  local command = string.format([[MiniTest.collect({ find_files = function() return { '%s' } end })]], busted_file)
-  expect.error(function() child.lua(command) end, 'attempt to call global')
+  child.lua['vim.b.minitest_config'] = { collect = { emulate_busted = false } }
+  child.lua.path = get_ref_path('testref_collect-busted.lua')
+  expect.error(
+    function() child.lua('MiniTest.collect({ find_files = function() return { _G.path } end })') end,
+    'attempt to call global'
+  )
 end
 
 T['collect()']['respects `find_files` option'] = function()
-  local command = string.format(
-    [[_G.cases = MiniTest.collect({ find_files = function() return { '%s' } end })]],
-    get_ref_path('testref_general.lua')
-  )
-  child.lua(command)
-  eq(child.lua_get('#_G.cases'), 2)
-  eq(child.lua_get('_G.cases[1].desc[1]'), 'tests/dir-test/testref_general.lua')
+  child.lua.path = get_ref_path('testref_general.lua')
+  local cases = child.lua['MiniTest.collect({ find_files = function() return { _G.path } end })']
+  eq(#cases, 2)
+  eq(cases[1].desc, { 'tests/dir-test/testref_general.lua', 'case 1' })
 
-  child.lua([[vim.b.minitest_config = { collect = { find_files = function() return {} end } }]])
-  child.lua('_G.cases = MiniTest.collect()')
-  eq(child.lua_get('#_G.cases'), 0)
+  child.lua['vim.b.minitest_config'] = { collect = { find_files = function() return {} end } }
+  eq(child.lua['MiniTest.collect()'], {})
 end
 
 T['collect()']['respects `filter_cases` option'] = function()
-  local command = string.format(
-    [[_G.cases = MiniTest.collect({
-      find_files = function() return { '%s' } end,
-      filter_cases = function(case) return case.desc[2] == 'case 2' end,
-    })]],
-    get_ref_path('testref_general.lua')
-  )
-  child.lua(command)
+  child.lua.path = get_ref_path('testref_general.lua')
+  child.lua.find_files = function() return { _G.path } end
+  child.lua.filter_cases = function(case) return case.desc[2] == 'case 2' end
+  local cases = child.lua['MiniTest.collect({ find_files = _G.find_files, filter_cases = _G.filter_cases })']
 
-  eq(child.lua_get('#_G.cases'), 1)
-  eq(child.lua_get('_G.cases[1].desc[2]'), 'case 2')
+  eq(#cases, 1)
+  eq(cases[1].desc, { 'tests/dir-test/testref_general.lua', 'case 2' })
 
-  child.lua([[vim.b.minitest_config = { collect = { filter_cases = function() return false end } }]])
-  child.lua('_G.cases = MiniTest.collect()')
-  eq(child.lua_get('#_G.cases'), 0)
+  child.lua['vim.b.minitest_config'] = { collect = { filter_cases = function() return false end } }
+  eq(child.lua['MiniTest.collect()'], {})
 end
 
 T['execute()'] = new_set()
@@ -570,18 +550,16 @@ end
 
 T['execute()']['respects `reporter` option']['partial'] = function()
   collect_general()
-  child.lua([[MiniTest.execute(
-    _G.cases,
-    { reporter = {
-      start = function() _G.was_in_start = true end,
-      finish = function() _G.was_in_finish = true end,
-    } }
-  )]])
+  child.lua.reporter = {
+    start = function() _G.was_in_start = true end,
+    finish = function() _G.was_in_finish = true end,
+  }
+  child.lua('MiniTest.execute(_G.cases, { reporter = _G.reporter })')
 
   eq(child.lua_get('_G.was_in_start'), true)
   eq(child.lua_get('_G.was_in_finish'), true)
 
-  child.lua('vim.b.minitest_config = { execute = { reporter = { update = function() _G.was_in_update = true end } } }')
+  child.lua['vim.b.minitest_config'] = { execute = { reporter = { update = function() _G.was_in_update = true end } } }
   child.lua('MiniTest.execute(_G.cases)')
   eq(child.lua_get('_G.was_in_update'), true)
 end
@@ -597,7 +575,7 @@ T['execute()']['respects `stop_on_error` option'] = function()
   eq(child.lua_get('type(_G.cases[2].exec)'), 'nil')
 
   -- Should also use buffer local config
-  child.lua('vim.b.minitest_config = { execute = { stop_on_error = false } }')
+  child.lua['vim.b.minitest_config'] = { execute = { stop_on_error = false } }
   child.lua('MiniTest.execute(_G.cases)')
   eq(child.lua_get('type(_G.cases[2].exec)'), 'table')
 end
@@ -605,17 +583,16 @@ end
 T['execute()']['properly calls `reporter` methods'] = function()
   collect_general()
 
-  child.lua([[
-    _G.reporter = {
-      start = function(all_cases)
-        log('reporter', { stage = 'start' })
-        _G.all_cases = all_cases
-      end,
-      update = function(case_num)
-        log('reporter', { stage = 'update', case_num = case_num, state = _G.all_cases[case_num].exec.state })
-      end,
-      finish = function() log('reporter', { stage = 'finish' }) end,
-    }]])
+  child.lua['_G.reporter'] = {
+    start = function(all_cases)
+      log('reporter', { stage = 'start' })
+      _G.all_cases = all_cases
+    end,
+    update = function(case_num)
+      log('reporter', { stage = 'update', case_num = case_num, state = _G.all_cases[case_num].exec.state })
+    end,
+    finish = function() log('reporter', { stage = 'finish' }) end,
+  }
 
   child.lua('MiniTest.execute(_G.cases, { reporter = _G.reporter })')
   eq(child.lua_get('#_G.all_cases'), 2)
@@ -635,7 +612,7 @@ T['execute()']['properly calls `reporter` methods'] = function()
   })
 
   -- Should also call all methods if no cases is supplied
-  child.lua('_G.all_cases = {}')
+  child.lua.all_cases = {}
   child.lua('MiniTest.execute({}, { reporter = _G.reporter })')
   eq(child.lua_get('#_G.all_cases'), 0)
   validate_log('reporter', { { stage = 'start' }, { stage = 'finish' } })
@@ -643,18 +620,17 @@ T['execute()']['properly calls `reporter` methods'] = function()
 end
 
 T['execute()']['handles async-adjacent functions'] = function()
-  child.lua('_G.file_path = ' .. vim.inspect(get_ref_path('testref_asynclike.lua')))
-  child.lua('_G.wait_time = ' .. wait_time)
+  child.lua.file_path = get_ref_path('testref_asynclike.lua')
+  child.lua.report_in_log = {
+    start = function() log('reporter', 'start') end,
+    update = function() log('reporter', 'update: ' .. MiniTest.current.case.exec.state) end,
+    finish = function() log('reporter', 'finish') end,
+  }
   child.lua([[
     local cases = MiniTest.collect({ find_files = function() return { _G.file_path } end })
-    local report_in_log = {
-      start = function() log('reporter', 'start') end,
-      update = function() log('reporter', 'update: ' .. MiniTest.current.case.exec.state) end,
-      finish = function() log('reporter', 'finish') end,
-    }
-    MiniTest.execute(cases, { reporter = report_in_log })
+    MiniTest.execute(cases, { reporter = _G.report_in_log })
   ]])
-  vim.uv.sleep(2 * wait_time)
+  sleep(2 * wait_time)
 
   -- Should execute all steps in order, despite of test case forces other
   -- scheduled to be executed first
@@ -663,7 +639,7 @@ T['execute()']['handles async-adjacent functions'] = function()
 end
 
 T['execute()']['respects `config.silent`'] = function()
-  child.lua('MiniTest.config.silent = true')
+  child.lua['MiniTest.config.silent'] = true
   child.lua('MiniTest.execute({})')
   eq(child.lua_get('MiniTest.current.all_cases'), {})
 
@@ -676,7 +652,8 @@ T['stop()'] = new_set()
 T['stop()']['works'] = function()
   collect_general()
 
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
   child.lua('MiniTest.execute(_G.cases, { reporter = { start = function() MiniTest.stop() end } })')
 
   eq(child.lua_get('type(_G.cases[1].exec)'), 'nil')
@@ -689,13 +666,12 @@ end
 T['stop()']['respects `close_all_child_neovim` option'] = function()
   collect_general()
 
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
   -- Register cleanup
   finally(function() child.lua('_G.grandchild.stop()') end)
-  child.lua([[MiniTest.execute(
-    _G.cases,
-    { reporter = { start = function() MiniTest.stop({ close_all_child_neovim = false }) end } }
-  )]])
+  child.lua.reporter = { start = function() MiniTest.stop({ close_all_child_neovim = false }) end }
+  child.lua('MiniTest.execute(_G.cases, { reporter = _G.reporter })')
 
   -- Shouldn't close as per option
   eq(child.lua_get('_G.grandchild.is_running()'), true)
@@ -710,13 +686,10 @@ T['is_executing()']['works'] = function()
   -- or after
   eq(child.lua_get('MiniTest.is_executing()'), false)
 
-  child.lua([[
-  _G.executing_states = {}
+  child.lua.executing_states = {}
   local track_is_executing = function() table.insert(_G.executing_states, MiniTest.is_executing()) end
-  MiniTest.execute(
-    _G.cases,
-    { reporter = { start = track_is_executing, update = track_is_executing, finish = track_is_executing } }
-  )]])
+  child.lua.reporter = { start = track_is_executing, update = track_is_executing, finish = track_is_executing }
+  child.lua('MiniTest.execute( _G.cases, { reporter = _G.reporter })')
 
   local all_true = true
   for _, s in ipairs(child.lua_get('_G.executing_states')) do
@@ -1235,7 +1208,8 @@ T['new_child_neovim()'] = new_set()
 
 T['new_child_neovim()']['works'] = function()
   finally(function() child.lua('_G.grandchild.stop()') end)
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
   eq(child.lua_get('_G.grandchild.is_running()'), true)
 end
 
@@ -1259,9 +1233,10 @@ end
 
 T['child']['start()']['does nothing if already running'] = function()
   finally(function() child.lua('_G.grandchild.stop()') end)
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
 
-  child.lua('_G.should_be_present = true')
+  child.lua.should_be_present = true
   child.lua('_G.grandchild.start()')
   eq(child.lua_get('_G.should_be_present'), true)
 
@@ -1352,8 +1327,8 @@ T['child']['redirected method tables'] = new_set({
   hooks = {
     pre_case = function()
       -- Mock problematic methods
-      child.lua('vim.treesitter.get_parser = function() end')
-      child.lua('vim.ui.select = function() end')
+      child.lua['vim.treesitter.get_parser'] = function() end
+      child.lua['vim.ui.select'] = function() end
     end,
   },
 })
@@ -1447,7 +1422,7 @@ T['child']['cmd_capture()'] = function()
 end
 
 T['child']['lua()'] = function()
-  local method = function() return child.lua('_G.n = 0') end
+  local method = function() child.lua.n = 0 end
 
   eq(child.lua_get('_G.n'), vim.NIL)
   method()
@@ -1482,7 +1457,7 @@ T['child']['lua_func()'] = function()
   eq(method(), 2)
 
   -- Actually executes function in child neovim
-  child.lua('_G.var = 1')
+  child.lua.var = 1
   child.lua_func(function() _G.var = 10 end)
   eq(child.lua_get('_G.var'), 10)
 
@@ -1708,7 +1683,7 @@ T['gen_reporter']['buffer'] = new_set({
     local reporter_command = string.format('_G.reporter = MiniTest.gen_reporter.buffer({ %s })', opts_element)
     child.lua(reporter_command)
 
-    local execute_command = string.format([[MiniTest.run_file('%s', { execute = { reporter = _G.reporter } })]], path)
+    local execute_command = string.format('MiniTest.run_file("%s", { execute = { reporter = _G.reporter } })', path)
     child.lua(execute_command)
     wait_till_not_executing()
 
@@ -1756,7 +1731,7 @@ T['gen_reporter']['stdout'] = new_set({
     local command = string.format([[%s %s --headless --clean -n -u %s]], env_var, vim.v.progpath, vim.inspect(path))
     child.fn.termopen(command)
     -- Wait until check is done and possible process is ended
-    vim.uv.sleep(terminal_wait)
+    sleep(terminal_wait)
     local ignore_attr = child.fn.has('nvim-0.11') == 1 and {} or { 31, 32, 33, 34, 35 }
     child.expect_screenshot({ ignore_attr = ignore_attr })
   end,

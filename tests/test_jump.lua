@@ -16,6 +16,10 @@ local type_keys = function(...) return child.type_keys(...) end
 local validate_log = function(...) return child.validate_log(...) end
 local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child, true) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
+
+-- Common test wrappers
+local stop_jumping = forward_lua('MiniJump.stop_jumping')
 
 -- Data =======================================================================
 local example_lines = {
@@ -121,7 +125,7 @@ end
 T['state'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('MiniJump.stop_jumping()')
+      stop_jumping()
       set_lines({ '1e2e3e4e' })
       set_cursor(1, 0)
     end,
@@ -145,8 +149,8 @@ T['state']['updates `target`'] = function()
   type_keys('f', 'e')
   eq(get_state().target, 'e')
 
-  child.lua('MiniJump.stop_jumping()')
-  child.lua([[MiniJump.jump('3e')]])
+  stop_jumping()
+  child.lua('MiniJump.jump("3e")')
   eq(get_state().target, '3e')
 end
 
@@ -175,7 +179,7 @@ end
 T['state']['updates `mode`'] = function()
   type_keys('t', 'e')
   eq(get_state().mode, 'n')
-  child.lua('MiniJump.stop_jumping()')
+  stop_jumping()
 
   type_keys('V', 't', 'e')
   eq(get_state().mode, 'V')
@@ -196,7 +200,7 @@ T['state']['updates `jumping`'] = function()
   type_keys('f', 'e')
   eq(get_state().jumping, true)
 
-  child.lua('MiniJump.stop_jumping()')
+  stop_jumping()
   eq(get_state().jumping, false)
 end
 
@@ -210,11 +214,8 @@ T['jump()'] = new_set({
 })
 
 local validate_jump = function(args, final_cursor_pos)
-  -- Usage of string arguments is needed because there seems to be no way to
-  -- correctly transfer to `child` `nil` values between non-`nil` ones. Like
-  -- `child.lua('MiniJump.jump(...)', {'m', nil, true})`. Gives `Cannot
-  -- convert given lua table` error.
-  child.lua(('MiniJump.jump(%s)'):format(args))
+  child.lua.args = args
+  child.lua('MiniJump.jump(unpack(_G.args, 1, table.maxn(_G.args)))')
   eq(get_cursor(), final_cursor_pos)
 end
 
@@ -223,50 +224,50 @@ T['jump()']['respects `target` argument'] = function()
   expect.match(child.cmd_capture('lua MiniJump.jump()'), 'no recent `target`')
 
   -- Jump to one letter target
-  validate_jump([['m']], { 1, 4 })
+  validate_jump({ 'm' }, { 1, 4 })
 
   -- By default uses latest used value
-  validate_jump('', { 1, 10 })
+  validate_jump({}, { 1, 10 })
 
   -- Accepts more than one letter
-  validate_jump([['sit']], { 1, 18 })
+  validate_jump({ 'sit' }, { 1, 18 })
 
   -- Accepts non-letters
-  validate_jump([['!']], { 4, 1 })
-  validate_jump([['1']], { 4, 16 })
+  validate_jump({ '!' }, { 4, 1 })
+  validate_jump({ '1' }, { 4, 16 })
 end
 
 T['jump()']['respects `backward` argument'] = function()
   -- Jumps forward by default at first jump
-  validate_jump([['d']], { 1, 12 })
+  validate_jump({ 'd' }, { 1, 12 })
 
   -- Can jump backward
-  validate_jump([['m', true]], { 1, 10 })
+  validate_jump({ 'm', true }, { 1, 10 })
 
   -- By default uses latest used value
-  validate_jump([['m']], { 1, 4 })
+  validate_jump({ 'm' }, { 1, 4 })
 end
 
 T['jump()']['respects `till` argument'] = function()
   -- Jumps on target by default at first jump
-  validate_jump([['m']], { 1, 4 })
+  validate_jump({ 'm' }, { 1, 4 })
 
   -- Can jump till
-  validate_jump([['m', nil, true]], { 1, 9 })
+  validate_jump({ 'm', nil, true }, { 1, 9 })
 
   -- By default uses latest used value
-  validate_jump([['m']], { 1, 22 })
+  validate_jump({ 'm' }, { 1, 22 })
 end
 
 T['jump()']['respects `n_times` argument'] = function()
   -- Jumps once by default at first jump
-  validate_jump([['m']], { 1, 4 })
+  validate_jump({ 'm' }, { 1, 4 })
 
   -- Can jump multiple times
-  validate_jump([['m', nil, nil, 2]], { 1, 23 })
+  validate_jump({ 'm', nil, nil, 2 }, { 1, 23 })
 
   -- By default uses latest used value
-  validate_jump([['m']], { 2, 46 })
+  validate_jump({ 'm' }, { 2, 46 })
 end
 
 T['jump()']['allows matches at end of line when `till=true`'] = function()
@@ -274,11 +275,11 @@ T['jump()']['allows matches at end of line when `till=true`'] = function()
 
   local validate_t = function(start_pos, end_pos)
     set_cursor(unpack(start_pos))
-    validate_jump([['b', false, true, 1]], end_pos)
+    validate_jump({ 'b', false, true, 1 }, end_pos)
   end
   local validate_T = function(start_pos, end_pos)
     set_cursor(unpack(start_pos))
-    validate_jump([['b', true, true, 1]], end_pos)
+    validate_jump({ 'b', true, true, 1 }, end_pos)
   end
 
   -- Normal mode when not allowed to put cursor on end of line
@@ -300,7 +301,7 @@ T['jump()']['allows matches at end of line when `till=true`'] = function()
   validate_T({ 3, 2 }, { 2, 1 })
 end
 
-T['jump()']['does not jump if there is no place to jump'] = function() validate_jump([['x']], { 1, 0 }) end
+T['jump()']['does not jump if there is no place to jump'] = function() validate_jump({ 'x' }, { 1, 0 }) end
 
 T['jump()']['opens enough folds'] = function()
   set_lines({ 'a', 'b', 'c', 'd' })
@@ -316,7 +317,7 @@ T['jump()']['opens enough folds'] = function()
 
   -- Jumping should open just enough folds
   set_cursor(1, 0)
-  validate_jump([['b']], { 2, 0 })
+  validate_jump({ 'b' }, { 2, 0 })
   eq(child.fn.foldclosed(2), -1)
   eq(child.fn.foldclosed(3), 3)
 end
@@ -536,7 +537,7 @@ T['Jumping with f/t/F/T']['stops jumping when leaving buffer'] = function()
   -- Set up windows and buffers
   local buf_id_other = child.api.nvim_create_buf(true, false)
   child.api.nvim_set_current_buf(buf_id_other)
-  child.lua('_G.buf_id_other = ' .. buf_id_other)
+  child.lua.buf_id_other = buf_id_other
 
   child.cmd('vsplit')
   local buf_id_cur = child.api.nvim_create_buf(true, false)
@@ -642,7 +643,7 @@ T['Jumping with f/t/F/T']['does nothing if there is no place to jump'] = functio
     eq(child.fn.mode(), ref_mode)
 
     -- Ensure there is no jumping
-    child.lua('MiniJump.stop_jumping()')
+    stop_jumping()
     child.ensure_normal_mode()
   end
 
@@ -688,7 +689,7 @@ T['Jumping with f/t/F/T']['can be dot-repeated if did not jump at first'] = func
     eq(get_lines(), { line_2 })
 
     -- Ensure there is no jumping
-    child.lua('MiniJump.stop_jumping()')
+    stop_jumping()
     child.ensure_normal_mode()
   end
 
@@ -713,7 +714,7 @@ T['Jumping with f/t/F/T']['inside dot-repeat is not affected by regular jumping'
     eq(get_lines(), { result })
 
     -- Ensure there is no jumping
-    child.lua('MiniJump.stop_jumping()')
+    stop_jumping()
     child.ensure_normal_mode()
   end
 
@@ -846,7 +847,7 @@ T['Jumping with f/t/F/T']['stops jumping if no target is found'] = function()
     type_keys(key, 'e', key, 'o')
     eq(get_cursor(), { 1, 1 })
     -- Ensure no jumping mode
-    child.lua('MiniJump.stop_jumping()')
+    stop_jumping()
   end
 end
 
@@ -907,7 +908,7 @@ T['Jumping with f/t/F/T']['respects `vim.{g,b}.minijump_disable`'] = new_set({
 })
 
 T['Jumping with f/t/F/T']['respects `config.silent`'] = function()
-  child.lua('MiniJump.config.silent = true')
+  child.lua['MiniJump.config.silent'] = true
   child.set_size(10, 20)
 
   -- Execute one time to test if 'needs help message' flag is set per call
@@ -1190,7 +1191,7 @@ T['Delayed highlighting']['respects `config.delay.highlight`'] = new_set(
       key = vim.startswith(direction, 'backward') and key:upper() or key
 
       local new_highlight_delay = 5 * small_time
-      child.lua('MiniJump.config.delay.highlight = ' .. new_highlight_delay)
+      child.lua['MiniJump.config.delay.highlight'] = new_highlight_delay
 
       set_cursor(1, key == key:lower() and 0 or 3)
       type_keys(key, 'e')
@@ -1206,7 +1207,7 @@ T['Delayed highlighting']['respects `config.delay.highlight`'] = new_set(
 )
 
 T['Delayed highlighting']['respects `vim.b.minijump_config`'] = function()
-  child.lua('MiniJump.config.delay.highlight = ' .. (5 * small_time))
+  child.lua['MiniJump.config.delay.highlight'] = 5 * small_time
   local new_highlight_delay = 3 * small_time
   child.b.minijump_config = { delay = { highlight = new_highlight_delay } }
 
@@ -1284,13 +1285,11 @@ T['Delayed highlighting']['never highlights in Insert mode'] = function()
 end
 
 T['Delayed highlighting']['done only if actually jumping'] = function()
-  child.lua('MiniJump.config.delay.highlight = 0')
+  child.lua['MiniJump.config.delay.highlight'] = 0
 
   -- Mock conditions for automatically stopping jumping
-  child.lua([[
-    local force_jump_stop = vim.schedule_wrap(function(ev) vim.cmd('doautocmd BufLeave') end)
-    vim.api.nvim_create_autocmd('CursorMoved', { once = true, callback = force_jump_stop })
-  ]])
+  child.lua.f = function() vim.cmd('doautocmd BufLeave') end
+  child.lua('vim.api.nvim_create_autocmd("CursorMoved", { once = true, callback = vim.schedule_wrap(_G.f) })')
 
   set_cursor(1, 0)
   type_keys('f', 'e')
@@ -1328,7 +1327,7 @@ end
 T['Stop jumping after idle'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('MiniJump.config.delay.idle_stop = ' .. (default_highlight_delay + 2 * small_time))
+      child.lua['MiniJump.config.delay.idle_stop'] = default_highlight_delay + 2 * small_time
       set_lines({ '1e2e3e4e', 'ff' })
       set_cursor(1, 0)
       child.set_size(5, 12)
@@ -1358,7 +1357,7 @@ T['Stop jumping after idle']['works'] = function()
 end
 
 T['Stop jumping after idle']['works if should be done before target highlighting'] = function()
-  child.lua('MiniJump.config.delay.idle_stop = ' .. (default_highlight_delay - small_time))
+  child.lua['MiniJump.config.delay.idle_stop'] = default_highlight_delay - small_time
 
   type_keys('f', 'e')
   eq(get_cursor(), { 1, 1 })
@@ -1382,13 +1381,11 @@ end
 T['Events'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua([[
-        local pattern = { 'MiniJumpGetTarget', 'MiniJumpStart', 'MiniJumpJump', 'MiniJumpStop' }
-        local add_to_log = function(ev)
-          log('events', { event = ev.match, data = ev.data, state = vim.deepcopy(MiniJump.state) })
-        end
-        vim.api.nvim_create_autocmd('User', { pattern = pattern, callback = add_to_log })
-      ]])
+      child.lua.pattern = { 'MiniJumpGetTarget', 'MiniJumpStart', 'MiniJumpJump', 'MiniJumpStop' }
+      child.lua.cb = function(ev)
+        log('events', { event = ev.match, data = ev.data, state = vim.deepcopy(MiniJump.state) })
+      end
+      child.lua('vim.api.nvim_create_autocmd("User", { pattern = _G.pattern, callback = _G.cb })')
 
       set_lines({ '11e22e__', '33e44e__', '55e66e__' })
     end,
@@ -1421,7 +1418,7 @@ T['Events']['work'] = function()
   type_keys('2f')
   validate_log('events', { { event = 'MiniJumpJump', state = state } })
 
-  child.lua('MiniJump.stop_jumping()')
+  stop_jumping()
   state.jumping = false
   validate_log('events', { { event = 'MiniJumpStop', state = state } })
 end
@@ -1443,7 +1440,7 @@ T['Events']['work in Visual and Operator-pending modes'] = function()
       { event = 'MiniJumpJump', state = state },
     })
 
-    child.lua('MiniJump.stop_jumping()')
+    stop_jumping()
     state.jumping = false
     validate_log('events', { { event = 'MiniJumpStop', state = state } })
 
@@ -1477,7 +1474,7 @@ T['Events']['work for automatic jump stop'] = function()
 
   -- Idle stop
   local idle_stop = 10 * small_time
-  child.lua('MiniJump.config.delay.idle_stop = ' .. idle_stop)
+  child.lua['MiniJump.config.delay.idle_stop'] = idle_stop
   type_keys('f', 'e')
   clear_log('events')
 
@@ -1510,7 +1507,7 @@ end
 
 T['Events']['work during repeat with `;`'] = function()
   type_keys('f', 'e')
-  child.lua('MiniJump.stop_jumping()')
+  stop_jumping()
   clear_log('events')
 
   eq(child.lua_get('MiniJump.state.jumping'), false)
@@ -1535,7 +1532,7 @@ end
 
 T['Events']['work with dot-repeat'] = function()
   type_keys('df', 'e')
-  child.lua('MiniJump.stop_jumping()')
+  stop_jumping()
   clear_log('events')
 
   type_keys('.')

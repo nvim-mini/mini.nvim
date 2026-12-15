@@ -15,6 +15,12 @@ local reload_from_strconfig = function(strconfig) child.mini_reload_strconfig('s
 local get_cursor = function(...) return child.get_cursor(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
+
+-- Common test wrappers
+local open = forward_lua('MiniStarter.open')
+local close = forward_lua('MiniStarter.close')
+local refresh = forward_lua('MiniStarter.refresh')
 
 -- Make helpers
 local is_starter_shown = function() return child.bo.filetype == 'ministarter' end
@@ -26,12 +32,12 @@ local validate_starter_not_shown = function() eq(is_starter_shown(), false) end
 local validate_equal_starter = function(strconfig_1, strconfig_2)
   -- Reload with first config
   reload_from_strconfig(strconfig_1)
-  child.lua('MiniStarter.open()')
+  open()
   local lines_1 = get_lines()
 
   -- Reload with first config
   reload_from_strconfig(strconfig_2)
-  child.lua('MiniStarter.open()')
+  open()
   local lines_2 = get_lines()
 
   eq(lines_1, lines_2)
@@ -49,8 +55,8 @@ local get_active_items_names = function(buf_id)
 end
 
 local mock_user_and_time = function()
-  child.lua([[vim.uv.os_get_passwd = function() return { username = 'MINI' } end]])
-  child.lua([[vim.fn.strftime = function(x) return x == '%H' and '12' or '' end]])
+  child.lua['vim.uv.os_get_passwd'] = function() return { username = 'MINI' } end
+  child.lua['vim.fn.strftime'] = function(x) return x == '%H' and '12' or '' end
 end
 
 local mock_item = function(name, section)
@@ -63,15 +69,6 @@ end
 
 -- Data =======================================================================
 local example_items = { mock_item('aaab', 'A'), mock_item('aaba', 'A'), mock_item('abaa', 'B'), mock_item('baaa', 'B') }
-
-local example_itemstring = '{ '
-  .. table.concat({
-    mock_itemstring('aaab', 'A'),
-    mock_itemstring('aaba', 'A'),
-    mock_itemstring('abaa', 'B'),
-    mock_itemstring('baaa', 'B'),
-  }, ', ')
-  .. ' }'
 
 -- Output test set ============================================================
 local T = new_set({
@@ -164,7 +161,7 @@ T['open()']['works'] = function()
   -- Should work with global 'nomodifiable'
   child.go.modifiable = false
 
-  child.lua('MiniStarter.open()')
+  open()
 
   local buf_cur = child.api.nvim_get_current_buf()
   expect.no_equality(buf_cur, init_buf_id)
@@ -180,7 +177,7 @@ T['open()']['sets local options'] = function()
   local init_laststatus = child.o.laststatus
 
   -- Open Starter buffer
-  child.lua('MiniStarter.open()')
+  open()
 
   -- Should set essential local options (not all actually set are tested)
   eq(child.bo.bufhidden, 'wipe')
@@ -220,7 +217,7 @@ T['open()']['ends up in Normal mode'] = new_set(
         child.cmd(cur_mode_id .. [[noremap <C-\> <Cmd>lua _G.been_inside_ctrlslash = true<CR>]])
       end
 
-      child.lua('MiniStarter.open()')
+      open()
       validate_starter_shown()
       eq(child.fn.mode(), 'n')
 
@@ -238,7 +235,7 @@ local has_map = function(key, value)
 end
 
 T['open()']['makes buffer mappings'] = function()
-  child.lua('MiniStarter.open()')
+  open()
 
   eq(has_map('<CR>', 'eval_current_item()'), true)
   eq(has_map('<Up>', [[update_current_item('prev')]]), true)
@@ -257,7 +254,7 @@ end
 
 T['open()']['handles special query updaters'] = function()
   reload_module({ query_updaters = [["'\]] })
-  child.lua('MiniStarter.open()')
+  open()
 
   eq(has_map('"', [[add_to_query('"')]]), true)
   eq(has_map("'", [[add_to_query("'")]]), true)
@@ -265,42 +262,42 @@ T['open()']['handles special query updaters'] = function()
 end
 
 T['open()']['makes buffer autocommands'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   expect.match(child.cmd_capture('au MiniStarterBuffer'), '<buffer=%d')
 end
 
 T['open()']['respects `buf_id` argument'] = function()
   local cur_buf_id = child.api.nvim_get_current_buf()
-  child.lua(('MiniStarter.open(%s)'):format(cur_buf_id))
+  open(cur_buf_id)
   eq(child.api.nvim_get_current_buf(), cur_buf_id)
   eq(child.api.nvim_buf_get_name(0), 'ministarter://' .. cur_buf_id .. '/welcome')
 end
 
 T['open()']['issues an autocommand after finished opening'] = function()
   -- Finished opening
-  child.lua('_G.n = 0')
+  child.lua.n = 0
   child.cmd('au User MiniStarterOpened lua _G.n = _G.n + 1')
-  child.lua('MiniStarter.open()')
+  open()
 
   eq(child.lua_get('_G.n'), 1)
 
   -- Not finished opening
-  child.lua('_G.n = 0')
+  child.lua.n = 0
   child.lua('pcall(MiniStarter.open, "a")')
   eq(child.lua_get('_G.n'), 0)
 end
 
 T['open()']['creates unique buffer names'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   eq(child.api.nvim_buf_get_name(0), 'ministarter://' .. child.api.nvim_get_current_buf() .. '/welcome')
 
-  child.lua('MiniStarter.close()')
-  child.lua('MiniStarter.open()')
+  close()
+  open()
   eq(child.api.nvim_buf_get_name(0), 'ministarter://' .. child.api.nvim_get_current_buf() .. '/welcome')
 end
 
 T['open()']['works with `:edit`'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   child.cmd('edit')
   eq(child.cmd_capture('messages'), '')
   eq(#get_lines() > 1, true)
@@ -312,7 +309,7 @@ T['open()']['respects `vim.{g,b}.ministarter_disable`'] = new_set({
   test = function(var_type)
     child[var_type].ministarter_disable = true
 
-    child.lua('MiniStarter.open()')
+    open()
     validate_starter_not_shown()
   end,
 })
@@ -320,7 +317,7 @@ T['open()']['respects `vim.{g,b}.ministarter_disable`'] = new_set({
 T['open()']['respects `vim.b.ministarter_config`'] = function()
   -- Although this is defined inside current buffer, it should affect Starter buffer
   child.b.ministarter_config = { header = 'Hello', footer = 'World', content_hooks = {} }
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
@@ -336,7 +333,7 @@ end
 
 T['refresh()']['does `header` normalization for empty string'] = function()
   reload_module({ content_hooks = {}, header = '' })
-  child.lua('MiniStarter.open()')
+  open()
   -- Empty header should result into no header and no empty line after it
   expect.no_equality(get_lines()[1], '')
 end
@@ -351,7 +348,7 @@ end
 
 T['refresh()']['does `footer` normalization for empty string'] = function()
   reload_module({ content_hooks = {}, footer = '' })
-  child.lua('MiniStarter.open()')
+  open()
   -- Empty footer should result into no footer and no empty line before it
   local lines = get_lines()
   expect.no_equality(lines[#lines], '')
@@ -403,12 +400,12 @@ end
 T['refresh()']['prevents infinite recursion in `items` normalization'] = function()
   local item = mock_itemstring('a', 'A')
   reload_from_strconfig({ items = ('{ %s }'):format(item) })
-  child.lua('MiniStarter.open()')
+  open()
   local lines_1 = get_lines()
 
   child.lua('_G.f = function() return _G.f end')
   reload_from_strconfig({ items = ('{ _G.f, %s }'):format(item) })
-  child.lua('MiniStarter.open()')
+  open()
   local lines_2 = get_lines()
 
   eq(get_latest_message(), '(mini.starter) Too many nested functions in `config.items`.')
@@ -417,7 +414,7 @@ T['refresh()']['prevents infinite recursion in `items` normalization'] = functio
 end
 
 T['refresh()']['does normalization on every call'] = function()
-  child.lua('_G.n = 0')
+  child.lua.n = 0
 
   local strconfig_1 = {
     header = 'function() _G.n = _G.n + 1; return _G.n end',
@@ -431,71 +428,70 @@ T['refresh()']['does normalization on every call'] = function()
   }
 
   reload_from_strconfig(strconfig_1)
-  child.lua('MiniStarter.open()')
-  child.lua('MiniStarter.refresh()')
+  open()
+  refresh()
   local lines_1 = get_lines()
 
   reload_from_strconfig(strconfig_2)
-  child.lua('MiniStarter.open()')
+  open()
   local lines_2 = get_lines()
 
   eq(lines_1, lines_2)
 end
 
 T['refresh()']['uses current `MiniStarter.config`'] = function()
-  child.lua('MiniStarter.open()')
-  child.lua('MiniStarter.config.header = "New header"')
-  child.lua('MiniStarter.refresh()')
+  open()
+  child.lua['MiniStarter.config.header'] = 'New header'
+  refresh()
   local lines_1 = get_lines()
 
   reload_from_strconfig({ header = [['New header']] })
-  child.lua('MiniStarter.open()')
+  open()
   local lines_2 = get_lines()
 
   eq(lines_1, lines_2)
 end
 
-local reload_with_hooks = function()
+T['refresh()']['applies `content_hooks`'] = function()
   unload_module()
-  child.lua('_G.hooks_history = {}')
-  child.lua([[
-    require('mini.starter').setup({ content_hooks = {
-      function(x) table.insert(_G.hooks_history, 'a'); return x end,
-      function(x) table.insert(_G.hooks_history, 'b'); return x end,
-    } })]])
-end
+  --stylua: ignore
+  child.lua.config = {
+    content_hooks = {
+      function(x) log('hooks', 'a'); return x end,
+      function(x) log('hooks', 'b'); return x end,
+    },
+  }
+  child.lua('require("mini.starter").setup(_G.config)')
 
-T['refresh()']['applies `content_hooks` sequentially'] = function()
-  reload_with_hooks()
-  child.lua('MiniStarter.open()')
-  eq(child.lua_get('_G.hooks_history'), { 'a', 'b' })
-end
+  open()
+  child.validate_log('hooks', { 'a', 'b' })
 
-T['refresh()']['calls `content_hooks` on every call'] = function()
-  reload_with_hooks()
-  child.lua('MiniStarter.open()')
-  child.lua('MiniStarter.refresh()')
-  eq(child.lua_get('_G.hooks_history'), { 'a', 'b', 'a', 'b' })
+  refresh()
+  child.validate_log('hooks', { 'a', 'b' })
 end
 
 T['refresh()']['calls `content_hooks` with proper signature'] = function()
-  child.lua([[MiniStarter.config.content_hooks = {
-    function(...) local dots = {...}; _G.args = dots; return dots[1] end
-  }]])
-  child.lua('MiniStarter.open()')
-  local buf_id = child.api.nvim_get_current_buf()
+  child.lua('MiniStarter.config.content_hooks = { _G.with_args_log(function(content) return content end, "hooks") }')
+  open()
 
-  -- Hooks should be called with `(content, buf_id)` signature
-  child.lua('MiniStarter.refresh()')
-  local args = child.lua_get('_G.args')
+  -- Should call with `(content, buf_id)` signature, but `content` is as it was
+  -- before adding private fields to items
+  local remove_private_fields
+  remove_private_fields = function(x)
+    if type(x) == 'table' then
+      for k, v in pairs(x) do
+        x[k] = not (type(k) == 'string' and k:sub(1, 1) == '_') and remove_private_fields(v) or nil
+      end
+    end
+    return x
+  end
+  local content = remove_private_fields(child.lua_get('MiniStarter.get_content()'))
 
-  eq(#args, 2)
-  eq(child.lua_get('MiniStarter.get_content()'), args[1])
-  eq(buf_id, args[2])
+  child.validate_log('hooks', { { content, child.api.nvim_get_current_buf() } })
 end
 
 T['refresh()']['respects `vim.b.ministarter_config`'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 
   child.b.ministarter_config = {
@@ -504,12 +500,12 @@ T['refresh()']['respects `vim.b.ministarter_config`'] = function()
     content_hooks = {},
     items = { { name = 'aaa', action = 'echo "aaa"', section = 'AAA' } },
   }
-  child.lua('MiniStarter.refresh()')
+  refresh()
   child.expect_screenshot()
 end
 
 T['refresh()']['respects `vim.b.ministarter_config`'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 
   child.b.ministarter_config = {
@@ -518,17 +514,17 @@ T['refresh()']['respects `vim.b.ministarter_config`'] = function()
     content_hooks = {},
     items = { { name = 'aaa', action = 'echo "aaa"', section = 'AAA' } },
   }
-  child.lua('MiniStarter.refresh()')
+  refresh()
   child.expect_screenshot()
 end
 
 T['refresh()']['respects `config.silent`'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 
   -- Clear command line
   child.cmd([[echo '']])
-  child.lua('MiniStarter.config.silent = true')
+  child.lua['MiniStarter.config.silent'] = true
 
   type_keys('a')
   child.expect_screenshot()
@@ -537,11 +533,11 @@ end
 T['close()'] = new_set()
 
 T['close()']['works'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   local buf_id = child.api.nvim_get_current_buf()
   validate_starter_shown()
 
-  child.lua('MiniStarter.close()')
+  close()
   eq(child.api.nvim_buf_is_valid(buf_id), false)
   validate_starter_not_shown()
 end
@@ -555,13 +551,13 @@ T['eval_current_item()'] = new_set()
 
 T['eval_current_item()']['works'] = function()
   reload_module({ items = example_items })
-  child.lua('MiniStarter.open()')
+  open()
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
-  child.lua('_G.item_name = nil')
+  child.lua.item_name = nil
 
   type_keys('b')
   eq(get_active_items_names(), { 'baaa' })
-  child.lua('_G.item_name = nil')
+  child.lua.item_name = nil
 
   -- It should reset query along with evaluating item
   child.lua('MiniStarter.eval_current_item()')
@@ -581,7 +577,7 @@ T['Default content'] = new_set({
 })
 
 T['Default content']['works'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
@@ -589,9 +585,9 @@ T['Default content']['computes `header` depending on time of day'] = new_set({
   parametrize = { { '00' }, { '04' }, { '08' }, { '12' }, { '16' }, { '20' } },
 }, {
   test = function(hour)
-    local cmd = ([[vim.fn.strftime = function(x) return x == '%%H' and '%s' or '' end]]):format(hour)
-    child.lua(cmd)
-    child.lua('MiniStarter.open()')
+    child.lua.hour = tostring(hour)
+    child.lua['vim.fn.strftime'] = function(x) return x == '%H' and _G.hour or '' end
+    open()
     child.expect_screenshot()
   end,
 })
@@ -601,15 +597,15 @@ T['Default content']["'Sessions' section"] = new_set()
 T['Default content']["'Sessions' section"]['works'] = function()
   -- Should show local (first and with `(local)` note) and global sessions
   child.cmd('cd tests/dir-starter/sessions')
-  child.lua([[require('mini.sessions').setup({ directory = '.' })]])
+  child.lua('require("mini.sessions").setup({ directory = "." })')
 
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
 T['Default content']["'Sessions' section"]['present even if no sessions detected'] = function()
-  child.lua([[require('mini.sessions').setup({ file = '', directory = '' })]])
-  child.lua('MiniStarter.open()')
+  child.lua('require("mini.sessions").setup({ file = "", directory = "" })')
+  open()
   child.expect_screenshot()
 end
 
@@ -617,13 +613,13 @@ T['Default content']["'Recent files' section"] = new_set()
 
 T['Default content']["'Recent files' section"]['displays only readable files'] = function()
   child.v.oldfiles = { 'README.md', 'non-existent.lua' }
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
 T['Default content']["'Recent files' section"]['present even if no recent files'] = function()
   child.v.oldfiles = {}
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
@@ -632,7 +628,7 @@ T['get_content()'] = new_set({ hooks = { pre_case = function() child.set_size(10
 T['get_content()']['works'] = function()
   local item = mock_item('a', 'Section a')
   load_module({ content_hooks = {}, header = 'Hello', footer = 'World', items = { item } })
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 
   -- Every element of array should contain content for a particular line
@@ -653,7 +649,7 @@ T['content_coords()'] = new_set({
     pre_case = function()
       local item = mock_item('a', 'Section A')
       reload_module({ content_hooks = {}, header = 'Hello', footer = 'World', items = { item } })
-      child.lua('MiniStarter.open()')
+      open()
     end,
   },
 })
@@ -680,7 +676,7 @@ end
 
 T['content_to_lines()'] = new_set({
   hooks = {
-    pre_case = function() child.lua('MiniStarter.open()') end,
+    pre_case = function() open() end,
   },
 })
 
@@ -692,7 +688,7 @@ T['content_to_items()'] = new_set()
 
 T['content_to_items()']['works'] = function()
   reload_module({ content_hooks = {}, items = example_items })
-  child.lua('MiniStarter.open()')
+  open()
 
   local output = child.lua_get('MiniStarter.content_to_items(MiniStarter.get_content())')
 
@@ -730,13 +726,13 @@ T['gen_hook']['adding_bullet()'] = new_set()
 
 T['gen_hook']['adding_bullet()']['works'] = function()
   reload_from_strconfig({ content_hooks = '{ require("mini.starter").gen_hook.adding_bullet() }' })
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
 T['gen_hook']['adding_bullet()']['respects `bullet` argument'] = function()
   reload_from_strconfig({ content_hooks = '{ require("mini.starter").gen_hook.adding_bullet("> ") }' })
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
@@ -751,11 +747,11 @@ T['gen_hook']['adding_bullet() respects `place_cursor` argument'] = function()
   end
 
   reload(false)
-  child.lua('MiniStarter.open()')
+  open()
   eq(get_cursor(), { 2, 3 })
 
   reload(true)
-  child.lua('MiniStarter.open()')
+  open()
   eq(get_cursor(), { 2, 0 })
 end
 
@@ -763,7 +759,7 @@ T['gen_hook']['aligning()'] = new_set()
 
 T['gen_hook']['aligning()']['works'] = function()
   reload_from_strconfig({ content_hooks = '{ require("mini.starter").gen_hook.aligning() }' })
-  child.lua('MiniStarter.open()')
+  open()
   -- By default shouldn't do any aligning
   child.expect_screenshot()
 end
@@ -791,7 +787,7 @@ T['gen_hook']['aligning()']['respects arguments'] = new_set({
       footer = [['']],
       items = ('{ %s, %s }'):format(mock_itemstring('aaa', 'AAA'), mock_itemstring('bbb', 'AAA')),
     })
-    child.lua('MiniStarter.open()')
+    open()
     child.expect_screenshot()
   end,
 })
@@ -808,7 +804,7 @@ T['gen_hook']['aligning()']['handles small windows'] = function()
     items = ('{ %s, %s }'):format(mock_itemstring('aaa', 'AAA'), mock_itemstring('bbb', 'AAA')),
   })
 
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
@@ -822,13 +818,13 @@ T['gen_hook']['aligning()']['has output respecting `buf_id` argument'] = functio
   })
 
   child.cmd('vsplit | split | wincmd l')
-  child.lua('MiniStarter.open()')
+  open()
   local starter_buf_id = child.api.nvim_get_current_buf()
   child.expect_screenshot()
 
   child.cmd('wincmd h')
   child.api.nvim_win_set_width(0, 5)
-  child.lua('MiniStarter.refresh(...)', { starter_buf_id })
+  refresh(starter_buf_id)
   child.expect_screenshot()
 end
 
@@ -853,7 +849,7 @@ T['gen_hook']['indexing()'] = new_set({ hooks = {
 
 T['gen_hook']['indexing()']['works'] = function()
   reload_indexing('')
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 end
 
@@ -862,7 +858,7 @@ T['gen_hook']['indexing()']['respects arguments'] = new_set({
 }, {
   test = function(args)
     reload_indexing(args)
-    child.lua('MiniStarter.open()')
+    open()
     child.expect_screenshot()
   end,
 })
@@ -871,7 +867,7 @@ T['gen_hook']['padding()'] = new_set()
 
 T['gen_hook']['padding()']['works'] = function()
   reload_from_strconfig({ content_hooks = '{ require("mini.starter").gen_hook.padding() }' })
-  child.lua('MiniStarter.open()')
+  open()
   -- By default shouldn't do any aligning
   child.expect_screenshot()
 end
@@ -882,7 +878,7 @@ T['gen_hook']['padding()']['respects arguments'] = new_set({
   test = function(args)
     local command = string.format('{ require("mini.starter").gen_hook.padding(%s) }', args)
     reload_from_strconfig({ content_hooks = command })
-    child.lua('MiniStarter.open()')
+    open()
     child.expect_screenshot()
   end,
 })
@@ -891,16 +887,18 @@ T['sections'] = new_set()
 
 T['sections']['works'] = function()
   child.set_size(30, 60)
-  child.lua([[MiniStarter.config.items = {
-    MiniStarter.sections.builtin_actions,
-    MiniStarter.sections.recent_files,
-    MiniStarter.sections.sessions,
-    MiniStarter.sections.pick,
-    MiniStarter.sections.telescope,
-  }]])
-  child.lua([[MiniStarter.config.header = '']])
-  child.lua([[MiniStarter.config.footer = '']])
-  child.lua('MiniStarter.open()')
+  child.lua([[
+    MiniStarter.config.items = {
+      MiniStarter.sections.builtin_actions,
+      MiniStarter.sections.recent_files,
+      MiniStarter.sections.sessions,
+      MiniStarter.sections.pick,
+      MiniStarter.sections.telescope,
+    }
+  ]])
+  child.lua['MiniStarter.config.header'] = ''
+  child.lua['MiniStarter.config.footer'] = ''
+  open()
   child.expect_screenshot()
 end
 
@@ -937,14 +935,14 @@ T['sections']['recent_files()']['correctly identifies files from current directo
 
   -- Set up to show files only in current directory
   child.lua('MiniStarter.config.items = { MiniStarter.sections.recent_files(5, true, true) }')
-  child.lua('MiniStarter.open()')
+  open()
   -- "Recent files" section should be empty
   child.expect_screenshot()
 end
 
 T['sections']['recent_files()']['opens path in relative form'] = function()
   mock_oldfiles({ 'tests/dir-starter/dir/file1' })
-  child.lua('MiniStarter.open()')
+  open()
   local n_bufs = #child.api.nvim_list_bufs()
   type_keys('<CR>')
   expect.match(child.cmd_capture('buffers'):gsub('\\', '/'), '[^/]tests/dir%-starter/dir/file1')
@@ -962,7 +960,7 @@ T['sections']['recent_files()']['respects files in subdirectories'] = function()
 
   -- Set up to show files only in current directory
   child.lua('MiniStarter.config.items = { MiniStarter.sections.recent_files(5, true, true) }')
-  child.lua('MiniStarter.open()')
+  open()
   -- "Recent files" section should show both files
   child.expect_screenshot()
 end
@@ -976,10 +974,12 @@ end
 
 T['sections']['recent_files()']['respects `show_path`'] = function()
   mock_oldfiles({ 'tests/dir-starter/dir/file1' })
-  child.lua([[MiniStarter.config.items = {
-    MiniStarter.sections.recent_files(5, false, function() return '__hello__' end ),
-  }]])
-  child.lua('MiniStarter.open()')
+  child.lua([[
+    MiniStarter.config.items = {
+      MiniStarter.sections.recent_files(5, false, function() return '__hello__' end ),
+    }
+  ]])
+  open()
   child.expect_screenshot()
 
   -- Should validate it
@@ -993,30 +993,32 @@ end
 T['set_query()'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('MiniStarter.config.items = ' .. example_itemstring)
-      child.lua('MiniStarter.open()')
+      child.lua['MiniStarter.config.items'] = example_items
+      open()
     end,
   },
 })
 
+local set_query = forward_lua('MiniStarter.set_query')
+
 T['set_query()']['works'] = function()
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
 
-  child.lua([[MiniStarter.set_query('aaa')]])
+  set_query('aaa')
   eq(get_active_items_names(), { 'aaab' })
 
-  child.lua([[MiniStarter.set_query('a')]])
+  set_query('a')
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa' })
 
-  child.lua([[MiniStarter.set_query('aa')]])
+  set_query('aa')
   eq(get_active_items_names(), { 'aaab', 'aaba' })
 end
 
 T['set_query()']['uses `buf_id` argument'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   local buf_id = child.api.nvim_get_current_buf()
-
-  child.lua('MiniStarter.set_query(...)', { 'aaa', buf_id })
+  child.cmd('split other')
+  set_query('aaa', buf_id)
   eq(get_active_items_names(buf_id), { 'aaab' })
 end
 
@@ -1028,30 +1030,32 @@ T['set_query()']['does not allow query resulting in no active items'] = function
   -- Make all showed messages full width
   child.o.cmdheight = 2
 
-  child.lua([[MiniStarter.set_query('a')]])
+  set_query('a')
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa' })
 
-  child.lua([[MiniStarter.set_query('c')]])
+  set_query('c')
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa' })
   expect.match(get_latest_message(), '%(mini%.starter%) Query "c" results into no active items%. Current query: a')
 end
 
 T['set_query()']['resets query with empty string'] = function()
-  child.lua([[MiniStarter.set_query('a')]])
+  set_query('a')
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa' })
 
-  child.lua([[MiniStarter.set_query('')]])
+  set_query('')
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
 end
 
 T['add_to_query()'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('MiniStarter.config.items = ' .. vim.inspect(example_items))
-      child.lua('MiniStarter.open()')
+      child.lua['MiniStarter.config.items'] = example_items
+      open()
     end,
   },
 })
+
+local add_to_query = forward_lua('MiniStarter.add_to_query')
 
 T['add_to_query()']['works'] = function()
   -- Make all showed messages full width
@@ -1059,49 +1063,49 @@ T['add_to_query()']['works'] = function()
 
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
 
-  child.lua([[MiniStarter.add_to_query('a')]])
+  add_to_query('a')
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa' })
 
-  child.lua([[MiniStarter.add_to_query('a')]])
+  add_to_query('a')
   eq(get_active_items_names(), { 'aaab', 'aaba' })
 
-  child.lua([[MiniStarter.add_to_query('a')]])
+  add_to_query('a')
   eq(get_active_items_names(), { 'aaab' })
 
-  child.lua([[MiniStarter.add_to_query('b')]])
+  add_to_query('b')
   eq(get_active_items_names(), { 'aaab' })
 
   -- Allows empty string with no effect
-  child.lua([[MiniStarter.add_to_query('')]])
+  add_to_query('')
   eq(get_active_items_names(), { 'aaab' })
 
   -- Doesn't allow adding to query resulting into no active items
-  child.lua([[MiniStarter.add_to_query('c')]])
+  add_to_query('c')
   eq(get_active_items_names(), { 'aaab' })
   expect.match(get_latest_message(), 'Query "aaabc".*no active items.*Current query: aaab')
 end
 
 T['add_to_query()']['uses `buf_id` argument'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   local buf_id = child.api.nvim_get_current_buf()
-
-  child.lua('MiniStarter.add_to_query(...)', { 'a', buf_id })
+  child.cmd('split enew')
+  add_to_query('a', buf_id)
   eq(get_active_items_names(buf_id), { 'aaab', 'aaba', 'abaa' })
 end
 
 T['add_to_query()']['removes from query with no argument'] = function()
-  child.lua([[MiniStarter.add_to_query('a')]])
-  child.lua([[MiniStarter.add_to_query('a')]])
+  add_to_query('a')
+  add_to_query('a')
   eq(get_active_items_names(), { 'aaab', 'aaba' })
 
-  child.lua('MiniStarter.add_to_query()')
+  add_to_query()
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa' })
 
-  child.lua('MiniStarter.add_to_query()')
+  add_to_query()
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
 
   -- Works even when current query is already empty
-  child.lua('MiniStarter.add_to_query()')
+  add_to_query()
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
 end
 
@@ -1153,7 +1157,7 @@ T['Querying']['works'] = function()
   child.o.cmdheight = 2
 
   reload_module({ items = example_items })
-  child.lua('MiniStarter.open()')
+  open()
   eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
 
   type_keys('a')
@@ -1170,7 +1174,7 @@ end
 
 T['Querying']['respects `config.query_updaters`'] = function()
   local validate = function()
-    child.lua('MiniStarter.open()')
+    open()
     eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
 
     type_keys('a')
@@ -1185,7 +1189,7 @@ T['Querying']['respects `config.query_updaters`'] = function()
   validate()
 
   -- Should also use buffer local config
-  child.lua('MiniStarter.close()')
+  close()
   reload_module()
   child.b.ministarter_config = { items = example_items, query_updaters = 'a' }
   validate()
@@ -1193,9 +1197,9 @@ end
 
 T['Querying']['respects `config.evaluate_single`'] = function()
   local validate = function()
-    child.lua('MiniStarter.open()')
+    open()
     eq(get_active_items_names(), { 'aaab', 'aaba', 'abaa', 'baaa' })
-    child.lua('_G.item_name = nil')
+    child.lua.item_name = nil
 
     type_keys('b')
     -- It should reset query along with evaluating item
@@ -1207,7 +1211,7 @@ T['Querying']['respects `config.evaluate_single`'] = function()
   validate()
 
   -- Should also use buffer local config
-  child.lua('MiniStarter.close()')
+  close()
   reload_module()
   child.b.ministarter_config = { evaluate_single = true, items = example_items }
   validate()
@@ -1218,7 +1222,7 @@ T['Querying']['works with `cmdheight=0`'] = function()
   child.o.cmdheight = 0
   reload_module({ items = example_items })
 
-  child.lua('MiniStarter.open()')
+  open()
 
   -- It should work without giving hit-enter-prompt
   type_keys('a')
@@ -1237,13 +1241,13 @@ T['Keybindings'] = new_set({
   hooks = {
     pre_case = function()
       reload_module({ items = example_items, content_hooks = {}, header = '', footer = '' })
-      child.lua('MiniStarter.open()')
+      open()
     end,
   },
 })
 
 T['Keybindings']['have working <BS>'] = function()
-  child.lua([[MiniStarter.set_query('aa')]])
+  set_query('aa')
   eq(get_active_items_names(), { 'aaab', 'aaba' })
 
   type_keys('<BS>')
@@ -1251,7 +1255,7 @@ T['Keybindings']['have working <BS>'] = function()
 end
 
 T['Keybindings']['have working <Esc>'] = function()
-  child.lua([[MiniStarter.set_query('aa')]])
+  set_query('aa')
   eq(get_active_items_names(), { 'aaab', 'aaba' })
 
   type_keys('<Esc>')
@@ -1276,7 +1280,7 @@ T['Keybindings']['arrows'] = new_set({
     eq(get_cursor(), { 2, 0 })
 
     -- Movement ignores not active items
-    child.lua([[MiniStarter.set_query('aa')]])
+    set_query('aa')
     eq(get_cursor(), { 2, 0 })
 
     type_keys(keys.down)
@@ -1288,7 +1292,7 @@ T['Keybindings']['arrows'] = new_set({
     eq(get_cursor(), { 2, 0 })
 
     -- Works with single active item
-    child.lua([[MiniStarter.set_query('aaab')]])
+    set_query('aaab')
     eq(get_cursor(), { 2, 0 })
 
     type_keys(keys.down)
@@ -1300,9 +1304,9 @@ T['Keybindings']['arrows'] = new_set({
 })
 
 T['Keybindings']['have working <CR>'] = function()
-  child.lua([[MiniStarter.set_query('aaab')]])
+  set_query('aaab')
   eq(get_active_items_names(), { 'aaab' })
-  child.lua('_G.item_name = nil')
+  child.lua.item_name = nil
 
   type_keys('<CR>')
   eq(child.lua_get('_G.item_name'), 'aaab')
@@ -1324,7 +1328,7 @@ T['Highlighting'] = new_set({
 })
 
 T['Highlighting']['works for querying'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 
   type_keys('a')
@@ -1336,7 +1340,7 @@ end
 
 T['Highlighting']['works for current item'] = function()
   child.cmd('hi MiniStarterCurrent ctermbg=1')
-  child.lua('MiniStarter.open()')
+  open()
   child.expect_screenshot()
 
   type_keys('<Down>')
@@ -1344,13 +1348,11 @@ T['Highlighting']['works for current item'] = function()
 end
 
 T['Highlighting']['uses `MiniStarterItemBullet`'] = function()
-  reload_from_strconfig({
-    items = example_itemstring,
-    content_hooks = '{ require("mini.starter").gen_hook.adding_bullet() }',
-    header = [['']],
-    footer = [['']],
-  })
-  child.lua('MiniStarter.open()')
+  child.lua('MiniStarter.config.content_hooks = { MiniStarter.gen_hook.adding_bullet() }')
+  child.lua['MiniStarter.config.header'] = ''
+  child.lua['MiniStarter.config.footer'] = ''
+
+  open()
   child.expect_screenshot()
 
   -- Should now show bullets same as prefix
@@ -1366,7 +1368,7 @@ T['Cursor positioning'] = new_set({
 })
 
 T['Cursor positioning']['reacts to keys'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   eq(get_lines(), { 'A', 'aaab', 'aaba', '', 'B', 'abaa', 'baaa' })
   eq(get_cursor(), { 2, 0 })
 
@@ -1384,14 +1386,14 @@ T['Cursor positioning']['reacts to keys'] = function()
 end
 
 T['Cursor positioning']['updates when current item becomes inactive'] = function()
-  child.lua('MiniStarter.open()')
+  open()
   eq(get_cursor(), { 2, 0 })
 
-  child.lua([[MiniStarter.set_query('baaa')]])
+  set_query('baaa')
   eq(get_cursor(), { 7, 0 })
 
   -- It should stay the same even if previous item again becomes active
-  child.lua([[MiniStarter.set_query('')]])
+  set_query('')
   eq(get_cursor(), { 7, 0 })
 end
 
@@ -1399,14 +1401,10 @@ T['Cursor positioning']['works with bullets'] = new_set({
   parametrize = { { true, { 2, 0 }, { 3, 0 } }, { false, { 2, 4 }, { 3, 4 } } },
 }, {
   test = function(place_cursor, cursor_start, cursor_finish)
-    reload_from_strconfig({
-      items = example_itemstring,
-      content_hooks = ('{ require("mini.starter").gen_hook.adding_bullet(nil, %s) }'):format(place_cursor),
-      header = [['']],
-      footer = [['']],
-    })
+    child.lua.place_cursor = place_cursor
+    child.lua('MiniStarter.config.content_hooks = { MiniStarter.gen_hook.adding_bullet(nil, _G.place_cursor) }')
 
-    child.lua('MiniStarter.open()')
+    open()
     eq(get_lines(), { 'A', '░ aaab', '░ aaba', '', 'B', '░ abaa', '░ baaa' })
     eq(get_cursor(), cursor_start)
 
@@ -1418,12 +1416,12 @@ T['Cursor positioning']['works with bullets'] = new_set({
 T['Resize'] = new_set()
 
 T['Resize']['updates Starter buffer'] = function()
-  child.lua('MiniStarter.config.items = ' .. example_itemstring)
-  child.lua('MiniStarter.config.header = "Header"')
-  child.lua('MiniStarter.config.footer = "Footer"')
+  child.lua['MiniStarter.config.items'] = example_items
+  child.lua['MiniStarter.config.header'] = 'Header'
+  child.lua['MiniStarter.config.footer'] = 'Footer'
 
   child.set_size(12, 20)
-  child.lua('MiniStarter.open()')
+  open()
 
   child.set_size(20, 40)
   child.expect_screenshot()
@@ -1432,12 +1430,12 @@ end
 T['Multiple buffers'] = new_set()
 
 T['Multiple buffers']['are allowed'] = function()
-  child.lua('MiniStarter.config.items = ' .. example_itemstring)
+  child.lua['MiniStarter.config.items'] = example_items
   child.cmd('autocmd TabNewEntered * lua MiniStarter.open(vim.api.nvim_get_current_buf())')
 
-  child.lua('MiniStarter.open()')
+  open()
   local buf_id_1 = child.api.nvim_get_current_buf()
-  child.lua([[MiniStarter.set_query('aa')]])
+  set_query('aa')
   eq(get_active_items_names(buf_id_1), { 'aaab', 'aaba' })
 
   -- It should open new Starter buffer while keeping previous one

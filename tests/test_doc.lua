@@ -176,24 +176,12 @@ T['generate()']['respects arguments'] = function()
 
   -- Add project root to runtimepath to be able to `require('mini.doc')`
   child.cmd('set rtp+=../..')
-  child.lua([[
-      require('mini.doc').setup({
-        hooks = {
-          section_post = function(s)
-            s:insert('This line should be added in `section_post` hook.')
-          end,
-        },
-      })
-    ]])
+  child.lua.f = function(s) s:insert('This line should be added in `section_post` hook.') end
+  child.lua('require("mini.doc").setup({ hooks = { section_post = _G.f } })')
 
   cd('arguments')
-  child.lua([[
-      MiniDoc.generate({ 'file.lua' }, 'output.txt', {
-        annotation_extractor = function(l)
-          return string.find(l, '^%-%-(%S*) ?')
-        end,
-      })
-    ]])
+  child.lua.g = function(l) return string.find(l, '^%-%-(%S*) ?') end
+  child.lua('MiniDoc.generate({ "file.lua" }, "output.txt", { annotation_extractor = _G.g })')
 
   expect_equal_file_contents('output.txt', 'output_reference.txt')
 
@@ -221,14 +209,14 @@ T['generate()']['uses custom script'] = function()
   -- Add project root to runtimepath to be able to `require('mini.doc')`
   child.cmd('set rtp+=../..')
   cd('custom-script')
-  child.lua([[MiniDoc.config.script_path = 'gendoc/gendoc-script.lua']])
+  child.lua['MiniDoc.config.script_path'] = 'gendoc/gendoc-script.lua'
 
   -- This should execute 'gendoc/gendoc-script.lua' and return what it returns
   expect.no_error(function() child.lua('_G.validate_doc_structure(MiniDoc.generate())') end)
   expect_equal_file_contents('output.txt', 'output_reference.txt')
 
   -- Script is executed only if all arguments are `nil` (default).
-  child.lua([[MiniDoc.generate({ 'init.lua' })]])
+  child.lua('MiniDoc.generate({ "init.lua" })')
   expect_equal_file_contents('doc/custom-script.txt', 'output_reference.txt')
   eq(child.lua_get('type(MiniDoc.config.aaa)'), 'nil')
 

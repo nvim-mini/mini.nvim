@@ -17,6 +17,7 @@ local validate_log = function(...) return child.validate_log(...) end
 local clear_log = function(...) return child.clear_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
+local forward_lua_notify = function(fun_str) return helpers.forward_lua_notify(child, fun_str) end
 local validate_edit = function(...) return child.validate_edit(...) end
 local validate_edit1d = function(...) return child.validate_edit1d(...) end
 
@@ -34,11 +35,6 @@ local make_testpath = function(...) return join_path(test_dir, ...) end
 local real_file = function(basename) return join_path(real_files_dir, basename) end
 
 -- Common test wrappers
-local forward_lua_notify = function(fun_str)
-  local lua_cmd = fun_str .. '(...)'
-  return function(...) return child.lua_notify(lua_cmd, { ... }) end
-end
-
 local stop_picker = forward_lua('MiniPick.stop')
 local get_picker_items = forward_lua('MiniPick.get_picker_items')
 local get_picker_matches = forward_lua('MiniPick.get_picker_matches')
@@ -51,6 +47,11 @@ local validate_buf_name = function(buf_id, ref_name)
   ref_name = ref_name ~= '' and full_path(ref_name) or ''
   ref_name = ref_name:gsub('\\', '/'):gsub('/+$', '')
   eq(name, ref_name)
+end
+
+local validate_picker_validates_args = function(picker_name, local_opts, err_pattern)
+  child.lua.picker_name, child.lua.local_opts = picker_name, local_opts
+  expect.error(function() child.lua('MiniExtra.pickers[_G.picker_name](_G.local_opts)') end, err_pattern)
 end
 
 local validate_selection = function(selection_from, selection_to, visual_mode)
@@ -94,56 +95,37 @@ end
 
 -- Common mocks
 local mock_fn_executable = function(available_executables)
-  local lua_cmd = string.format(
-    'vim.fn.executable = function(x) return vim.tbl_contains(%s, x) and 1 or 0 end',
-    vim.inspect(available_executables)
-  )
-  child.lua(lua_cmd)
+  child.lua.available_executables = available_executables
+  child.lua['vim.fn.executable'] = function(x) return vim.tbl_contains(_G.available_executables, x) and 1 or 0 end
 end
 
 local mock_git_repo = function(repo_dir)
   mock_fn_executable({ 'git' })
 
-  local lua_cmd = string.format(
-    [[
-      _G.systemlist_orig = _G.systemlist_orig or vim.fn.systemlist
-      vim.fn.systemlist = function(...)
-        _G.systemlist_args = {...}
-        return %s
-      end]],
-    vim.inspect({ repo_dir })
-  )
-  child.lua(lua_cmd)
+  child.lua('_G.systemlist_orig = _G.systemlist_orig or vim.fn.systemlist')
+  child.lua.repo_dir = repo_dir
+  child.lua('vim.fn.systemlist = _G.with_args_log(function() return { _G.repo_dir } end, "systemlist")')
 end
 
 local mock_no_git_repo = function()
   mock_fn_executable({ 'git' })
-  child.lua([[
-    _G.systemlist_orig = _G.systemlist_orig or vim.fn.systemlist
-    -- Mock shell error after running check for Git repo
-    vim.fn.systemlist = function() return _G.systemlist_orig('non-existing-cli-command') end
-  ]])
+  child.lua('_G.systemlist_orig = _G.systemlist_orig or vim.fn.systemlist')
+  -- Mock shell error after running check for Git repo
+  child.lua['vim.fn.systemlist'] = function() return _G.systemlist_orig('non-existing-cli-command') end
 end
 
 local validate_git_repo_check = function(target_dir)
-  eq(child.lua_get('_G.systemlist_args'), { { 'git', '-C', target_dir, 'rev-parse', '--show-toplevel' } })
+  validate_log('systemlist', { { { 'git', '-C', target_dir, 'rev-parse', '--show-toplevel' } } })
 end
-
-local clear_git_repo_check = function() child.lua('_G.systemlist_args = nil') end
 
 local mock_spawn = function()
-  local mock_file = join_path(test_dir, 'mocks', 'spawn.lua')
-  local lua_cmd = string.format('dofile(%s)', vim.inspect(mock_file))
-  child.lua(lua_cmd)
+  child.lua.mock_file = join_path(test_dir, 'mocks', 'spawn.lua')
+  child.lua('dofile(_G.mock_file)')
 end
 
-local mock_stdout_feed = function(feed) child.lua('_G.stdout_data_feed = ' .. vim.inspect(feed)) end
-
-local mock_stderr_feed = function(feed) child.lua('_G.stderr_data_feed = ' .. vim.inspect(feed)) end
-
 local mock_cli_return = function(lines)
-  mock_stdout_feed({ table.concat(lines, '\n') })
-  mock_stderr_feed({})
+  child.lua.stdout_data_feed = { table.concat(lines, '\n') }
+  child.lua.stderr_data_feed = {}
 end
 
 -- Mock consistent paths for more robust screenshot testing
@@ -165,6 +147,17 @@ local unmock_slash_path_sep = function()
   child.lua([[
     package.config = _G.package_config_orig
     vim.fn.fnamemodify, vim.fn.getcwd = _G.fnamemodify_orig, _G.getcwd_orig
+  ]])
+end
+
+local mock_module_not_found = function(module_name)
+  child.lua.module_name = module_name
+  child.lua([[
+    local require_orig = require
+    require = function(modname)
+      if modname == _G.module_name then error("module not found") end
+      return require_orig(modname)
+    end
   ]])
 end
 
@@ -190,7 +183,7 @@ local T = new_set({
 T['setup()'] = new_set()
 
 T['setup()']['creates side effects'] = function()
-  child.lua([[require('mini.extra').setup()]])
+  child.lua('require("mini.extra").setup()')
 
   -- Global variable
   eq(child.lua_get('type(_G.MiniExtra)'), 'table')
@@ -202,10 +195,10 @@ T['setup()']['pickers are added to `MiniPick.registry`'] = new_set(
     test = function(init_order)
       if init_order == 'extra_first' then
         load_module()
-        child.lua([[require('mini.pick').setup()]])
+        child.lua('require("mini.pick").setup()')
       end
       if init_order == 'pick_first' then
-        child.lua([[require('mini.pick').setup()]])
+        child.lua('require("mini.pick").setup()')
         load_module()
       end
 
@@ -219,10 +212,8 @@ T['setup()']['pickers are added to `MiniPick.registry`'] = new_set(
 )
 
 T['setup()']['does not override user picker in `MiniPick.registry`'] = function()
-  child.lua([[
-    require('mini.pick').setup()
-    MiniPick.registry.buf_lines = function() _G.hello = 'world' end
-  ]])
+  child.lua('require("mini.pick").setup()')
+  child.lua['MiniPick.registry.buf_lines'] = function() _G.hello = 'world' end
   load_module()
   child.lua_notify('MiniPick.registry.buf_lines()')
   eq(child.lua_get('_G.hello'), 'world')
@@ -233,7 +224,7 @@ T['gen_ai_spec'] = new_set({ hooks = { pre_case = load_module } })
 T['gen_ai_spec']['buffer()'] = new_set()
 
 T['gen_ai_spec']['buffer()']['works as `a` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { B = MiniExtra.gen_ai_spec.buffer() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { B = MiniExtra.gen_ai_spec.buffer() } })')
 
   validate_edit({ 'aa', 'bb' }, { 1, 0 }, { 'caB', 'xx', '<Esc>' }, { 'xx' }, { 1, 1 })
   validate_edit({ 'aa', 'bb' }, { 2, 0 }, { 'caB', 'xx', '<Esc>' }, { 'xx' }, { 1, 1 })
@@ -264,7 +255,7 @@ T['gen_ai_spec']['buffer()']['works as `a` textobject'] = function()
 end
 
 T['gen_ai_spec']['buffer()']['works as `i` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { B = MiniExtra.gen_ai_spec.buffer() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { B = MiniExtra.gen_ai_spec.buffer() } })')
 
   validate_edit({ 'aa', 'bb' }, { 1, 0 }, { 'ciB', 'xx', '<Esc>' }, { 'xx' }, { 1, 1 })
   validate_edit({ 'aa', 'bb' }, { 2, 0 }, { 'ciB', 'xx', '<Esc>' }, { 'xx' }, { 1, 1 })
@@ -297,14 +288,14 @@ end
 T['gen_ai_spec']['diagnostic()'] = new_set({
   hooks = {
     pre_case = function()
-      local mock_path = make_testpath('mocks', 'diagnostic.lua')
-      child.lua(string.format('dofile(%s)', vim.inspect(mock_path)))
+      child.lua.mock_path = make_testpath('mocks', 'diagnostic.lua')
+      child.lua('dofile(_G.mock_path)')
     end,
   },
 })
 
 T['gen_ai_spec']['diagnostic()']['works'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { D = MiniExtra.gen_ai_spec.diagnostic() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { D = MiniExtra.gen_ai_spec.diagnostic() } })')
   local buf_cur, buf_other = child.api.nvim_get_current_buf(), child.lua_get('_G.buf_id_1')
 
   local validate = function(ai_type)
@@ -369,7 +360,7 @@ T['gen_ai_spec']['indent()'] = new_set()
 local ai_indent = function(...) return child.lua_get('MiniExtra.gen_ai_spec.indent()(...)', { ... }) end
 
 T['gen_ai_spec']['indent()']['works as `a` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { I = MiniExtra.gen_ai_spec.indent() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { I = MiniExtra.gen_ai_spec.indent() } })')
 
   set_lines({ 'aa', ' bb', '  cc', ' bb', 'aa', ' bb', 'aa', ' bb', 'aa' })
 
@@ -394,7 +385,7 @@ T['gen_ai_spec']['indent()']['works as `a` textobject'] = function()
 end
 
 T['gen_ai_spec']['indent()']['works as `i` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { I = MiniExtra.gen_ai_spec.indent() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { I = MiniExtra.gen_ai_spec.indent() } })')
 
   set_lines({ 'aa', ' bb', '  cc', ' bb', 'aa', ' bb', 'aa', ' bb', 'aa' })
 
@@ -419,7 +410,7 @@ T['gen_ai_spec']['indent()']['works as `i` textobject'] = function()
 end
 
 T['gen_ai_spec']['indent()']['works when started on blank line'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { I = MiniExtra.gen_ai_spec.indent() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { I = MiniExtra.gen_ai_spec.indent() } })')
   set_lines({ 'aa', '', '   ', ' bb', 'aa' })
   local validate = function(line, col)
     child.ensure_normal_mode()
@@ -496,7 +487,7 @@ end
 T['gen_ai_spec']['line()'] = new_set()
 
 T['gen_ai_spec']['line()']['works as `a` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { L = MiniExtra.gen_ai_spec.line() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { L = MiniExtra.gen_ai_spec.line() } })')
 
   validate_edit1d('aa', 0, { 'caL', 'xx', '<Esc>' }, 'xx', 1)
   validate_edit1d('  aa', 0, { 'caL', 'xx', '<Esc>' }, 'xx', 1)
@@ -518,7 +509,7 @@ T['gen_ai_spec']['line()']['works as `a` textobject'] = function()
 end
 
 T['gen_ai_spec']['line()']['works as `i` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { L = MiniExtra.gen_ai_spec.line() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { L = MiniExtra.gen_ai_spec.line() } })')
 
   validate_edit1d('aa', 0, { 'ciL', 'xx', '<Esc>' }, 'xx', 1)
   validate_edit1d('  aa', 0, { 'ciL', 'xx', '<Esc>' }, '  xx', 3)
@@ -543,7 +534,7 @@ end
 T['gen_ai_spec']['number()'] = new_set()
 
 T['gen_ai_spec']['number()']['works as `a` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })')
 
   set_lines({ '111', '-222', '3.33', '-4.44' })
 
@@ -569,7 +560,7 @@ end
 
 --stylua: ignore
 T['gen_ai_spec']['number()']['works as `a` in all necessary cases'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })')
 
   local validate = function(number_string)
     local ref_output = number_string:gsub('.', 'x')
@@ -597,7 +588,7 @@ T['gen_ai_spec']['number()']['works as `a` in all necessary cases'] = function()
 end
 
 T['gen_ai_spec']['number()']['works as `i` textobject'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })')
 
   set_lines({ '11.2-33 44' })
 
@@ -622,7 +613,7 @@ T['gen_ai_spec']['number()']['works as `i` textobject'] = function()
 end
 
 T['gen_ai_spec']['number()']['works as `i` in all necessary cases'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })')
 
   local validate = function(line_before, line_after, col_after)
     validate_edit1d(line_before, 0, { 'viN', 'rx' }, line_after, col_after)
@@ -650,7 +641,7 @@ T['gen_ai_spec']['number()']['works as `i` in all necessary cases'] = function()
 end
 
 T['gen_ai_spec']['number()']['works with cursor on any part of match'] = function()
-  child.lua([[require('mini.ai').setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })]])
+  child.lua('require("mini.ai").setup({ custom_textobjects = { N = MiniExtra.gen_ai_spec.number() } })')
 
   -- `a` textobject
   set_lines({ '-123.456 789' })
@@ -703,7 +694,7 @@ T['pickers'] = new_set({
   hooks = {
     pre_case = function()
       load_module()
-      child.lua([[require('mini.pick').setup()]])
+      child.lua('require("mini.pick").setup()')
 
       -- Make some UI elements differentiable in screenshots
       child.cmd('hi MiniPickBorder guifg=Red ctermfg=1')
@@ -717,15 +708,12 @@ T['pickers'] = new_set({
 local validate_active_picker = function() eq(child.lua_get('require("mini.pick").get_picker_state() ~= nil'), true) end
 
 local validate_global_source_options = function(picker_start, check_preview, check_choose)
-  child.lua([[
-    MiniPick.config.source.preview = function(buf_id, item)
-      vim.api.nvim_buf_set_lines(buf_id, 0, -1, false, { "My preview" })
-      _G.custom_preview = true
-    end
-    MiniPick.config.source.choose = function(item)
-      _G.custom_choose = true
-    end
-  ]])
+  child.lua['MiniPick.config.source.preview'] = function(buf_id, item)
+    vim.api.nvim_buf_set_lines(buf_id, 0, -1, false, { 'My preview' })
+    _G.custom_preview = true
+  end
+  child.lua['MiniPick.config.source.choose'] = function(item) _G.custom_choose = true end
+
   picker_start()
   local ref_custom_preview = check_preview == false and vim.NIL or true
   type_keys('<Tab>')
@@ -737,16 +725,14 @@ local validate_global_source_options = function(picker_start, check_preview, che
 end
 
 T['pickers']["validate no 'mini.pick'"] = function()
-  child.lua([[require = function(module) error() end]])
+  child.lua['require'] = function(_) error() end
 
   local extra_pickers = child.lua_get('vim.tbl_keys(MiniExtra.pickers)')
   for _, picker_name in ipairs(extra_pickers) do
     local err_pattern = '%(mini%.extra%) `pickers%.' .. picker_name .. "%(%)` requires 'mini%.pick'"
 
-    expect.error(function()
-      local lua_cmd = string.format([[MiniExtra.pickers['%s']()]], picker_name)
-      child.lua(lua_cmd)
-    end, err_pattern)
+    child.lua.picker_name = picker_name
+    expect.error(function() child.lua('MiniExtra.pickers[_G.picker_name]()') end, err_pattern)
   end
 end
 
@@ -899,10 +885,7 @@ T['pickers']['buf_lines()']['respects global source options'] = function()
 end
 
 T['pickers']['buf_lines()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.buf_lines(...)', { local_opts }) end, error_pattern)
-  end
-  validate({ scope = '1' }, '`pickers%.buf_lines`.*"scope".*"1".*one of')
+  validate_picker_validates_args('buf_lines', { scope = '1' }, '`pickers%.buf_lines`.*"scope".*"1".*one of')
 end
 
 T['pickers']['colorschemes()'] = new_set()
@@ -996,13 +979,7 @@ end
 
 T['pickers']['colorschemes()']["can cancel without 'mini.colors'"] = function()
   -- Mock absent 'mini.colors'
-  child.lua([[
-    local require_orig = require
-    require = function(modname)
-      if modname == 'mini.colors' then error("module 'mini.colors' not found") end
-      return require_orig(modname)
-    end
-  ]])
+  mock_module_not_found('mini.colors')
 
   child.cmd('colorscheme minischeme')
   -- These customizations can not persist even if there was preview
@@ -1136,8 +1113,8 @@ end
 T['pickers']['diagnostic()'] = new_set({
   hooks = {
     pre_case = function()
-      local mock_path = make_testpath('mocks', 'diagnostic.lua')
-      child.lua(string.format('dofile(%s)', vim.inspect(mock_path)))
+      child.lua.mock_path = make_testpath('mocks', 'diagnostic.lua')
+      child.lua('dofile(_G.mock_path)')
     end,
   },
 })
@@ -1308,9 +1285,7 @@ T['pickers']['diagnostic()']["forces 'buflisted' on opened buffer"] = function()
 end
 
 T['pickers']['diagnostic()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.diagnostic(...)', { local_opts }) end, error_pattern)
-  end
+  local validate = function(local_opts, pat) validate_picker_validates_args('diagnostic', local_opts, pat) end
   validate({ scope = '1' }, '`pickers%.diagnostic`.*"scope".*"1".*one of')
   validate({ sort_by = '1' }, '`pickers%.diagnostic`.*"sort_by".*"1".*one of')
 end
@@ -1426,12 +1401,7 @@ end
 T['pickers']['explorer()']['respects `local_opts.filter`'] = function()
   local init_dir = full_path(make_testpath('explorer'))
   child.fn.chdir(init_dir)
-  child.lua([[
-    _G.dir_filter = function(item)
-      log('filter', vim.deepcopy(item))
-      return item.fs_type == 'directory'
-    end
-  ]])
+  child.lua('_G.dir_filter = _G.with_args_log(function(item) return item.fs_type == "directory" end, "filter")')
   child.lua_notify('MiniExtra.pickers.explorer({ filter = _G.dir_filter })')
   child.expect_screenshot()
 
@@ -1442,19 +1412,17 @@ T['pickers']['explorer()']['respects `local_opts.filter`'] = function()
   -- Should be called with proper arguments
   local filter_log = get_log('filter')
   eq(#filter_log, 7 + 3)
-  eq(filter_log[1], { fs_type = 'directory', path = test_dir_absolute, text = '..' })
+  eq(filter_log[1], { { fs_type = 'directory', path = test_dir_absolute, text = '..' } })
 end
 
 T['pickers']['explorer()']['respects `local_opts.sort`'] = function()
   local init_dir = full_path(make_testpath('explorer'))
   child.fn.chdir(init_dir)
   child.lua([[
-    _G.sort_plain = function(items)
-      log('sort', vim.deepcopy(items))
-      local res = vim.deepcopy(items)
-      table.sort(res, function(a, b) return a.text < b.text end)
-      return res
-    end
+    _G.sort_plain = _G.with_args_log(function(items)
+      table.sort(items, function(a, b) return a.text < b.text end)
+      return items
+    end, 'sort')
   ]])
   child.lua_notify('MiniExtra.pickers.explorer({ sort = _G.sort_plain })')
   child.expect_screenshot()
@@ -1466,8 +1434,8 @@ T['pickers']['explorer()']['respects `local_opts.sort`'] = function()
   -- Should be called with proper arguments
   local sort_log = get_log('sort')
   eq(#sort_log, 2)
-  eq(vim.islist(sort_log[1]), true)
-  eq(sort_log[1][1], { fs_type = 'directory', path = test_dir_absolute, text = '..' })
+  eq(vim.islist(sort_log[1][1]), true)
+  eq(sort_log[1][1][1], { fs_type = 'directory', path = test_dir_absolute, text = '..' })
 end
 
 T['pickers']['explorer()']['can not show icons'] = function()
@@ -1493,10 +1461,7 @@ T['pickers']['explorer()']['respects global source options'] = function()
 end
 
 T['pickers']['explorer()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.explorer(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('explorer', local_opts, pat) end
   validate({ cwd = '1' }, '`local_opts%.cwd`.*valid directory path')
   validate({ filter = '1' }, '`local_opts%.filter`.*callable')
   validate({ sort = '1' }, '`local_opts%.sort`.*callable')
@@ -1533,7 +1498,7 @@ T['pickers']['git_branches()']['works'] = function()
   clear_log('process')
 
   -- Should have proper preview
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   local log_lines = { '0123456 Commit message.', 'aaaaaaa Another commit message.' }
   mock_cli_return(log_lines)
   type_keys('<Tab>')
@@ -1552,7 +1517,7 @@ T['pickers']['git_branches()']['works'] = function()
   validate_log('process', ref_log)
 
   -- Should properly choose by showing history in the new scratch buffer
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   mock_cli_return(log_lines)
   type_keys('<CR>')
 
@@ -1586,7 +1551,6 @@ T['pickers']['git_branches()']['respects `local_opts.path`'] = function()
     -- Cleanup
     stop_picker()
     clear_log('spawn')
-    clear_git_repo_check()
   end
 
   -- Should always use parent repository path
@@ -1652,10 +1616,8 @@ end
 T['pickers']['git_branches()']['validates arguments'] = function()
   mock_git_repo(test_dir_absolute)
   child.fn.chdir(test_dir_absolute)
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.git_branches(...)', { local_opts }) end, error_pattern)
-  end
 
+  local validate = function(local_opts, pat) validate_picker_validates_args('git_branches', local_opts, pat) end
   validate({ path = '1' }, 'Path.*1 is not a valid path')
   validate({ path = '' }, 'Path.*is empty')
   validate({ scope = '1' }, '`pickers%.git_branches`.*"scope".*"1".*one of')
@@ -1676,12 +1638,7 @@ T['pickers']['git_commits()']['works'] = function()
   mock_git_repo(repo_dir)
   local log_lines = { '0123456 Commit message.', 'aaaaaaa Another commit message.', '1111111 Initial commit.' }
   mock_cli_return(log_lines)
-  child.lua([[
-    vim.treesitter.get_parser = function(...)
-      _G.ts_get_parser_args = { ... }
-      error('No parser')
-    end
-  ]])
+  child.lua('vim.treesitter.get_parser = _G.with_args_log(function() error("No parser") end, "ts")')
 
   local buf_init = child.api.nvim_get_current_buf()
   child.lua_notify('_G.return_item = MiniExtra.pickers.git_commits()')
@@ -1694,12 +1651,12 @@ T['pickers']['git_commits()']['works'] = function()
   clear_log('process')
 
   -- Should have proper preview (should try to load tree-sitter first)
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   local show_commit_lines = child.fn.readfile(join_path('mocks', 'git-commit'))
   mock_cli_return(show_commit_lines)
   type_keys('<C-p>', '<Tab>')
   child.expect_screenshot()
-  eq(child.lua_get('_G.ts_get_parser_args[2]'), 'git')
+  eq(child.get_log('ts')[1][2], 'git')
 
   validate_log('spawn', {
     { executable = 'git', options = { args = { '-C', repo_dir, '--no-pager', 'show', '1111111' } } },
@@ -1714,7 +1671,7 @@ T['pickers']['git_commits()']['works'] = function()
   validate_log('process', ref_log)
 
   -- Should properly choose by showing commit in the new scratch buffer
-  child.lua([[_G.stream_type_queue = { 'stdout', 'stderr' }]])
+  child.lua.stream_type_queue = { 'stdout', 'stderr' }
   mock_cli_return(show_commit_lines)
   type_keys('<CR>')
 
@@ -1754,7 +1711,6 @@ T['pickers']['git_commits()']['respects `local_opts.path`'] = function()
     -- Cleanup
     stop_picker()
     clear_log('spawn')
-    clear_git_repo_check()
   end
 
   -- Should always use repo dir as cwd and use path verbatim
@@ -1804,10 +1760,7 @@ T['pickers']['git_commits()']['validates arguments'] = function()
   mock_git_repo(test_dir_absolute)
   child.fn.chdir(test_dir_absolute)
 
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.git_commits(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('git_commits', local_opts, pat) end
   validate({ path = '1' }, 'Path.*1 is not a valid path')
   validate({ path = '' }, 'Path.*is empty')
 end
@@ -1866,7 +1819,6 @@ T['pickers']['git_files()']['respects `local_opts.path`'] = function()
     -- Cleanup
     stop_picker()
     clear_log('spawn')
-    clear_git_repo_check()
   end
 
   -- Directory path
@@ -1952,10 +1904,7 @@ T['pickers']['git_files()']['validates arguments'] = function()
   mock_git_repo(test_dir_absolute)
   child.fn.chdir(test_dir_absolute)
 
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.git_files(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('git_files', local_opts, pat) end
   validate({ path = '1' }, 'Path.*1 is not a valid path')
   validate({ path = '' }, 'Path.*is empty')
   validate({ scope = '1' }, '`pickers%.git_files`.*"scope".*"1".*one of')
@@ -1973,12 +1922,7 @@ T['pickers']['git_hunks()']['works'] = function()
   mock_git_repo(repo_dir)
   local diff_lines = child.fn.readfile(join_path('mocks', 'git-diff'))
   mock_cli_return(diff_lines)
-  child.lua([[
-    vim.treesitter.get_parser = function(...)
-      _G.ts_get_parser_args = { ... }
-      error('No parser')
-    end
-  ]])
+  child.lua('vim.treesitter.get_parser = _G.with_args_log(function() error("No parser") end, "ts")')
 
   child.lua_notify('_G.return_item = MiniExtra.pickers.git_hunks()')
   validate_picker_name('Git hunks (unstaged all)')
@@ -1995,7 +1939,7 @@ T['pickers']['git_hunks()']['works'] = function()
     type_keys('<C-n>')
     child.expect_screenshot()
   end
-  eq(child.lua_get('_G.ts_get_parser_args[2]'), 'diff')
+  eq(child.get_log('ts')[1][2], 'diff')
 
   -- Should properly choose by navigating to the first hunk change
   type_keys('<CR>')
@@ -2044,7 +1988,7 @@ T['pickers']['git_hunks()']['respects `local_opts.n_context`'] = new_set({ param
     child.fn.chdir(repo_dir)
 
     -- Ensure consistent preview highlighting on different versions
-    if child.fn.has('nvim-0.13') == 1 then child.lua('vim.treesitter.get_parser = function() return nil end') end
+    if child.fn.has('nvim-0.13') == 1 then child.lua['vim.treesitter.get_parser'] = function() return nil end end
 
     -- Zero context
     local mock_path = join_path('mocks', 'git-diff-unified-' .. n_context)
@@ -2101,7 +2045,6 @@ T['pickers']['git_hunks()']['respects `local_opts.path`'] = function()
     -- Cleanup
     stop_picker()
     clear_log('spawn')
-    clear_git_repo_check()
   end
 
   -- Should always use repo dir as cwd and use path verbatim
@@ -2184,10 +2127,7 @@ T['pickers']['git_hunks()']['validates arguments'] = function()
   mock_git_repo(test_dir_absolute)
   child.fn.chdir(test_dir_absolute)
 
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.git_hunks(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('git_hunks', local_opts, pat) end
   validate({ n_context = 'a' }, '`n_context`.*`pickers%.git_hunks`.*number')
   validate({ path = '1' }, 'Path.*1 is not a valid path')
   validate({ path = '' }, 'Path.*is empty')
@@ -2199,21 +2139,22 @@ T['pickers']['hipatterns()'] = new_set()
 local pick_hipatterns = forward_lua_notify('MiniExtra.pickers.hipatterns')
 
 local setup_hipatterns = function()
-  child.lua('_G.delay = ' .. (2 * small_time))
-  child.lua([[require('mini.hipatterns').setup({
+  local delay = 2 * small_time
+  child.lua.config = {
     highlighters = {
       minmax = { pattern = { 'min', 'max' }, group = 'Error' },
       ['local'] = { pattern = 'local', group = 'Comment' },
     },
-    delay = { text_change = _G.delay },
-  })]])
+    delay = { text_change = delay },
+  }
+  child.lua('require("mini.hipatterns").setup(_G.config)')
   child.cmd('edit ' .. real_file('a.lua'))
   local buf_id_1 = child.api.nvim_create_buf(true, false)
 
   local buf_id_2 = child.api.nvim_create_buf(true, false)
   child.api.nvim_set_current_buf(buf_id_2)
   child.api.nvim_buf_set_lines(buf_id_2, 0, -1, false, { '', 'min', 'max', 'local' })
-  sleep(2 * small_time + small_time)
+  sleep(delay + small_time)
 
   -- Should not be present in results
   local buf_id_not_enabled = child.api.nvim_create_buf(true, false)
@@ -2312,21 +2253,12 @@ T['pickers']['hipatterns()']['respects global source options'] = function()
 end
 
 T['pickers']['hipatterns()']["checks for present 'mini.hipatterns'"] = function()
-  child.lua([[
-    local require_orig = require
-    require = function(x)
-      if x == 'mini.hipatterns' then error() end
-      require_orig(x)
-    end
-  ]])
+  mock_module_not_found('mini.hipatterns')
   expect.error(function() child.lua('MiniExtra.pickers.hipatterns()') end, '`pickers%.hipatterns`.*mini%.hipatterns')
 end
 
 T['pickers']['hipatterns()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.hipatterns(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('hipatterns', local_opts, pat) end
   validate({ scope = '1' }, '`pickers%.hipatterns`.*"scope".*"1".*one of')
   validate({ highlighters = '1' }, '`local_opts%.highlighters.*array')
 end
@@ -2337,7 +2269,7 @@ T['pickers']['history()'] = new_set({
       child.cmd('set history=100')
 
       -- Command-line history
-      child.lua('_G.n = 0')
+      child.lua.n = 0
       type_keys(':lua _G.n = _G.n + 1<CR>')
       type_keys(':lua _G.n = _G.n + 2<CR>')
 
@@ -2351,9 +2283,9 @@ T['pickers']['history()'] = new_set({
       type_keys('o', '<C-r>=2+2<CR>', '<Esc>')
 
       -- Input history
-      child.lua_notify([[vim.fn.input('Prompt')]])
+      child.lua_notify('vim.fn.input("Prompt")')
       type_keys('input 1', '<CR>')
-      child.lua_notify([[vim.fn.input('Prompt')]])
+      child.lua_notify('vim.fn.input("Prompt")')
       type_keys('input 2', '<CR>')
 
       -- Debug mode
@@ -2484,10 +2416,7 @@ T['pickers']['history()']['respects global source options'] = function()
 end
 
 T['pickers']['history()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.history(...)', { local_opts }) end, error_pattern)
-  end
-  validate({ scope = '1' }, '`pickers%.history`.*"scope".*"1".*one of')
+  validate_picker_validates_args('history', { scope = '1' }, '`pickers%.history`.*"scope".*"1".*one of')
 end
 
 T['pickers']['history()']['has custom "edit_command" mapping'] = function()
@@ -2684,17 +2613,15 @@ T['pickers']['keymaps()']['shows source of Lua callback in preview'] = function(
 end
 
 T['pickers']['keymaps()']['respects `local_opts.mode`'] = function()
-  child.lua([[
-    _G.all_items_same_mode = function(mode)
-      for _, item in ipairs(MiniPick.get_picker_items()) do
-        local char = item.text:sub(1, 1)
-        -- Allow 'v' mode mappings when 'x' or 's' is requested
-        local is_v_mode = mode == 'x' or mode == 's'
-        if not (char == mode or (is_v_mode and char == 'v')) then return false end
-      end
-      return true
+  child.lua['all_items_same_mode'] = function(mode)
+    for _, item in ipairs(MiniPick.get_picker_items()) do
+      local char = item.text:sub(1, 1)
+      -- Allow 'v' mode mappings when 'x' or 's' is requested
+      local is_v_mode = mode == 'x' or mode == 's'
+      if not (char == mode or (is_v_mode and char == 'v')) then return false end
     end
-  ]])
+    return true
+  end
   local validate = function(mode)
     pick_keymaps({ mode = mode })
     local lua_cmd = string.format('_G.all_items_same_mode(%s)', vim.inspect(mode))
@@ -2744,10 +2671,7 @@ T['pickers']['keymaps()']['respects global source options'] = function()
 end
 
 T['pickers']['keymaps()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.keymaps(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('keymaps', local_opts, pat) end
   validate({ mode = '1' }, '`pickers%.keymaps`.*"mode".*"1".*one of')
   validate({ scope = '1' }, '`pickers%.keymaps`.*"scope".*"1".*one of')
 end
@@ -2775,7 +2699,8 @@ local validate_qf_loc = function(scope)
   if scope == 'location' then child.fn.setloclist(0, list) end
 
   -- Start picker
-  child.lua_notify('_G.return_item = MiniExtra.pickers.list({ scope = ' .. vim.inspect(scope) .. ' })')
+  child.lua.scope = scope
+  child.lua_notify('_G.return_item = MiniExtra.pickers.list({ scope = _G.scope })')
   validate_picker_name('List (' .. scope .. ')')
   child.expect_screenshot()
 
@@ -2818,7 +2743,7 @@ T['pickers']['list()']['works for `jump`'] = function()
 
   -- Start picker
   mock_slash_path_sep()
-  child.lua_notify([[_G.return_item = MiniExtra.pickers.list({ scope = 'jump' })]])
+  child.lua_notify('_G.return_item = MiniExtra.pickers.list({ scope = "jump" })')
   validate_picker_name('List (jump)')
   child.expect_screenshot()
 
@@ -2852,7 +2777,7 @@ T['pickers']['list()']['works for `change`'] = function()
 
   -- Start picker
   mock_slash_path_sep()
-  child.lua_notify([[_G.return_item = MiniExtra.pickers.list({ scope = 'change' })]])
+  child.lua_notify('_G.return_item = MiniExtra.pickers.list({ scope = "change" })')
   validate_picker_name('List (change)')
   child.expect_screenshot()
 
@@ -2898,10 +2823,7 @@ T['pickers']['list()']['respects global source options'] = function()
 end
 
 T['pickers']['list()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.list(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('list', local_opts, pat) end
   validate({}, '`pickers%.list` needs an explicit scope')
   validate({ scope = '1' }, '`pickers%.list`.*"scope".*"1".*one of')
 end
@@ -3047,13 +2969,14 @@ local validate_symbol_scope = function(scope, skip_preview)
 end
 
 local validate_symbol_scope_with_tweaked_kind = function(scope, tweak_lsp_kind_mode)
-  child.lua('_G.symbol_kind_orig = vim.deepcopy(vim.lsp.protocol.SymbolKind)')
-  child.lua("require('mini.icons').setup()")
-  child.lua('MiniIcons.tweak_lsp_kind(...)', { tweak_lsp_kind_mode })
+  local symbol_kind_orig = child.lua['vim.lsp.protocol.SymbolKind']
 
+  child.lua.tweak_lsp_kind_mode = tweak_lsp_kind_mode
+  child.lua("require('mini.icons').setup()")
+  child.lua('MiniIcons.tweak_lsp_kind(_G.tweak_lsp_kind_mode)')
   validate_symbol_scope(scope, true)
 
-  child.lua('vim.lsp.protocol.SymbolKind = _G.symbol_kind_orig')
+  child.lua['vim.lsp.protocol.SymbolKind'] = symbol_kind_orig
 end
 
 T['pickers']['lsp()']['works for `declaration`'] = function() validate_location_scope('declaration') end
@@ -3063,7 +2986,7 @@ T['pickers']['lsp()']['works for `definition`'] = function() validate_location_s
 T['pickers']['lsp()']['works for `document_symbol`'] = function() validate_symbol_scope('document_symbol') end
 
 T['pickers']['lsp()']["works for `document_symbol` with 'mini.icons' set up"] = function()
-  child.lua("require('mini.icons').setup()")
+  child.lua('require("mini.icons").setup()')
   validate_symbol_scope('document_symbol')
 end
 
@@ -3120,7 +3043,7 @@ T['pickers']['lsp()']['works for `type_definition`'] = function() validate_locat
 T['pickers']['lsp()']['works for `workspace_symbol`'] = function() validate_symbol_scope('workspace_symbol') end
 
 T['pickers']['lsp()']["works for `workspace_symbol` with 'mini.icons' set up"] = function()
-  child.lua("require('mini.icons').setup()")
+  child.lua('require("mini.icons").setup()')
   validate_symbol_scope('workspace_symbol')
 end
 
@@ -3143,7 +3066,8 @@ T['pickers']['lsp()']['works for `workspace_symbol_live`'] = function()
     eq(child.lua_get('_G.lsp_requests'), ref_requests)
     eq(child.lua_get('_G.params'), query ~= nil and { query = query } or vim.NIL)
 
-    child.lua('_G.lsp_requests, _G.params = {}, nil')
+    child.lua.lsp_requests = {}
+    child.lua.params = nil
   end
 
   -- Should not do any request on start
@@ -3188,10 +3112,7 @@ T['pickers']['lsp()']['respects global source options'] = function()
 end
 
 T['pickers']['lsp()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.lsp(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('lsp', local_opts, pat) end
   validate({}, '`pickers%.lsp` needs an explicit scope')
   validate({ scope = '1' }, '`pickers%.lsp`.*"scope".*"1".*one of')
 end
@@ -3203,25 +3124,23 @@ T['pickers']['manpages()'] = new_set({
       mock_spawn()
 
       -- Mock `:Man` command for robust testing
-      child.lua([[
-        local callback = function(cmd_data)
-          log('man', cmd_data)
+      child.lua.cb = function(cmd_data)
+        log('man', cmd_data)
 
-          -- Mock opening a manpage buffer in the same window
-          local name, section = cmd_data.fargs[2], cmd_data.fargs[1]
-          local buf_name = string.format('man://%s(%s)', name, section)
-          vim.cmd('noautocmd edit! ' .. vim.fn.fnameescape(buf_name))
+        -- Mock opening a manpage buffer in the same window
+        local name, section = cmd_data.fargs[2], cmd_data.fargs[1]
+        local buf_name = string.format('man://%s(%s)', name, section)
+        vim.cmd('noautocmd edit! ' .. vim.fn.fnameescape(buf_name))
 
-          local lines = { string.format('%s (%s) - Manual Page', name, section) }
-          vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
-          vim.bo.modified = false
+        local lines = { string.format('%s (%s) - Manual Page', name, section) }
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+        vim.bo.modified = false
 
-          vim.bo.filetype = 'man'
-        end
+        vim.bo.filetype = 'man'
+      end
 
-        local opts = { addr = 'other', bang = true, bar = true, nargs = '*', range = true }
-        vim.api.nvim_create_user_command('Man', callback, opts)
-      ]])
+      child.lua.opts = { addr = 'other', bang = true, bar = true, nargs = '*', range = true }
+      child.lua('vim.api.nvim_create_user_command("Man", _G.cb, _G.opts)')
     end,
   },
 })
@@ -3452,11 +3371,7 @@ T['pickers']['marks()']['respects global source options'] = function()
 end
 
 T['pickers']['marks()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.marks(...)', { local_opts }) end, error_pattern)
-  end
-
-  validate({ scope = '1' }, '`pickers%.marks`.*"scope".*"1".*one of')
+  validate_picker_validates_args('marks', { scope = '1' }, '`pickers%.marks`.*"scope".*"1".*one of')
 end
 
 T['pickers']['oldfiles()'] = new_set({
@@ -3528,7 +3443,7 @@ T['pickers']['oldfiles()']['respects `local_opts.current_dir'] = function()
 end
 
 T['pickers']['oldfiles()']['respects `local_opts.preserve_order`'] = function()
-  child.lua('vim.fn.filereadable = function() return 1 end')
+  child.lua['vim.fn.filereadable'] = function() return 1 end
   local p = function(x) return full_path(make_testpath(x)) end
 
   child.v.oldfiles = { p('auav'), p('b'), p('aauv'), p('ccc'), p('uaa') }
@@ -3678,11 +3593,7 @@ T['pickers']['options()']['respects global source options'] = function()
 end
 
 T['pickers']['options()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.options(...)', { local_opts }) end, error_pattern)
-  end
-
-  validate({ scope = '1' }, '`pickers%.options`.*"scope".*"1".*one of')
+  validate_picker_validates_args('options', { scope = '1' }, '`pickers%.options`.*"scope".*"1".*one of')
 end
 
 T['pickers']['registers()'] = new_set()
@@ -3866,10 +3777,7 @@ T['pickers']['spellsuggest()']['respects global source options'] = function()
 end
 
 T['pickers']['spellsuggest()']['validates arguments'] = function()
-  local validate = function(local_opts, error_pattern)
-    expect.error(function() child.lua('MiniExtra.pickers.spellsuggest(...)', { local_opts }) end, error_pattern)
-  end
-
+  local validate = function(local_opts, pat) validate_picker_validates_args('spellsuggest', local_opts, pat) end
   validate({ n_suggestions = '1' }, '`local_opts%.n_suggestions.*number')
   validate({ n_suggestions = 0 }, '`local_opts%.n_suggestions.*positive')
 end
@@ -3881,7 +3789,7 @@ local pick_treesitter = forward_lua_notify('MiniExtra.pickers.treesitter')
 local setup_treesitter = function()
   local path = real_file('a.lua')
   child.cmd('edit ' .. path)
-  child.lua('vim.treesitter.start()')
+  child.treesitter.start()
   sleep(small_time)
 
   return path
@@ -3942,7 +3850,7 @@ local setup_visits = function()
   local dir = test_dir_absolute:gsub('\\', '/')
   local path_1 = full_path(make_testpath('git-files', 'git-file-1')):gsub('\\', '/')
   local path_2 = full_path(make_testpath('git-files', 'git-file-2')):gsub('\\', '/')
-  local visit_index = {
+  child.lua.visit_index = {
     [dir] = {
       [dir .. '/file-xyyx'] = { count = 5, latest = 5 },
       [dir .. '/file-xx'] = { count = 1, labels = { xxx = true, uuu = true }, latest = 10 },
@@ -3955,7 +3863,7 @@ local setup_visits = function()
     },
   }
 
-  child.lua([[require('mini.visits').set_index(...)]], { visit_index })
+  child.lua('require("mini.visits").set_index(_G.visit_index)')
   child.fn.chdir(dir)
 end
 
@@ -4026,8 +3934,8 @@ T['pickers']['visit_paths()']['respects `local_opts.recency_weight`'] = function
 end
 
 T['pickers']['visit_paths()']['respects `local_opts.sort`'] = function()
-  child.lua([[_G.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end]])
-  child.lua_notify([[MiniExtra.pickers.visit_paths({ sort = _G.sort })]])
+  child.lua.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end
+  child.lua_notify('MiniExtra.pickers.visit_paths({ sort = _G.sort })')
   eq(get_picker_items(), { 'aaa' })
 end
 
@@ -4049,13 +3957,7 @@ T['pickers']['visit_paths()']['respects global source options'] = function()
 end
 
 T['pickers']['visit_paths()']["checks for present 'mini.visits'"] = function()
-  child.lua([[
-    local require_orig = require
-    require = function(x)
-      if x == 'mini.visits' then error() end
-      require_orig(x)
-    end
-  ]])
+  mock_module_not_found('mini.visits')
   expect.error(function() child.lua('MiniExtra.pickers.visit_paths()') end, '`pickers%.visit_paths`.*mini%.visits')
 end
 
@@ -4098,7 +4000,7 @@ T['pickers']['visit_labels()']['respects `local_opts.cwd`'] = function()
 end
 
 T['pickers']['visit_labels()']['respects `local_opts.filter`'] = function()
-  child.lua([[_G.filter = function(path_data) return string.find(path_data.path, 'xx') ~= nil end]])
+  child.lua.filter = function(path_data) return string.find(path_data.path, 'xx') ~= nil end
   child.lua_notify('MiniExtra.pickers.visit_labels({ filter = _G.filter })')
   eq(get_picker_items(), { 'uuu', 'xxx' })
 end
@@ -4110,8 +4012,8 @@ end
 
 T['pickers']['visit_labels()']['respects `local_opts.sort`'] = function()
   child.set_size(15, 60)
-  child.lua([[_G.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end]])
-  child.lua_notify([[MiniExtra.pickers.visit_labels({ sort = _G.sort })]])
+  child.lua.sort = function() return { { path = vim.fn.getcwd():gsub('\\', '/') .. '/aaa' } } end
+  child.lua_notify('MiniExtra.pickers.visit_labels({ sort = _G.sort })')
   eq(get_picker_items(), { 'xxx', 'uuu', 'yyy' })
 
   -- Sorting should affect both preview and after choosing
@@ -4141,13 +4043,7 @@ T['pickers']['visit_labels()']['respects global source options'] = function()
 end
 
 T['pickers']['visit_labels()']["checks for present 'mini.visits'"] = function()
-  child.lua([[
-    local require_orig = require
-    require = function(x)
-      if x == 'mini.visits' then error() end
-      require_orig(x)
-    end
-  ]])
+  mock_module_not_found('mini.visits')
   expect.error(function() child.lua('MiniExtra.pickers.visit_labels()') end, '`pickers%.visit_labels`.*mini%.visits')
 end
 

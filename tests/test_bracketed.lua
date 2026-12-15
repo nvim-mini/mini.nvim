@@ -20,6 +20,7 @@ local get_lines = function(...) return child.get_lines(...) end
 local make_path = function(...) return (table.concat({ ... }, path_sep):gsub(path_sep .. path_sep, path_sep)) end
 local make_testpath = function(...) return make_path(dir_bracketed_path, ...) end
 local type_keys = function(...) return child.type_keys(...) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 local validate_edit = function(...) return child.validate_edit(...) end
 
 local edit_test_file = function(rel_path) child.cmd('edit ' .. make_testpath(rel_path)) end
@@ -36,23 +37,23 @@ end
 
 -- Helper wrappers for iteration directions
 local forward = function(target, ...)
-  local command = string.format('MiniBracketed.%s("forward", ...)', target)
-  child.lua(command, { ... })
+  child.lua.target, child.lua.args = target, { ... }
+  return child.lua['MiniBracketed[target]("forward", unpack(args))']
 end
 
 local backward = function(target, ...)
-  local command = string.format('MiniBracketed.%s("backward", ...)', target)
-  child.lua(command, { ... })
+  child.lua.target, child.lua.args = target, { ... }
+  return child.lua['MiniBracketed[target]("backward", unpack(args))']
 end
 
 local first = function(target, ...)
-  local command = string.format('MiniBracketed.%s("first", ...)', target)
-  child.lua(command, { ... })
+  child.lua.target, child.lua.args = target, { ... }
+  return child.lua['MiniBracketed[target]("first", unpack(args))']
 end
 
 local last = function(target, ...)
-  local command = string.format('MiniBracketed.%s("last", ...)', target)
-  child.lua(command, { ... })
+  child.lua.target, child.lua.args = target, { ... }
+  return child.lua['MiniBracketed[target]("last", unpack(args))']
 end
 
 -- Validators for common test cases
@@ -300,6 +301,8 @@ end
 
 T['buffer()'] = new_set()
 
+local bracketed_buffer = forward_lua('MiniBracketed.buffer')
+
 local get_buf = function() return child.api.nvim_get_current_buf() end
 local set_buf = function(x) return child.api.nvim_set_current_buf(x) end
 
@@ -326,7 +329,7 @@ local setup_buffers = function()
   local buf_list = { buf_1, buf_2, buf_3, buf_4, buf_5 }
   local validate = function(id_start, direction, id_ref, opts)
     set_buf(buf_list[id_start])
-    child.lua('MiniBracketed.buffer(...)', { direction, opts })
+    bracketed_buffer(direction, opts)
     eq(get_buf(), buf_list[id_ref])
   end
 
@@ -354,15 +357,15 @@ T['buffer()']['works when started in not listed buffer'] = function()
 end
 
 T['buffer()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.buffer(1)') end, 'buffer%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.buffer('next')]]) end, 'buffer%(%).*direction.*one of')
+  expect.error(function() bracketed_buffer(1) end, 'buffer%(%).*direction.*one of')
+  expect.error(function() bracketed_buffer('next') end, 'buffer%(%).*direction.*one of')
 end
 
 T['buffer()']['adds to jumplist'] = function()
   setup_buffers()
 
   local init_buf_id = child.api.nvim_get_current_buf()
-  child.lua([[MiniBracketed.buffer('forward')]])
+  bracketed_buffer('forward')
   eq(child.api.nvim_get_current_buf() == init_buf_id, false)
 
   type_keys('<C-o>')
@@ -403,9 +406,11 @@ end
 
 T['comment()'] = new_set()
 
+local bracketed_comment = forward_lua('MiniBracketed.comment')
+
 local validate_comment = function(line_start, direction, line_ref, opts)
   set_cursor(line_start, 0)
-  child.lua('MiniBracketed.comment(...)', { direction, opts })
+  bracketed_comment(direction, opts)
   eq(get_cursor(), { line_ref, 0 })
 end
 
@@ -503,7 +508,7 @@ T['comment()']['works when jumping to current line'] = function()
 
   local validate = function(cursor, direction, opts)
     set_cursor(cursor[1], cursor[2])
-    child.lua('MiniBracketed.comment(...)', { direction, opts })
+    bracketed_comment(direction, opts)
     -- Should not move cursor at all
     eq(get_cursor(), cursor)
   end
@@ -533,8 +538,8 @@ T['comment()']['opens just enough folds'] = function()
 end
 
 T['comment()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.comment(1)') end, 'comment%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.comment('next')]]) end, 'comment%(%).*direction.*one of')
+  expect.error(function() bracketed_comment(1) end, 'comment%(%).*direction.*one of')
+  expect.error(function() bracketed_comment('next') end, 'comment%(%).*direction.*one of')
 end
 
 T['comment()']['respects `opts.add_to_jumplist`'] = function()
@@ -543,7 +548,7 @@ T['comment()']['respects `opts.add_to_jumplist`'] = function()
   set_lines(lines)
   set_cursor(2, 2)
 
-  child.lua([[MiniBracketed.comment('forward', { add_to_jumplist = true })]])
+  bracketed_comment('forward', { add_to_jumplist = true })
   eq(get_cursor(), { 4, 0 })
 
   type_keys('<C-o>')
@@ -692,7 +697,7 @@ T['comment()']['works for indented comments'] = function()
 
   local validate = function(cur_start, direction, cur_ref, opts)
     set_cursor(cur_start[1], cur_start[2])
-    child.lua('MiniBracketed.comment(...)', { direction, opts })
+    bracketed_comment(direction, opts)
     eq(get_cursor(), cur_ref)
   end
 
@@ -728,9 +733,11 @@ end
 
 T['conflict()'] = new_set()
 
+local bracketed_conflict = forward_lua('MiniBracketed.conflict')
+
 local validate_conflict = function(line_start, direction, line_ref, opts)
   set_cursor(line_start, 0)
-  child.lua('MiniBracketed.conflict(...)', { direction, opts })
+  bracketed_conflict(direction, opts)
   eq(get_cursor(), { line_ref, 0 })
 end
 
@@ -830,7 +837,7 @@ T['conflict()']['works when jumping to current line'] = function()
 
   local validate = function(cursor, direction, opts)
     set_cursor(cursor[1], cursor[2])
-    child.lua('MiniBracketed.conflict(...)', { direction, opts })
+    bracketed_conflict(direction, opts)
     -- Should not move cursor at all
     eq(get_cursor(), cursor)
   end
@@ -871,8 +878,8 @@ T['conflict()']['does not recognize similar lines'] = function()
 end
 
 T['conflict()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.conflict(1)') end, 'conflict%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.conflict('next')]]) end, 'conflict%(%).*direction.*one of')
+  expect.error(function() bracketed_conflict(1) end, 'conflict%(%).*direction.*one of')
+  expect.error(function() bracketed_conflict('next') end, 'conflict%(%).*direction.*one of')
 end
 
 T['conflict()']['respects `opts.add_to_jumplist`'] = function()
@@ -881,7 +888,7 @@ T['conflict()']['respects `opts.add_to_jumplist`'] = function()
   set_lines(lines)
   set_cursor(2, 2)
 
-  child.lua([[MiniBracketed.conflict('forward', { add_to_jumplist = true })]])
+  bracketed_conflict('forward', { add_to_jumplist = true })
   eq(get_cursor(), { 4, 0 })
 
   type_keys('<C-o>')
@@ -1229,9 +1236,11 @@ end
 
 T['file()'] = new_set()
 
+local bracketed_file = forward_lua('MiniBracketed.file')
+
 local validate_file = function(id_start, direction, id_ref, opts)
   edit_test_file(test_files[id_start])
-  child.lua('MiniBracketed.file(...)', { direction, opts })
+  bracketed_file(direction, opts)
   validate_test_file(test_files[id_ref])
 end
 
@@ -1242,7 +1251,7 @@ end
 
 T['file()']['opens path in relative form'] = function()
   edit_test_file('file-a')
-  child.lua('MiniBracketed.file("forward")')
+  bracketed_file('forward')
   expect.match(child.cmd_capture('buffers'):gsub('\\', '/'), '[^/]tests/dir%-bracketed/file%-b')
 end
 
@@ -1313,15 +1322,15 @@ T['file()']['works when jumping to current file'] = function()
 end
 
 T['file()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.file(1)') end, 'file%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.file('next')]]) end, 'file%(%).*direction.*one of')
+  expect.error(function() bracketed_file(1) end, 'file%(%).*direction.*one of')
+  expect.error(function() bracketed_file('next') end, 'file%(%).*direction.*one of')
 end
 
 T['file()']['adds to jumplist'] = function()
   edit_test_file(test_files[1])
   local init_file = child.api.nvim_buf_get_name(0)
 
-  child.lua([[MiniBracketed.file('forward')]])
+  bracketed_file('forward')
   eq(get_bufname() == init_file, false)
 
   type_keys('<C-o>')
@@ -1354,10 +1363,12 @@ end
 
 T['indent()'] = new_set()
 
+local bracketed_indent = forward_lua('MiniBracketed.indent')
+
 local validate_indent = function(line_start, direction, line_ref, opts)
   local col_start = math.max(child.fn.getline(line_start):len() - 1, 0)
   set_cursor(line_start, col_start)
-  child.lua('MiniBracketed.indent(...)', { direction, opts })
+  bracketed_indent(direction, opts)
 
   -- Should put cursor on first non-blank character
   eq(get_cursor(), { line_ref, child.fn.indent(line_ref) })
@@ -1417,7 +1428,7 @@ T['indent()']['works when no jump target found'] = function()
 
   local validate = function(cursor, direction, opts)
     set_cursor(cursor[1], cursor[2])
-    child.lua('MiniBracketed.indent(...)', { direction, opts })
+    bracketed_indent(direction, opts)
     -- Should not move cursor at all
     eq(get_cursor(), cursor)
   end
@@ -1461,7 +1472,7 @@ T['indent()']['works in edge cases'] = function()
 
   local validate = function(cursor, direction, opts)
     set_cursor(cursor[1], cursor[2])
-    child.lua('MiniBracketed.indent(...)', { direction, opts })
+    bracketed_indent(direction, opts)
     -- Should not move cursor at all
     eq(get_cursor(), cursor)
   end
@@ -1490,7 +1501,7 @@ T['indent()']['works when starting in empty/blank line'] = new_set({ parametrize
 T['indent()']['does not depend on cursor position when computing indent'] = function()
   local validate = function(pos_start, direction, pos_ref, opts)
     set_cursor(pos_start[1], pos_start[2])
-    child.lua('MiniBracketed.indent(...)', { direction, opts })
+    bracketed_indent(direction, opts)
     eq(get_cursor(), pos_ref)
   end
 
@@ -1505,8 +1516,8 @@ T['indent()']['does not depend on cursor position when computing indent'] = func
 end
 
 T['indent()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.indent(1)') end, 'indent%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.indent('next')]]) end, 'indent%(%).*direction.*one of')
+  expect.error(function() bracketed_indent(1) end, 'indent%(%).*direction.*one of')
+  expect.error(function() bracketed_indent('next') end, 'indent%(%).*direction.*one of')
 end
 
 T['indent()']['respects `opts.add_to_jumplist`'] = function()
@@ -1514,7 +1525,7 @@ T['indent()']['respects `opts.add_to_jumplist`'] = function()
   set_lines(lines)
   set_cursor(1, 2)
 
-  child.lua([[MiniBracketed.indent('forward', { add_to_jumplist = true })]])
+  bracketed_indent('forward', { add_to_jumplist = true })
   eq(get_cursor(), { 3, 0 })
 
   type_keys('<C-o>')
@@ -1638,6 +1649,8 @@ end
 
 T['jump()'] = new_set()
 
+local bracketed_jump = forward_lua('MiniBracketed.jump')
+
 local get_jump_num = function() return child.fn.getjumplist()[2] + 1 end
 local set_jump_num = function(x)
   local jump_list, cur_jump_num = unpack(child.fn.getjumplist())
@@ -1701,7 +1714,7 @@ local setup_jumplist = function()
     local s, e = buffer_jump_numbers[id_start], buffer_jump_numbers[id_ref]
 
     set_jump_num(s)
-    child.lua('MiniBracketed.jump(...)', { direction, opts })
+    bracketed_jump(direction, opts)
     eq(get_jump_num(), e)
     eq(get_cursor(), { jump_list[e].lnum, jump_list[e].col })
   end
@@ -1719,7 +1732,7 @@ T['jump()']['works in a buffers without jumplist entries'] = function()
 
   local validate = function(direction, opts)
     local cur_pos = get_cursor()
-    child.lua('MiniBracketed.jump(...)', { direction, opts })
+    bracketed_jump(direction, opts)
     eq(get_cursor(), cur_pos)
   end
 
@@ -1787,8 +1800,8 @@ T['jump()']['opens just enough folds'] = function()
 end
 
 T['jump()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.jump(1)') end, 'jump%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.jump('next')]]) end, 'jump%(%).*direction.*one of')
+  expect.error(function() bracketed_jump(1) end, 'jump%(%).*direction.*one of')
+  expect.error(function() bracketed_jump('next') end, 'jump%(%).*direction.*one of')
 end
 
 -- No test for adding to jumplist because it is moving along jumplist
@@ -1827,6 +1840,8 @@ end
 
 T['location()'] = new_set()
 
+local bracketed_location = forward_lua('MiniBracketed.location')
+
 local get_location = function() return child.fn.getloclist(0, { idx = 0 }).idx end
 local set_location = function(x) child.cmd('silent ll ' .. x) end
 
@@ -1845,7 +1860,7 @@ local setup_location = function()
   local loc_list = child.fn.getloclist(0)
   local validate = function(id_start, direction, id_ref, opts)
     set_location(id_start)
-    child.lua('MiniBracketed.location(...)', { direction, opts })
+    bracketed_location(direction, opts)
     eq(get_location(), id_ref)
     eq(get_cursor(), { loc_list[id_ref].lnum, loc_list[id_ref].col - 1 })
   end
@@ -1859,8 +1874,8 @@ T['location()']['works'] = function()
 end
 
 T['location()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.location(1)') end, 'location%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.location('next')]]) end, 'location%(%).*direction.*one of')
+  expect.error(function() bracketed_location(1) end, 'location%(%).*direction.*one of')
+  expect.error(function() bracketed_location('next') end, 'location%(%).*direction.*one of')
 end
 
 T['location()']['adds to jumplist'] = function()
@@ -1873,7 +1888,7 @@ T['location()']['adds to jumplist'] = function()
     return child.api.nvim_get_current_buf() == init_buf_id and vim.deep_equal(get_cursor(), init_cursor)
   end
 
-  child.lua([[MiniBracketed.location('forward')]])
+  bracketed_location('forward')
   eq(get_location(), 3)
   eq(is_at_init_position(), false)
 
@@ -1958,6 +1973,8 @@ T['multicursor()'] = new_set({
   },
 })
 
+local bracketed_multicursor = forward_lua('MiniBracketed.multicursor')
+
 local setup_multicursor = function(positions, lines)
   set_lines(lines or { 'aaaaa', 'bbbbb', 'ccccc' })
   child.clear_multicursor()
@@ -1974,7 +1991,7 @@ local validate_multicursor = function(pos_start, direction, pos_ref, multicursor
   set_cursor(unpack(pos_start))
   child.bo.follow = ref_follow
 
-  child.lua('MiniBracketed.multicursor(...)', { direction, opts })
+  bracketed_multicursor(direction, opts)
   eq(get_cursor(), pos_ref)
   eq(child.get_multicursor(), multicursor_ref)
 
@@ -2095,21 +2112,21 @@ T['multicursor()']['opens just enough folds'] = function()
 end
 
 T['multicursor()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.multicursor(1)') end, 'multicursor%(%).*direction.*one of')
-  expect.error(function() child.lua('MiniBracketed.multicursor("next")') end, 'multicursor%(%).*direction.*one of')
+  expect.error(function() bracketed_multicursor(1) end, 'multicursor%(%).*direction.*one of')
+  expect.error(function() bracketed_multicursor('next') end, 'multicursor%(%).*direction.*one of')
 end
 
 T['multicursor()']['respects `opts.add_to_jumplist`'] = function()
   setup_multicursor({ { 1, 1 }, { 2, 0 } })
 
   set_cursor(1, 2)
-  child.lua('MiniBracketed.multicursor("forward", { add_to_jumplist = true })')
+  bracketed_multicursor('forward', { add_to_jumplist = true })
   eq(get_cursor(), { 2, 0 })
   type_keys('<C-o>')
   eq(get_cursor(), { 1, 2 })
 
   set_cursor(1, 2)
-  child.lua('MiniBracketed.multicursor("backward", { add_to_jumplist = true })')
+  bracketed_multicursor('backward', { add_to_jumplist = true })
   eq(get_cursor(), { 1, 1 })
   type_keys('``')
   eq(get_cursor(), { 1, 2 })
@@ -2192,13 +2209,15 @@ end
 
 T['oldfile()'] = new_set()
 
+local bracketed_oldfile = forward_lua('MiniBracketed.oldfile')
+
 local setup_oldfile = function()
   local file_arr = { 'file-a', 'file-e', 'file-b', 'file-d', 'file-c' }
   for _, file in ipairs(file_arr) do
     edit_test_file(file)
   end
   local validate = function(direction, id_ref, opts)
-    child.lua('MiniBracketed.oldfile(...)', { direction, opts })
+    bracketed_oldfile(direction, opts)
     validate_test_file(file_arr[id_ref])
   end
   -- Make sure that shada is not written before qutting child process as it
@@ -2233,7 +2252,7 @@ T['oldfile()']['opens path in relative form'] = function()
   setup_oldfile()
   child.cmd('%bwipeout')
   local n_bufs = #child.api.nvim_list_bufs()
-  child.lua('MiniBracketed.oldfile("backward")')
+  bracketed_oldfile('backward')
   expect.match(child.cmd_capture('buffers'):gsub('\\', '/'), '[^/]tests/dir%-bracketed/file%-c')
   -- Should mimic `:h buffer-reuse` similar to how `:edit` does it
   eq(#child.api.nvim_list_bufs(), n_bufs)
@@ -2305,28 +2324,26 @@ T['oldfile()']['is initialized with `v:oldfiles`'] = function()
 end
 
 T['oldfile()']['traverses only readable files'] = function()
-  child.lua([[
-    vim.fn.filereadable = function(path) return vim.endswith(path, 'file-a') and 0 or 1 end
-  ]])
+  child.lua['vim.fn.filereadable'] = function(path) return vim.endswith(path, 'file-a') and 0 or 1 end
   setup_oldfile()
 
   child.cmd('enew')
 
-  child.lua('MiniBracketed.oldfile("forward")')
+  bracketed_oldfile('forward')
   -- Choose next file after the (first) 'file-a' as it is nor readable
   validate_test_file('file-e')
 end
 
 T['oldfile()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.oldfile(1)') end, 'oldfile%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.oldfile('next')]]) end, 'oldfile%(%).*direction.*one of')
+  expect.error(function() bracketed_oldfile(1) end, 'oldfile%(%).*direction.*one of')
+  expect.error(function() bracketed_oldfile('next') end, 'oldfile%(%).*direction.*one of')
 end
 
 T['oldfile()']['adds to jumplist'] = function()
   setup_oldfile()
   local init_file = child.api.nvim_buf_get_name(0)
 
-  child.lua([[MiniBracketed.oldfile('forward')]])
+  bracketed_oldfile('forward')
   eq(get_bufname() == init_file, false)
 
   type_keys('<C-o>')
@@ -2428,6 +2445,8 @@ end
 
 T['quickfix()'] = new_set()
 
+local bracketed_quickfix = forward_lua('MiniBracketed.quickfix')
+
 local get_quickfix = function() return child.fn.getqflist({ idx = 0 }).idx end
 local set_quickfix = function(x) child.cmd('silent cc ' .. x) end
 
@@ -2446,7 +2465,7 @@ local setup_quickfix = function()
   local qf_list = child.fn.getqflist()
   local validate = function(id_start, direction, id_ref, opts)
     set_quickfix(id_start)
-    child.lua('MiniBracketed.quickfix(...)', { direction, opts })
+    bracketed_quickfix(direction, opts)
     eq(get_quickfix(), id_ref)
     eq(get_cursor(), { qf_list[id_ref].lnum, qf_list[id_ref].col - 1 })
   end
@@ -2460,8 +2479,8 @@ T['quickfix()']['works'] = function()
 end
 
 T['quickfix()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.quickfix(1)') end, 'quickfix%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.quickfix('next')]]) end, 'quickfix%(%).*direction.*one of')
+  expect.error(function() bracketed_quickfix(1) end, 'quickfix%(%).*direction.*one of')
+  expect.error(function() bracketed_quickfix('next') end, 'quickfix%(%).*direction.*one of')
 end
 
 T['quickfix()']['adds to jumplist'] = function()
@@ -2474,7 +2493,7 @@ T['quickfix()']['adds to jumplist'] = function()
     return child.api.nvim_get_current_buf() == init_buf_id and vim.deep_equal(get_cursor(), init_cursor)
   end
 
-  child.lua([[MiniBracketed.quickfix('forward')]])
+  bracketed_quickfix('forward')
   eq(get_quickfix(), 3)
   eq(is_at_init_position(), false)
 
@@ -2553,6 +2572,8 @@ end
 
 T['treesitter()'] = new_set()
 
+local bracketed_treesitter = forward_lua('MiniBracketed.treesitter')
+
 local setup_treesitter = function()
   -- Make `vim.treesitter.get_node_at_pos()` return mock of tree-sitter node
   -- based on balanced `{}`
@@ -2581,7 +2602,7 @@ local setup_treesitter = function()
 
   local validate = function(pos_before, direction, pos_ref, opts)
     set_cursor(pos_before[1], pos_before[2])
-    child.lua('MiniBracketed.treesitter(...)', { direction, opts })
+    bracketed_treesitter(direction, opts)
     eq(get_cursor(), pos_ref)
   end
 
@@ -2608,16 +2629,16 @@ T['treesitter()']['works'] = function()
 end
 
 T['treesitter()']['sets cursor safely'] = function()
-  child.lua('vim.treesitter.get_node = function() return _G.node end')
+  child.lua['vim.treesitter.get_node'] = function() return _G.node end
   set_lines({ 'aaa' })
 
   -- Before start
-  child.lua([[_G.node = {
+  child.lua.node = {
     start = function() return -1, 0 end,
     end_ = function() return 1, 0 end,
     range = function() return -1, 0, 1, 0 end,
     parent = function() return _G.node end,
-  }]])
+  }
 
   set_cursor(1, 1)
   backward('treesitter')
@@ -2663,8 +2684,8 @@ T['treesitter()']['does nothing when in root node'] = function()
 end
 
 T['treesitter()']['does nothing if no node at cursor'] = function()
-  child.lua('vim.treesitter.get_node_at_pos = function() return nil end')
-  child.lua('vim.treesitter.get_node = function() return nil end')
+  child.lua['vim.treesitter.get_node_at_pos'] = function() return nil end
+  child.lua['vim.treesitter.get_node'] = function() return nil end
 
   for _, dir in ipairs({ forward, backward, first, last }) do
     set_lines({ '{ aaa }' })
@@ -2675,23 +2696,23 @@ T['treesitter()']['does nothing if no node at cursor'] = function()
 end
 
 T['treesitter()']['handles error when finding node at cursor'] = function()
-  child.lua('vim.treesitter.get_node_at_pos = function() error("No tree-sitter") end')
-  child.lua('vim.treesitter.get_node = function() error("No tree-sitter") end')
+  child.lua['vim.treesitter.get_node_at_pos'] = function() error('No tree-sitter') end
+  child.lua['vim.treesitter.get_node'] = function() error('No tree-sitter') end
   expect.error(function() forward('treesitter') end, 'can not find tree%-sitter node')
 end
 
 T['treesitter()']['validates `direction`'] = function()
   setup_treesitter()
 
-  expect.error(function() child.lua('MiniBracketed.treesitter(1)') end, 'treesitter%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.treesitter('next')]]) end, 'treesitter%(%).*direction.*one of')
+  expect.error(function() bracketed_treesitter(1) end, 'treesitter%(%).*direction.*one of')
+  expect.error(function() bracketed_treesitter('next') end, 'treesitter%(%).*direction.*one of')
 end
 
 T['treesitter()']['respects `opts.add_to_jumplist`'] = function()
   local nodes, _, inside_nodes = setup_treesitter()
 
   set_cursor(inside_nodes[1][1], inside_nodes[1][2])
-  child.lua([[MiniBracketed.treesitter('forward', { add_to_jumplist = true })]])
+  bracketed_treesitter('forward', { add_to_jumplist = true })
   eq(get_cursor(), nodes[1].to)
 
   type_keys('<C-o>')
@@ -2733,6 +2754,8 @@ end
 
 T['undo()'] = new_set()
 
+local bracketed_undo = forward_lua('MiniBracketed.undo')
+
 local get_undo_state = function() return child.fn.undotree().seq_cur end
 
 local validate_undo = function(lines, state)
@@ -2761,7 +2784,7 @@ local setup_undo = function(...)
   end
 
   local validate = function(direction, id_ref, opts)
-    child.lua('MiniBracketed.undo(...)', { direction, opts })
+    bracketed_undo(direction, opts)
     validate_undo(undos[id_ref].lines, undos[id_ref].state)
   end
 
@@ -2938,7 +2961,7 @@ T['undo()']['does not register undo actions without `register_undo_state()`'] = 
 end
 
 T['undo()']['registers states after `register_undo_state()`'] = function()
-  local register_undo_state = function() child.lua('MiniBracketed.register_undo_state()') end
+  local register_undo_state = forward_lua('MiniBracketed.register_undo_state')
   type_keys('i', 'one', '<Esc>')
   type_keys('A', ' two', '<Esc>')
   type_keys('A', ' three', '<Esc>')
@@ -3016,8 +3039,8 @@ T['undo()']['does not append currently advanced state if same as last one'] = fu
 end
 
 T['undo()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.undo(1)') end, 'undo%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.undo('next')]]) end, 'undo%(%).*direction.*one of')
+  expect.error(function() bracketed_undo(1) end, 'undo%(%).*direction.*one of')
+  expect.error(function() bracketed_undo('next') end, 'undo%(%).*direction.*one of')
 end
 
 -- No test for adding to jumplist because it is not designed to move cursor
@@ -3134,6 +3157,8 @@ end
 
 T['window()'] = new_set()
 
+local bracketed_window = forward_lua('MiniBracketed.window')
+
 local get_winnr = function() return child.fn.winnr() end
 local set_winnr = function(x) return child.api.nvim_set_current_win(child.fn.win_getid(x)) end
 
@@ -3162,7 +3187,7 @@ local setup_windows = function()
 
   local validate = function(id_start, direction, id_ref, opts)
     set_winnr(winnr_list[id_start])
-    child.lua('MiniBracketed.window(...)', { direction, opts })
+    bracketed_window(direction, opts)
     eq(get_winnr(), winnr_list[id_ref])
   end
 
@@ -3175,8 +3200,8 @@ T['window()']['works'] = function()
 end
 
 T['window()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.window(1)') end, 'window%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.window('next')]]) end, 'window%(%).*direction.*one of')
+  expect.error(function() bracketed_window(1) end, 'window%(%).*direction.*one of')
+  expect.error(function() bracketed_window('next') end, 'window%(%).*direction.*one of')
 end
 
 -- No test for adding to jumplist because it is not designed to move cursor
@@ -3215,6 +3240,8 @@ end
 
 T['yank()'] = new_set()
 
+local bracketed_yank = forward_lua('MiniBracketed.yank')
+
 -- local get_yank = function() return end
 -- local set_yank = function(x) end
 
@@ -3244,7 +3271,7 @@ local setup_yank = function(...)
   local yanks = vim.tbl_map(function(x) return x[1] end, yank_entries)
 
   local validate = function(direction, id_ref, opts)
-    child.lua('MiniBracketed.yank(...)', { direction, opts })
+    bracketed_yank(direction, opts)
     eq(get_lines(), yanks[id_ref])
   end
 
@@ -3758,8 +3785,8 @@ T['yank()']['should reset advancing on buffer change'] = function()
 end
 
 T['yank()']['validates `direction`'] = function()
-  expect.error(function() child.lua('MiniBracketed.yank(1)') end, 'yank%(%).*direction.*one of')
-  expect.error(function() child.lua([[MiniBracketed.yank('next')]]) end, 'yank%(%).*direction.*one of')
+  expect.error(function() bracketed_yank(1) end, 'yank%(%).*direction.*one of')
+  expect.error(function() bracketed_yank('next') end, 'yank%(%).*direction.*one of')
 end
 
 -- No test for adding to jumplist because it is not designed to move cursor
@@ -3894,6 +3921,8 @@ end
 -- Main tests are in `yank()`
 T['register_put_region()'] = new_set()
 
+local register_put_region = forward_lua('MiniBracketed.register_put_region')
+
 T['register_put_region()']['is present'] = function()
   eq(child.lua_get('type(MiniBracketed.register_put_region)'), 'function')
 end
@@ -3908,7 +3937,7 @@ T['register_put_region()']['uses `[` and `]` marks'] = function()
   -- - Change
   set_cursor(2, 0)
   type_keys('ciw', '<Esc>')
-  child.lua('MiniBracketed.register_put_region()')
+  register_put_region()
 
   eq(get_lines(), { 'xaxa', '', 'ccc' })
   -- - Yank history at this point: { 'x', 'bbb' }
@@ -3918,7 +3947,7 @@ T['register_put_region()']['uses `[` and `]` marks'] = function()
   -- - Yank
   set_cursor(3, 0)
   type_keys('yiw')
-  child.lua('MiniBracketed.register_put_region()')
+  register_put_region()
 
   eq(get_lines(), { 'xaxa', 'x', 'ccc' })
   -- - Yank history at this point: { 'x', 'bbb', 'ccc' }
@@ -3929,29 +3958,26 @@ end
 T['advance()'] = new_set()
 
 local make_iterator = function(init_state)
-  child.lua([[
-    _G.iterator = {}
-
-    _G.iterator.next = function(id)
+  child.lua.iterator = {
+    next = function(id)
       if id == nil then return -1 end
       if 5 <= id then return end
       return id + 1
-    end
-
-    _G.iterator.prev = function(id)
+    end,
+    prev = function(id)
       if id == nil then return -2 end
       if id <= 1 then return end
       return id - 1
-    end
-
-    _G.iterator.start_edge = 0
-    _G.iterator.end_edge = 6
-  ]])
-  child.lua('_G.iterator.state = ' .. tostring(init_state))
+    end,
+    start_edge = 0,
+    end_edge = 6,
+    state = init_state,
+  }
 end
 
 local advance = function(direction, opts)
-  return child.lua_get('MiniBracketed.advance(iterator, ...)', { direction, opts })
+  child.lua.direction, child.lua.opts = direction, opts
+  return child.lua['MiniBracketed.advance(iterator, direction, opts)']
 end
 
 T['advance()']['works'] = function()
@@ -4005,7 +4031,7 @@ T['advance()']['handles `nil` states'] = function()
 
   -- `state = nil`
   make_iterator(3)
-  child.lua('_G.iterator.state = nil')
+  child.lua['iterator.state'] = nil
 
   eq(advance('forward'), -1)
   eq(advance('backward'), -2)
@@ -4014,7 +4040,7 @@ T['advance()']['handles `nil` states'] = function()
 
   -- `start_edge = nil`
   make_iterator(3)
-  child.lua('_G.iterator.start_edge = nil')
+  child.lua['iterator.start_edge'] = nil
 
   eq(advance('forward'), 4)
   eq(advance('backward'), 2)
@@ -4023,7 +4049,7 @@ T['advance()']['handles `nil` states'] = function()
 
   -- `end_edge = nil`
   make_iterator(3)
-  child.lua('_G.iterator.end_edge = nil')
+  child.lua['iterator.end_edge'] = nil
 
   eq(advance('forward'), 4)
   eq(advance('backward'), 2)
@@ -4226,7 +4252,8 @@ T['Mappings']['diagnostic']['works'] = function()
   local all = cur_pos_tbl.all
   local n = #all
 
-  child.lua('MiniBracketed.config.diagnostic.options = { severity = { min = vim.diagnostic.severity.HINT } }')
+  child.lua['MiniBracketed.config.diagnostic.options'] =
+    { severity = { min = child.lua['vim.diagnostic.severity.HINT'] } }
 
   -- Normal mode
   validate_move(all[3], '[D', all[1])
@@ -4280,7 +4307,8 @@ end
 T['Mappings']['diagnostic']['works with multicursor'] = function()
   if child.fn.has('nvim-0.13') == 0 then MiniTest.skip('Multicursor is available in Neovim>=0.13') end
 
-  child.lua('MiniBracketed.config.diagnostic.options = { severity = { min = vim.diagnostic.severity.HINT } }')
+  child.lua['MiniBracketed.config.diagnostic.options'] =
+    { severity = { min = child.lua['vim.diagnostic.severity.HINT'] } }
   local lines = { '1', 'Error 2', '3', 'Error 4', '5', 'Error 6', '7', 'Error 8', '9', 'Error 10', '11' }
 
   local severity_err = child.lua_get('vim.diagnostic.severity.ERROR')

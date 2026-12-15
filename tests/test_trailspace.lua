@@ -12,6 +12,10 @@ local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local get_lines = function(...) return child.get_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
+
+-- Common test wrappers
+local highlight = forward_lua('MiniTrailspace.highlight')
 
 -- Make helpers
 local ensure_no_highlighting = function() child.fn.clearmatches() end
@@ -84,7 +88,7 @@ T['highlight()'] = new_set({ hooks = { pre_case = ensure_no_highlighting } })
 
 T['highlight()']['works'] = function()
   child.expect_screenshot()
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   child.expect_screenshot()
 end
 
@@ -99,9 +103,9 @@ T['highlight()']['respects `config.only_in_normal_buffers`'] = new_set({
   },
 }, {
   test = function(option_value, buftype)
-    child.lua('MiniTrailspace.config.only_in_normal_buffers = ' .. tostring(option_value))
+    child.lua['MiniTrailspace.config.only_in_normal_buffers'] = option_value
     child.bo.buftype = buftype
-    child.lua('MiniTrailspace.highlight()')
+    highlight()
     child.expect_screenshot()
   end,
 })
@@ -109,7 +113,7 @@ T['highlight()']['respects `config.only_in_normal_buffers`'] = new_set({
 T['highlight()']['respects `vim.b.minitrailspace_config`'] = function()
   child.b.minitrailspace_config = { only_in_normal_buffers = false }
   child.bo.buftype = 'nofile'
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   -- Should highlight
   child.expect_screenshot()
 end
@@ -120,28 +124,28 @@ T['highlight()']['works only in Normal mode'] = new_set({
   test = function(mode_key)
     if mode_key == 'v' then child.tweak_visual_guicursor() end
     type_keys(mode_key)
-    child.lua('MiniTrailspace.highlight()')
+    highlight()
     -- Should be no highlighting
     child.expect_screenshot()
   end,
 })
 
 T['highlight()']['does not unnecessarily create match entry'] = function()
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   local matches = child.fn.getmatches()
   eq(#matches, 1)
 
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   eq(child.fn.getmatches(), matches)
 end
 
 T['highlight()']['works after `clearmatches()`'] = function()
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   child.fn.clearmatches()
   -- Should be no highlight
   child.expect_screenshot()
 
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   -- Should be highlighted again
   child.expect_screenshot()
 end
@@ -151,7 +155,7 @@ T['highlight()']['respects `vim.{g,b}.minitrailspace_disable`'] = new_set({
 }, {
   test = function(var_type)
     child[var_type].minitrailspace_disable = true
-    child.lua('MiniTrailspace.highlight()')
+    highlight()
     -- Should show no highlight
     child.expect_screenshot()
   end,
@@ -159,7 +163,7 @@ T['highlight()']['respects `vim.{g,b}.minitrailspace_disable`'] = new_set({
 
 T['unhighlight()'] = new_set({
   hooks = {
-    pre_case = function() child.lua('MiniTrailspace.highlight()') end,
+    pre_case = function() highlight() end,
   },
 })
 
@@ -177,20 +181,22 @@ end
 
 T['trim()'] = new_set()
 
+local trim = forward_lua('MiniTrailspace.trim')
+
 T['trim()']['works'] = function()
-  child.lua('MiniTrailspace.trim()')
+  trim()
   eq(get_lines(), example_trimmed_lines)
 end
 
 T['trim()']['does not move cursor'] = function()
   set_cursor(4, 1)
-  child.lua('MiniTrailspace.trim()')
+  trim()
   eq(get_cursor(), { 4, 1 })
 end
 
 T['trim()']['does not update search pattern'] = function()
   type_keys('/', 'aa', '<CR>')
-  child.lua('MiniTrailspace.trim()')
+  trim()
   eq(child.fn.getreg('/'), 'aa')
 end
 
@@ -231,7 +237,7 @@ end
 T['Trailspace autohighlighting'] = new_set()
 
 T['Trailspace autohighlighting']['respects InsertEnter/InsertLeave'] = function()
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   child.expect_screenshot()
 
   child.cmd('startinsert')
@@ -242,7 +248,7 @@ T['Trailspace autohighlighting']['respects InsertEnter/InsertLeave'] = function(
 end
 
 T['Trailspace autohighlighting']['respects BufEnter/BufLeave'] = function()
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   child.expect_screenshot()
 
   child.cmd('doautocmd BufLeave')
@@ -254,7 +260,7 @@ end
 
 T['Trailspace autohighlighting']['respects WinEnter/WinLeave'] = function()
   child.set_size(10, 40)
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
   child.cmd('edit bbb | vsplit | edit aaa')
   for _, buf_id in ipairs(child.api.nvim_list_bufs()) do
     child.api.nvim_buf_set_lines(buf_id, 0, -1, true, example_lines)
@@ -272,7 +278,7 @@ T['Trailspace autohighlighting']['respects WinEnter/WinLeave'] = function()
 end
 
 T['Trailspace autohighlighting']['respects OptionSet'] = function()
-  child.lua('MiniTrailspace.highlight()')
+  highlight()
 
   child.bo.buftype = 'nowrite'
   child.expect_screenshot()

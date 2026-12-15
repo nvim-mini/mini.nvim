@@ -291,13 +291,12 @@ T['active()/inactive()'] = new_set({
 
 T['active()/inactive()']['respects `config.content`'] = function(field)
   unload_module()
-  local command =
-    string.format([[require('mini.statusline').setup({ content = { %s = function() return 'aaa' end } })]], field)
-  child.lua(command)
+  child.lua.config = { content = { [field] = function() return 'aaa' end } }
+  child.lua('require("mini.statusline").setup(_G.config)')
   eq(eval_content(field), 'aaa')
 
-  command = string.format([[vim.b.ministatusline_config = { content = { %s = function() return 'bbb' end } }]], field)
-  child.lua(command)
+  child.lua.b_config = { content = { [field] = function() return 'bbb' end } }
+  child.lua('vim.b.ministatusline_config = _G.b_config')
   eq(eval_content(field), 'bbb')
 end
 
@@ -334,8 +333,8 @@ T['section_diagnostics()']['works'] = function()
 
   -- Should return empty string if no diagnostic entries is set
   child.cmd('buffer #')
-  child.lua('vim.diagnostic.get = function(...) return {} end')
-  child.lua('vim.diagnostic.count = function(...) return {} end')
+  child.lua['vim.diagnostic.get'] = function() return {} end
+  child.lua['vim.diagnostic.count'] = function() return {} end
   child.cmd('doautocmd DiagnosticChanged')
   eq(child.lua_get('MiniStatusline.section_diagnostics({})'), '')
 end
@@ -360,7 +359,7 @@ T['section_diagnostics()']['respects `args.signs`'] = function()
 end
 
 T['section_diagnostics()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get([[MiniStatusline.section_diagnostics({})]]), 'Diag E4 W3 I2 H1')
 
   -- Should also use buffer local config
@@ -374,8 +373,8 @@ T['section_diagnostics()']['works in not normal buffers'] = function()
   child.cmd('doautocmd DiagnosticChanged')
   eq(child.lua_get('MiniStatusline.section_diagnostics({})'), ' E4 W3 I2 H1')
 
-  child.lua('vim.diagnostic.get = function(...) return {} end')
-  child.lua('vim.diagnostic.count = function(...) return {} end')
+  child.lua['vim.diagnostic.get'] = function() return {} end
+  child.lua['vim.diagnostic.count'] = function() return {} end
   child.cmd('doautocmd DiagnosticChanged')
   eq(child.lua_get('MiniStatusline.section_diagnostics({})'), '')
 end
@@ -416,7 +415,7 @@ T['section_lsp()']['respects `args.icon`'] = function()
 end
 
 T['section_lsp()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get('MiniStatusline.section_lsp({})'), 'LSP +')
 
   -- Should also use buffer local config
@@ -454,7 +453,7 @@ T['section_fileinfo()']['respects `config.use_icons`'] = function()
   mock_buffer_size(10)
   child.bo.filetype = 'text'
 
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   validate_fileinfo('', '^text...')
 
   -- Should also use buffer local config
@@ -463,7 +462,7 @@ T['section_fileinfo()']['respects `config.use_icons`'] = function()
 end
 
 T['section_fileinfo()']["can fall back to 'nvim-web-devicons'"] = function()
-  child.lua('_G.MiniIcons = nil')
+  child.lua.MiniIcons = nil
   reload_module()
 
   -- Mock 'nvim-web-devicons'
@@ -575,7 +574,7 @@ T['section_git()']['respects `args.icon`'] = function()
 end
 
 T['section_git()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get([[MiniStatusline.section_git({})]]), 'Git main|bisect (MM)')
 
   -- Should also use buffer local config
@@ -625,7 +624,7 @@ T['section_diff()']['respects `args.icon`'] = function()
 end
 
 T['section_diff()']['respects `config.use_icons`'] = function()
-  child.lua('MiniStatusline.config.use_icons = false')
+  child.lua['MiniStatusline.config.use_icons'] = false
   eq(child.lua_get([[MiniStatusline.section_diff({})]]), 'Diff #4 +3 ~2 -1')
 
   -- Should also use buffer local config
@@ -744,7 +743,7 @@ end
 
 T['section_searchcount()']['respects `args.options`'] = function()
   -- Disable recomputation from section in default content
-  child.lua([[MiniStatusline.config.content.active = function() return '%f' end]])
+  child.lua['MiniStatusline.config.content.active'] = function() return '%f' end
   set_lines({ '', 'a a a ' })
   type_keys('/', 'a', '<CR>')
 
@@ -769,13 +768,13 @@ T['Default content']['active'] = new_set({
     pre_case = function()
       child.set_size(5, 160)
 
-      child.lua('require("mini.icons").setup()')
+      mock_miniicons()
       child.cmd('edit tests/dir-statusline/mocked.lua')
       child.bo.fileencoding = 'utf-8'
       mock_buffer_size(10)
 
       -- Mock filename section to use relative path for consistent screenshots
-      child.lua([[MiniStatusline.section_filename = function() return '%f%m%r' end]])
+      child.lua['MiniStatusline.section_filename'] = function() return '%f%m%r' end
       mock_diagnostics()
       mock_lsp()
       mock_minigit()
@@ -802,10 +801,8 @@ end
 
 T['Default content']['inactive is evaluated in the context of its window'] = function()
   child.set_size(10, 30)
-  child.lua([[
-    local f = function() return vim.api.nvim_get_current_win() end
-    MiniStatusline.config.content = { active = f, inactive = f }
-  ]])
+  local f = function() return vim.api.nvim_get_current_win() end
+  child.lua['MiniStatusline.config.content'] = { active = f, inactive = f }
   child.cmd('wincmd =')
   child.cmd('redraw!')
   child.expect_screenshot()

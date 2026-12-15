@@ -104,27 +104,20 @@ local set_index_from_ref = function(ref) set_index(make_ref_index_full(ref)) end
 
 -- Common mocks
 local mock_ui_select = function(choice_index)
-  local lua_cmd = string.format(
-    [[
-    vim.ui.select = function(items, opts, on_choice)
-      log('ui_select', { items = items, prompt = opts.prompt })
-      on_choice(items[%s], %s)
-    end]],
-    choice_index,
-    choice_index
-  )
-  child.lua(lua_cmd)
+  child.lua.choice_index = choice_index
+  child.lua['vim.ui.select'] = function(items, opts, on_choice)
+    log('ui_select', { items = items, prompt = opts.prompt })
+    on_choice(items[_G.choice_index], _G.choice_index)
+  end
 end
 
 local mock_ui_input = function(input)
-  child.lua('_G.mock_input = ' .. vim.inspect(input))
-  child.lua([[
-    _G.ui_input_orig = _G.ui_input_orig or vim.ui.input
-    vim.ui.input = function(opts, on_confirm)
-      log('ui_input', opts.prompt)
-      on_confirm(_G.mock_input)
-    end
-  ]])
+  child.lua('_G.ui_input_orig = _G.ui_input_orig or vim.ui.input')
+  child.lua.mock_input = input
+  child.lua['vim.ui.input'] = function(opts, on_confirm)
+    log('ui_input', opts.prompt)
+    on_confirm(_G.mock_input)
+  end
 end
 
 -- Time constants
@@ -141,8 +134,7 @@ local T = new_set({
       cleanup()
 
       -- Make `stdpath('data')` point to test directory
-      local lua_cmd = string.format([[vim.uv.os_setenv('XDG_DATA_HOME', %s)]], vim.inspect(xdg_data_home))
-      child.lua(lua_cmd)
+      child.fn.setenv('XDG_DATA_HOME', xdg_data_home)
 
       -- Load module
       load_module()
@@ -790,14 +782,13 @@ T['list_paths()']['respects `opts.filter`'] = function()
   }
   set_index_from_ref(ref_index)
 
-  child.lua([[
-    _G.filter = function(...)
-      log('filter', { ... })
-      local path_data = ({ ... })[1]
-      return path_data.count > 1
-    end]])
+  child.lua.filter = function(...)
+    log('filter', { ... })
+    local path_data = ({ ... })[1]
+    return path_data.count > 1
+  end
 
-  child.lua('_G.cwd = ' .. vim.inspect(make_testpath('dir_1')))
+  child.lua.cwd = make_testpath('dir_1')
   eq(child.lua_get([[MiniVisits.list_paths(cwd, { filter = _G.filter })]]), { make_testpath('dir_1', 'file_1-1') })
 
   local filter_log = child.get_log('filter')
@@ -818,15 +809,14 @@ T['list_paths()']['respects `opts.sort`'] = function()
   }
   set_index_from_ref(ref_index)
 
-  child.lua([[
-    _G.sort = function(...)
-      log('sort', { ... })
-      local path_data_arr = vim.deepcopy(({ ... })[1])
-      table.sort(path_data_arr, function(a, b) return a.count < b.count end)
-      return path_data_arr
-    end]])
+  child.lua.sort = function(...)
+    log('sort', { ... })
+    local path_data_arr = vim.deepcopy(({ ... })[1])
+    table.sort(path_data_arr, function(a, b) return a.count < b.count end)
+    return path_data_arr
+  end
 
-  child.lua('_G.cwd = ' .. vim.inspect(make_testpath('dir_1')))
+  child.lua.cwd = make_testpath('dir_1')
   eq(
     child.lua_get([[MiniVisits.list_paths(_G.cwd, { sort = _G.sort })]]),
     { make_testpath('dir_1', 'file_1-2'), make_testpath('dir_1', 'file_1-1') }
@@ -844,8 +834,8 @@ T['list_paths()']['respects `opts.sort`'] = function()
 end
 
 T['list_paths()']['allows `opts.sort` to return non-related array'] = function()
-  child.lua([[_G.sort = function() return { { path = 'bb' }, { path = 'aa' } } end]])
-  eq(child.lua_get([[MiniVisits.list_paths('', { sort = _G.sort })]]), { 'bb', 'aa' })
+  child.lua.sort = function() return { { path = 'bb' }, { path = 'aa' } } end
+  eq(child.lua_get('MiniVisits.list_paths("", { sort = _G.sort })'), { 'bb', 'aa' })
 end
 
 T['list_paths()']['properly merges visit data for filter and sort'] = function()
@@ -863,17 +853,16 @@ T['list_paths()']['properly merges visit data for filter and sort'] = function()
   }
   set_index_from_ref(ref_index)
 
-  child.lua([[
-    _G.filter = function(...)
-      log('filter', { ... })
-      return true
-    end
-    _G.sort = function(...)
-      log('sort', { ... })
-      return ({...})[1]
-    end]])
+  child.lua.filter = function(...)
+    log('filter', { ... })
+    return true
+  end
+  child.lua.sort = function(...)
+    log('sort', { ... })
+    return ({ ... })[1]
+  end
 
-  child.lua_get([[MiniVisits.list_paths('', { filter = _G.filter, sort = _G.sort })]])
+  child.lua('MiniVisits.list_paths("", { filter = _G.filter, sort = _G.sort })')
 
   -- Filter
   local filter_log = child.get_log('filter')
@@ -917,21 +906,14 @@ end
 T['list_paths()']['respects `config.list`'] = function()
   set_index_from_ref({ dir_1 = { file = { count = 1, latest = 10 } } })
 
-  child.lua([[
-    _G.filter = function()
-      _G.filter_been_here = true
-      return true
-    end
-    _G.sort = function(...)
-      _G.sort_been_here = true
-      return ({...})[1]
-    end]])
+  child.lua('_G.filter = _G.with_args_log(function() return true end, "filter")')
+  child.lua('_G.sort = _G.with_args_log(function(...) return ({...})[1] end, "sort")')
   child.lua('MiniVisits.config.list = { filter = _G.filter, sort = _G.sort }')
 
   list_paths('')
 
-  eq(child.lua_get('_G.filter_been_here'), true)
-  eq(child.lua_get('_G.sort_been_here'), true)
+  eq(child.get_n_log('filter') > 0, true)
+  eq(child.get_n_log('sort') > 0, true)
 end
 
 T['list_paths()']['validates arguments'] = function()
@@ -997,14 +979,13 @@ T['list_labels()']['respects `opts.filter`'] = function()
   }
   set_index_from_ref(ref_index)
 
-  child.lua([[
-    _G.filter = function(...)
-      log('filter', { ... })
-      local path_data = ({ ... })[1]
-      return path_data.count > 1
-    end]])
+  child.lua['_G.filter'] = function(...)
+    log('filter', { ... })
+    local path_data = ({ ... })[1]
+    return path_data.count > 1
+  end
 
-  child.lua('_G.cwd = ' .. vim.inspect(make_testpath('dir_1')))
+  child.lua.cwd = make_testpath('dir_1')
   eq(child.lua_get([[MiniVisits.list_labels('', cwd, { filter = _G.filter })]]), { 'aaa', 'xxx' })
 
   local filter_log = child.get_log('filter')
@@ -1031,11 +1012,10 @@ T['list_labels()']['properly merges visit data for filter'] = function()
   }
   set_index_from_ref(ref_index)
 
-  child.lua([[
-    _G.filter = function(...)
-      log('filter', { ... })
-      return true
-    end]])
+  child.lua['_G.filter'] = function(...)
+    log('filter', { ... })
+    return true
+  end
 
   child.lua_get([[MiniVisits.list_labels('', '', { filter = _G.filter })]])
 
@@ -1079,15 +1059,11 @@ end
 T['list_labels()']['respects `config.list`'] = function()
   set_index_from_ref({ dir_1 = { file = { count = 1, labels = { xxx = true }, latest = 10 } } })
 
-  child.lua([[
-    _G.filter = function()
-      _G.filter_been_here = true
-      return true
-    end]])
+  child.lua('_G.filter = _G.with_args_log(function() return true end, "filter")')
   child.lua('MiniVisits.config.list = { filter = _G.filter }')
 
   list_labels('', '')
-  eq(child.lua_get('_G.filter_been_here'), true)
+  eq(child.get_n_log('filter') > 0, true)
 end
 
 T['list_labels()']['validates arguments'] = function()
@@ -1102,10 +1078,8 @@ T['select_path()'] = new_set({
   hooks = {
     pre_case = function()
       -- Ensure consistent path separator
-      child.lua([[
-        local getcwd_orig = vim.fn.getcwd
-        vim.fn.getcwd = function() return (getcwd_orig():gsub('\\', '/')) end
-      ]])
+      child.lua('_G.getcwd_orig = vim.fn.getcwd')
+      child.lua['vim.fn.getcwd'] = function() return (_G.getcwd_orig():gsub('\\', '/')) end
     end,
   },
 })
@@ -1236,11 +1210,10 @@ T['select_path()']['forwards arguments to `list_paths()`'] = function()
   set_index_from_ref(ref_index)
 
   child.fn.chdir(make_testpath('dir_1'))
-  child.lua([[
-    MiniVisits.list_paths = function(...)
-      _G.list_paths_args = { ... }
-      return { 'file' }
-    end]])
+  child.lua['MiniVisits.list_paths'] = function(...)
+    _G.list_paths_args = { ... }
+    return { 'file' }
+  end
 
   mock_ui_select(1)
   select_path('aaa', { opts = true })
@@ -1345,20 +1318,18 @@ T['select_label()']['forwards arguments to `list_labels()` and `select_path()`']
   set_index_from_ref(ref_index)
 
   child.fn.chdir(make_testpath('dir_1'))
-  child.lua([[
-    MiniVisits.list_labels = function(...)
-      _G.list_labels_args = { ... }
-      return { 'aaa' }
-    end
-    MiniVisits.select_path = function(...) _G.select_path_args = { ... } end]])
+  child.lua('MiniVisits.list_labels = _G.with_args_log(function() return { "aaa" } end, "list_labels")')
+  child.lua('MiniVisits.select_path = _G.with_args_log(function() end, "select_path")')
 
   mock_ui_select(1)
   select_label('path', 'cwd', { opts = true })
 
-  eq(child.lua_get('_G.list_labels_args'), { 'path', 'cwd', { opts = true } })
-  eq(child.lua_get('_G.select_path_args[1]'), 'cwd')
+  validate_log('list_labels', { { 'path', 'cwd', { opts = true } } })
+  -- TODO: forward_lua
+  local select_path_log = helpers.sanitize(child.lua['get_log("select_path")'])
+  eq(select_path_log, { { 'cwd', { filter = 'function', opts = true } } })
 
-  child.lua('_G.passed_filter = _G.select_path_args[2].filter')
+  child.lua('_G.passed_filter = get_log("select_path")[1][2].filter')
   eq(child.lua_get([[_G.passed_filter({ labels = { aaa = true } })]]), true)
   eq(child.lua_get([[_G.passed_filter({ labels = { bbb = true } }) == true]]), false)
 end
@@ -1463,7 +1434,7 @@ T['iterate_paths()']['reuses current buffer when opening path'] = function()
 end
 
 T['iterate_paths()']['does not track visit'] = function()
-  child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+  child.lua['MiniVisits.config.track.delay'] = test_track_delay
   setup_index_for_iterate()
   local init_index = get_index()
 
@@ -1507,8 +1478,8 @@ T['iterate_paths()']['respects `opts.filter`'] = function()
 end
 
 T['iterate_paths()']['respects `opts.sort`'] = function()
-  child.lua([[_G.sort = function() return { { path = 'new-file' } } end]])
-  child.lua([[MiniVisits.iterate_paths('first', nil, { sort = _G.sort })]])
+  child.lua.sort = function() return { { path = 'new-file' } } end
+  child.lua('MiniVisits.iterate_paths("first", nil, { sort = _G.sort })')
   validate_buf_name(0, 'new-file')
 end
 
@@ -1546,7 +1517,7 @@ end
 T['get_index()'] = new_set()
 
 T['get_index()']['works'] = function()
-  child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+  child.lua['MiniVisits.config.track.delay'] = test_track_delay
   eq(get_index(), {})
 
   local path = make_testpath('file')
@@ -1567,16 +1538,14 @@ end
 T['set_index()'] = new_set()
 
 T['set_index()']['works'] = function()
-  child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+  child.lua['MiniVisits.config.track.delay'] = test_track_delay
 
   local path, cwd = make_testpath('file'), getcwd()
-  child.lua(string.format('_G.path, _G.cwd = %s, %s', vim.inspect(path), vim.inspect(cwd)))
-  child.lua([[
-    _G.index_ref = { [vim.fn.getcwd():gsub('\\', '/')] = { [_G.path] = { count = 1, latest = 10 } } }
-    MiniVisits.set_index(_G.index_ref)
-  ]])
+  local index = { [cwd] = { [path] = { count = 1, latest = 10 } } }
+  child.lua.index_ref = index
+  child.lua('MiniVisits.set_index(_G.index_ref)')
 
-  eq(get_index(), { [cwd] = { [path] = { count = 1, latest = 10 } } })
+  eq(get_index(), index)
 
   -- Should set table copy
   edit(path)
@@ -1589,8 +1558,8 @@ T['set_index()']['treats set index as whole history and not only current session
   local store_path = make_temppath('tmp-index')
   child.fn.writefile({ 'return { aaa = { bbb = { count = 10, latest = 10 } } }' }, store_path)
 
-  child.lua('MiniVisits.config.track.delay = 10')
-  child.lua('MiniVisits.config.store.path = ' .. vim.inspect(store_path))
+  child.lua['MiniVisits.config.track.delay'] = 10
+  child.lua['MiniVisits.config.store.path'] = store_path
 
   local path, cwd = make_testpath('file'), getcwd()
   set_index({ [cwd] = { [path] = { count = 1, latest = child_time() } } })
@@ -1657,15 +1626,15 @@ T['normalize_index()']['works'] = function()
   set_index(index)
 
   -- Should return the output of `MiniVisits.gen_normalize.default` by default
-  child.lua([[MiniVisits.gen_normalize.default = function()
+  child.lua['MiniVisits.gen_normalize.default'] = function()
     return function(...)
-      _G.normalize_args = { ... }
+      log('test', { ... })
       return ...
     end
-  end]])
+  end
 
   eq(normalize_index(), index)
-  eq(child.lua_get('_G.normalize_args'), { index })
+  validate_log('test', { { index } })
 
   -- Should respect input even if there is session index present
   local index_2 = { cwd = { path = { count = 1, latest = 10 } } }
@@ -1678,17 +1647,13 @@ T['normalize_index()']['respects `config.store.normalize`'] = function()
   set_index(index)
 
   -- Should return the output of `MiniVisits.gen_normalize.default` by default
-  child.lua([[MiniVisits.config.store.normalize = function(...)
-    _G.normalize_args = { ... }
-    return ...
-  end]])
-
+  child.lua('MiniVisits.config.store.normalize = _G.with_args_log(function(...) return ... end, "test")')
   eq(normalize_index(), index)
-  eq(child.lua_get('_G.normalize_args'), { index })
+  validate_log('test', { { index } })
 end
 
 T['normalize_index()']['validates output'] = function()
-  child.lua('MiniVisits.config.store.normalize = function() return 1 end')
+  child.lua['MiniVisits.config.store.normalize'] = function() return 1 end
   expect.error(normalize_index, '`index` after normalization')
 end
 
@@ -1740,10 +1705,10 @@ T['write_index()']['works'] = function()
   set_index(index)
 
   -- Should call `normalize_index` and write its output
-  child.lua([[MiniVisits.normalize_index = function(index)
-    _G.input_index = vim.deepcopy(index)
+  child.lua['MiniVisits.normalize_index'] = function(input_index)
+    _G.input_index = vim.deepcopy(input_index)
     return { aaa = { bbb = { count = 10, latest = 10 } } }
-  end]])
+  end
 
   write_index()
   local store_path = child.lua_get('MiniVisits.config.store.path')
@@ -1873,13 +1838,12 @@ T['gen_sort'] = new_set()
 T['gen_sort']['default()'] = new_set()
 
 local validate_gen_sort = function(method, path_data_arr, recency_weight, ref_paths)
-  child.lua([[_G.path_data_arr = ]] .. vim.inspect(path_data_arr))
-  child.lua([[_G.path_data_arr_ref = vim.deepcopy(_G.path_data_arr)]])
+  child.lua.path_data_arr = path_data_arr
+  child.lua('_G.path_data_arr_ref = vim.deepcopy(_G.path_data_arr)')
 
-  local out = child.lua_get(
-    'MiniVisits.gen_sort.' .. method .. '(...)(_G.path_data_arr)',
-    { { recency_weight = recency_weight } }
-  )
+  child.lua.method = method
+  child.lua.opts = { recency_weight = recency_weight }
+  local out = child.lua_get('MiniVisits.gen_sort[_G.method](_G.opts)(_G.path_data_arr)')
   local out_paths = vim.tbl_map(function(x) return x.path end, out)
   eq(out_paths, ref_paths)
 
@@ -1939,8 +1903,10 @@ T['gen_normalize'] = new_set()
 T['gen_normalize']['default()'] = new_set()
 
 local validate_default_normalize = function(opts, index_input, index_ref)
-  child.lua('_G.normalize = MiniVisits.gen_normalize.default(...)', { opts })
-  eq(child.lua_get('_G.normalize(...)', { index_input }), index_ref)
+  child.lua.opts = opts
+  child.lua('_G.normalize = MiniVisits.gen_normalize.default(_G.opts)')
+  child.lua.index_input = index_input
+  eq(child.lua_get('_G.normalize(_G.index_input)'), index_ref)
 end
 
 T['gen_normalize']['default()']['works'] = function()
@@ -2140,7 +2106,7 @@ T['Tracking']['works'] = function()
 end
 
 T['Tracking']['registers only normal buffers'] = function()
-  child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+  child.lua['MiniVisits.config.track.delay'] = test_track_delay
 
   -- Scratch buffer
   local buf_id = child.api.nvim_create_buf(false, true)
@@ -2155,7 +2121,7 @@ T['Tracking']['registers only normal buffers'] = function()
 end
 
 T['Tracking']['can register directories'] = function()
-  child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+  child.lua['MiniVisits.config.track.delay'] = test_track_delay
 
   local path = make_testpath('dir1')
   edit(path)
@@ -2164,7 +2130,7 @@ T['Tracking']['can register directories'] = function()
 end
 
 T['Tracking']['does not register same path twice in a row'] = function()
-  child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+  child.lua['MiniVisits.config.track.delay'] = test_track_delay
 
   local path = make_testpath('file')
   edit(path)
@@ -2181,7 +2147,7 @@ T['Tracking']['does not register same path twice in a row'] = function()
 end
 
 T['Tracking']['is done on `BufEnter` by default'] = function()
-  child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+  child.lua['MiniVisits.config.track.delay'] = test_track_delay
 
   local path, path_2 = make_testpath('file'), make_testpath('dir1', 'file1-1')
   edit(path)
@@ -2226,7 +2192,7 @@ T['Tracking']['can have `config.track.event = ""` to disable tracking'] = functi
 end
 
 T['Tracking']['can have `config.track.delay = 0`'] = function()
-  child.lua('MiniVisits.config.track.delay = 0')
+  child.lua['MiniVisits.config.track.delay'] = 0
   local path = make_testpath('file')
   edit(path)
   validate_index_entry('', path, { count = 1 })
@@ -2236,7 +2202,7 @@ T['Tracking']['respects `vim.{g,b}.minivisits_disable`'] = new_set({
   parametrize = { { 'g' }, { 'b' } },
 }, {
   test = function(var_type)
-    child.lua('MiniVisits.config.track.delay = ' .. test_track_delay)
+    child.lua['MiniVisits.config.track.delay'] = test_track_delay
     local path, path_2 = make_testpath('file'), make_testpath('dir1', 'file1-1')
 
     -- Setting variable after event but before delay expired should work
@@ -2275,16 +2241,14 @@ T['Storing']['respects `config.store.autowrite`'] = function()
   eq(child.fn.filereadable(store_path), 0)
 
   -- Should be respected even if set after `setup()`
-  child.lua('MiniVisits.config.store.autowrite = false')
+  child.lua['MiniVisits.config.store.autowrite'] = false
   child.cmd('doautocmd VimLeavePre')
   eq(child.fn.filereadable(store_path), 0)
 end
 
 T['Storing']['respects `config.store.normalize`'] = function()
-  child.lua([[MiniVisits.config.store.normalize = function(...)
-    _G.normalize_args = { ... }
-    return { dir = { file = { count = 10, latest = 100 } } }
-  end]])
+  child.lua.f = function() return { dir = { file = { count = 10, latest = 100 } } } end
+  child.lua('MiniVisits.config.store.normalize = _G.with_args_log(_G.f, "test")')
   child.cmd('doautocmd VimLeavePre')
   local store_path = child.lua_get('MiniVisits.config.store.path')
   eq(
@@ -2292,12 +2256,12 @@ T['Storing']['respects `config.store.normalize`'] = function()
     'return {\n  dir = {\n    file = {\n      count = 10,\n      latest = 100\n    }\n  }\n}'
   )
 
-  eq(child.lua_get('_G.normalize_args'), { {} })
+  validate_log('test', { { {} } })
 end
 
 T['Storing']['respects `config.store.path`'] = function()
   local store_path = make_temppath('test-index')
-  child.lua('MiniVisits.config.store.path = ' .. vim.inspect(store_path))
+  child.lua['MiniVisits.config.store.path'] = store_path
 
   child.stop()
   eq(vim.fn.readfile(store_path), { 'return {}' })

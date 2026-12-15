@@ -119,7 +119,7 @@ T['setup()']['can customize icons'] = function()
 end
 
 T['setup()']['customization respects `vim.filetype.match()` fallback'] = function()
-  child.lua([[vim.filetype.add({ extension = { myext = 'extinguisher' } })]])
+  child.lua('vim.filetype.add({ extension = { myext = "extinguisher" } })')
 
   load_module({
     filetype = { extinguisher = { glyph = '󰻲', hl = 'MiniIconsRed' } },
@@ -277,7 +277,7 @@ T['get()']['works with "file" category'] = function()
 
   -- Should use full name in `vim.filetype.match()`
   validate('/etc/group', '󰫴', 'MiniIconsCyan', false)
-  child.lua([[vim.filetype.add({ pattern = { ['.*/dir/conf'] = 'conf' } })]])
+  child.lua('vim.filetype.add({ pattern = { [".*/dir/conf"] = "conf" } })')
   validate('/home/user/dir/conf', '󰒓', 'MiniIconsGrey', false)
 
   -- Cached data for basename should not affect full path resolution
@@ -289,19 +289,18 @@ T['get()']['works with "file" category'] = function()
 end
 
 T['get()']['respects `config.use_file_extension`'] = function()
-  child.lua([[
-    MiniIcons.setup({
-      extension = {
-        ['my.ext'] = { glyph = 'M', hl = 'Comment' },
-      },
-      use_file_extension = function(ext, file, ...)
-        log('ext', { ext, file, ... })
-        if ext == 'yml' then return nil end
-        if vim.endswith(ext, 'scm') then return false end
-        return true
-      end
-    })
-  ]])
+  child.lua.config = {
+    extension = {
+      ['my.ext'] = { glyph = 'M', hl = 'Comment' },
+    },
+    use_file_extension = function(ext, file, ...)
+      log('ext', { ext, file, ... })
+      if ext == 'yml' then return nil end
+      if vim.endswith(ext, 'scm') then return false end
+      return true
+    end,
+  }
+  child.lua('MiniIcons.setup(_G.config)')
 
   -- Should be called only once with proper arguments
   child.clear_log('ext')
@@ -309,7 +308,7 @@ T['get()']['respects `config.use_file_extension`'] = function()
   child.validate_log('ext', { { 'world.my.ext', 'hello.woRld.My.Ext' } })
 
   -- Should allow skipping extensions if returns not `true`
-  child.lua([[vim.filetype.add({ pattern = { ['.*/roles/.*/tasks/.*%.ya?ml'] = 'yaml.ansible' } })]])
+  child.lua('vim.filetype.add({ pattern = { [".*/roles/.*/tasks/.*%.ya?ml"] = "yaml.ansible" } })')
   eq(get('file', '/home/user/roles/a/tasks/hello.yml'), { '󱂚', 'MiniIconsGrey', false })
   eq(get('file', '/home/user/roles/a/tasks/hello.yaml'), { '', 'MiniIconsPurple', false })
   eq(get('file', '/hello.yml'), { '', 'MiniIconsPurple', false })
@@ -366,20 +365,20 @@ T['get()']['works with "os" category'] = function()
 end
 
 T['get()']['caches output'] = function()
-  local durations = child.lua([[
+  child.lua.bench = function()
     local file = 'complex.file.name.which.should.fall.back.to.vim.filetype.match'
-    local bench = function()
-      local start_time = vim.uv.hrtime()
-      MiniIcons.get('file', file)
-      return vim.uv.hrtime() - start_time
-    end
+    local start_time = vim.uv.hrtime()
+    MiniIcons.get('file', file)
+    return vim.uv.hrtime() - start_time
+  end
 
-    local dur_no_cache = bench()
-    local dur_cache = bench()
+  local durations = child.lua([[
+    local dur_no_cache = _G.bench()
+    local dur_cache = _G.bench()
 
     -- Calling `setup()` should reset cache
     MiniIcons.setup()
-    local dur_no_cache_2 = bench()
+    local dur_no_cache_2 = _G.bench()
 
     return { no_cache = dur_no_cache, cache = dur_cache, no_cache_2 = dur_no_cache_2 }
   ]])
@@ -393,27 +392,27 @@ T['get()']['adds to cache resolved output in its original category'] = function(
   -- - There should also be caching of both "file" and "extension" category
   --   resolving to "filetype", but as "filetype" is already very fast without
   --   caching, the benchmarking is not stable.
-  local durations = child.lua([[
-    local bench = function(category, name)
-      local start_time = vim.uv.hrtime()
-      MiniIcons.get(category, name)
-      return vim.uv.hrtime() - start_time
-    end
+  child.lua.bench = function(category, name)
+    local start_time = vim.uv.hrtime()
+    MiniIcons.get(category, name)
+    return vim.uv.hrtime() - start_time
+  end
 
+  local durations = child.lua([[
     -- "file" category resolving to manually tracked "extension"
-    local ext_manual_no_cache = bench('extension', 'lua')
+    local ext_manual_no_cache = _G.bench('extension', 'lua')
     MiniIcons.get('file', 'hello.py')
-    local ext_manual_cache = bench('extension', 'py')
+    local ext_manual_cache = _G.bench('extension', 'py')
 
     -- "file" category resolving to known (i.e. not fallback) "extension"
-    local ext_known_no_cache = bench('extension', 'txt')
+    local ext_known_no_cache = _G.bench('extension', 'txt')
     MiniIcons.get('file', 'hello.yml')
-    local ext_known_cache = bench('extension', 'yml')
+    local ext_known_cache = _G.bench('extension', 'yml')
 
     -- "file" category resolving to unknown "extension"
-    local ext_unknown_no_cache = bench('extension', 'myext')
+    local ext_unknown_no_cache = _G.bench('extension', 'myext')
     MiniIcons.get('file', 'hello.myotherext')
-    local ext_unknown_cache = bench('extension', 'myotherext')
+    local ext_unknown_cache = _G.bench('extension', 'myotherext')
 
     return {
       ext_manual_no_cache = ext_manual_no_cache,
@@ -434,22 +433,22 @@ T['get()']['adds to cache resolved output in its original category'] = function(
 end
 
 T['get()']['uses cached extension during "file" resolution'] = function()
-  local durations = child.lua([[
-    local bench = function(category, name)
-      local start_time = vim.uv.hrtime()
-      MiniIcons.get(category, name)
-      return vim.uv.hrtime() - start_time
-    end
+  child.lua.bench = function(category, name)
+    local start_time = vim.uv.hrtime()
+    MiniIcons.get(category, name)
+    return vim.uv.hrtime() - start_time
+  end
 
+  local durations = child.lua([[
     -- Known extension (i.e. not falling back to default)
-    local file_known_ext_no_cache = bench('file', 'hello.txt')
+    local file_known_ext_no_cache = _G.bench('file', 'hello.txt')
     MiniIcons.get('extension', 'yml')
-    local file_known_ext_cache = bench('file', 'world.yml')
+    local file_known_ext_cache = _G.bench('file', 'world.yml')
 
     -- Unknown extension (i.e. falling back to default)
-    local file_unknown_ext_no_cache = bench('file', 'hello.myext')
+    local file_unknown_ext_no_cache = _G.bench('file', 'hello.myext')
     MiniIcons.get('file', 'hello.myotherext')
-    local file_unknown_ext_cache = bench('file', 'world.myotherext')
+    local file_unknown_ext_cache = _G.bench('file', 'world.myotherext')
 
     return {
       file_known_ext_no_cache = file_known_ext_no_cache,
@@ -478,19 +477,19 @@ T['get()']['prefers user configured data over `vim.filetype.match()`'] = functio
     file = { ['complex.file.name.which.user.configured.to.not.fall.back.to.vim.filetype.match'] = { glyph = 'C' } },
   })
 
+  child.lua.bench = function(category, name)
+    local start_time = vim.uv.hrtime()
+    MiniIcons.get(category, name)
+    return vim.uv.hrtime() - start_time
+  end
+
   local durations = child.lua([[
-    local bench = function(category, name)
-      local start_time = vim.uv.hrtime()
-      MiniIcons.get(category, name)
-      return vim.uv.hrtime() - start_time
-    end
+    local ext_fallback = _G.bench('extension', 'not-supported-extension')
+    local ext_ext = _G.bench('extension', 'complex.extension.which.user.configured.to.not.fall.back.to.vim.filetype.match')
 
-    local ext_fallback = bench('extension', 'not-supported-extension')
-    local ext_ext = bench('extension', 'complex.extension.which.user.configured.to.not.fall.back.to.vim.filetype.match')
-
-    local file_fallback = bench('file', 'not-supported-file')
-    local file_file = bench('file', 'complex.file.name.which.user.configured.to.not.fall.back.to.vim.filetype.match')
-    local file_ext = bench('file', 'FILENAME.complex.extension.two.which.user.configured.to.not.fall.back.to.vim.filetype.match')
+    local file_fallback = _G.bench('file', 'not-supported-file')
+    local file_file = _G.bench('file', 'complex.file.name.which.user.configured.to.not.fall.back.to.vim.filetype.match')
+    local file_ext = _G.bench('file', 'FILENAME.complex.extension.two.which.user.configured.to.not.fall.back.to.vim.filetype.match')
 
     return {
       ext_fallback = ext_fallback,
@@ -880,35 +879,35 @@ end
 T['tweak_lsp_kind()'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua([[MiniIcons.setup({
+      child.lua.config = {
         default = { lsp = { glyph = 'L' } },
         lsp = {
           text = { glyph = 'T' },
           file = { glyph = 'F' },
           somethingnew = { glyph = 'S' },
-        }
-      })]])
+        },
+      }
+      child.lua('MiniIcons.setup(_G.config)')
     end,
   },
 })
 
 local setup_lsp_protocol = function()
-  child.lua([[
-    vim.lsp.protocol = {
-      CompletionItemKind = {
-        [1] = 'Text',         Text = 1,
-        [2] = 'Method',       Method = 2,
-        [3] = 'SomethingNew', SomethingNew = 3,
-        [4] = 'Fallback',     Fallback = 4,
-      },
-      SymbolKind = {
-        [1] = 'File',         File = 1,
-        [2] = 'Module',       Module = 2,
-        [3] = 'SomethingNew', SomethingNew = 3,
-        [4] = 'Fallback',     Fallback = 4,
-      },
-    }
-  ]])
+  --stylua: ignore
+  child.lua['vim.lsp.protocol'] = {
+    CompletionItemKind = {
+      [1] = 'Text',         Text = 1,
+      [2] = 'Method',       Method = 2,
+      [3] = 'SomethingNew', SomethingNew = 3,
+      [4] = 'Fallback',     Fallback = 4,
+    },
+    SymbolKind = {
+      [1] = 'File',         File = 1,
+      [2] = 'Module',       Module = 2,
+      [3] = 'SomethingNew', SomethingNew = 3,
+      [4] = 'Fallback',     Fallback = 4,
+    },
+  }
   return {
     CompletionItemKind = { Text = 1, Method = 2, SomethingNew = 3, Fallback = 4 },
     SymbolKind = { File = 1, Module = 2, SomethingNew = 3, Fallback = 4 },
@@ -917,20 +916,19 @@ end
 
 local validate_lsp_protocol = function(mode, field, ref_arr)
   local init_map = setup_lsp_protocol()
-  child.lua('MiniIcons.tweak_lsp_kind(...)', { mode })
+  child.lua.mode = mode
+  child.lua('MiniIcons.tweak_lsp_kind(_G.mode)')
 
-  child.lua('_G.tbl = vim.lsp.protocol.' .. field)
-  child.lua([=[
-    _G.arr, _G.map = {}, {}
-    for k, v in pairs(_G.tbl) do
-      if type(k) == 'number' then _G.arr[k] = v else _G.map[k] = v end
-    end
-    ]=])
+  child.lua.field = field
+  local arr, map = {}, {}
+  for k, v in pairs(child.lua['vim.lsp.protocol[_G.field]']) do
+    (type(k) == 'number' and arr or map)[k] = v
+  end
 
   -- Should modify only "array" part (i.e. only "number -> kind" map) in order
   -- to preserve original info
-  eq(child.lua_get('_G.arr'), ref_arr)
-  eq(child.lua_get('_G.map'), init_map[field])
+  eq(arr, ref_arr)
+  eq(map, init_map[field])
 end
 
 T['tweak_lsp_kind()']['works'] = function()

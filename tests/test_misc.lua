@@ -22,6 +22,7 @@ local edit = function(x) child.cmd('edit ' .. x) end
 local type_keys = function(...) return child.type_keys(...) end
 local validate_log = function(...) return child.validate_log(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
 local get_filetype = function(buf_id)
   if buf_id == nil or buf_id == 0 then buf_id = child.api.nvim_get_current_buf() end
@@ -89,8 +90,12 @@ end
 T['bench_time()'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('_G.small_time = ' .. small_time)
-      child.lua('_G.f = function(ms) ms = ms or _G.small_time; vim.uv.sleep(ms); return ms end')
+      child.lua.small_time = small_time
+      child.lua.f = function(ms)
+        ms = ms or _G.small_time
+        vim.uv.sleep(ms)
+        return ms
+      end
     end,
   },
 })
@@ -155,6 +160,8 @@ T['get_gutter_width()']['respects `win_id` argument'] = function()
 end
 
 T['log_add()'] = new_set()
+
+local misc_log_add = forward_lua('MiniMisc.log_add')
 
 local validate_misc_log = function(ref_log)
   local log = child.lua_get('MiniMisc.log_get()')
@@ -224,15 +231,13 @@ T['log_add()']['works'] = function()
   eq(fun_in_log, { 1, 2, 'userdata', 'userdata', { 'b' }, { 'd' }, { 'f' }, { 'h' } })
 
   -- Should properly set timestamps
-  child.lua('_G.small_time = ' .. vim.inspect(small_time))
-  local diff = child.lua([[
-    MiniMisc.log_add('ts 1', 1)
-    vim.uv.sleep(10 * _G.small_time)
-    MiniMisc.log_add('ts 2', 2)
-
-    local log = MiniMisc.log_get()
-    return log[#log].timestamp - log[#log - 1].timestamp
-  ]])
+  child.lua('MiniMisc.log_clear()')
+  child.lua.small_time = small_time
+  misc_log_add('ts 1', 1)
+  sleep(10 * small_time)
+  misc_log_add('ts 2', 2)
+  local log = child.lua['MiniMisc.log_get()']
+  local diff = log[#log].timestamp - log[#log - 1].timestamp
   eq((9 * small_time) < diff and diff < (11 * small_time), true)
 end
 
@@ -240,10 +245,8 @@ T['log_get()'] = new_set()
 
 T['log_get()']['works'] = function()
   -- Most of the testing is done in tests for other functions
-  local log = child.lua([[
-    MiniMisc.log_add('desc', { a = 1 })
-    return MiniMisc.log_get()
-  ]])
+  misc_log_add('desc', { a = 1 })
+  local log = child.lua_get('MiniMisc.log_get()')
   eq(type(log), 'table')
   eq(vim.tbl_count(log), 1)
   local entry_names = vim.tbl_keys(log[1])
@@ -270,7 +273,7 @@ T['log_show()']['works'] = function()
   child.go.modifiable = false
 
   -- Should start showing log in a new scratch buffer in the current window
-  child.lua('MiniMisc.log_add("desc", { a = 1 })')
+  misc_log_add('desc', { a = 1 })
   child.lua('MiniMisc.log_show()')
   local buf_id_log = child.api.nvim_get_current_buf()
   eq(child.api.nvim_buf_get_name(buf_id_log), 'minimisc://' .. buf_id_log .. '/log')
@@ -309,7 +312,7 @@ T['log_show()']['works'] = function()
 
   -- Should reuse buffer and window
   child.api.nvim_set_current_win(win_id_other)
-  child.lua('MiniMisc.log_add("desc", { b = 2 })')
+  misc_log_add('desc', { b = 2 })
   child.lua('MiniMisc.log_show()')
   validate_wins()
 
@@ -334,17 +337,13 @@ end
 T['log_clear()'] = new_set()
 
 T['log_clear()']['works'] = function()
-  child.lua('_G.small_time = ' .. vim.inspect(small_time))
-  local log = child.lua([[
-    MiniMisc.log_add('desc 1', 1)
-    vim.uv.sleep(10 * _G.small_time)
-    MiniMisc.log_add('desc 2', 2)
+  misc_log_add('desc 1', 1)
+  sleep(10 * small_time)
+  misc_log_add('desc 2', 2)
 
-    MiniMisc.log_clear()
-    MiniMisc.log_add('after clear', 3)
-
-    return MiniMisc.log_get()
-  ]])
+  child.lua('MiniMisc.log_clear()')
+  misc_log_add('after clear', 3)
+  local log = child.lua_get('MiniMisc.log_get()')
 
   validate_misc_log({ { desc = 'after clear', state = 3 } })
   -- Should restart start value for timestamps
@@ -374,23 +373,18 @@ T['put()/put_text()'] = new_set({
 })
 
 T['put()/put_text()']['works'] = function(put_name)
-  local validate = validate_put[put_name]
-
-  validate('{ a = 1, b = true }', { '{', '  a = 1,', '  b = true', '}' })
+  validate_put[put_name]('{ a = 1, b = true }', { '{', '  a = 1,', '  b = true', '}' })
 end
 
 T['put()/put_text()']['allows several arguments'] = function(put_name)
-  local validate = validate_put[put_name]
-
-  child.lua('_G.a = 1; _G.b = true')
-  validate('_G.a, _G.b', { '1', 'true' })
+  child.lua.a = 1
+  child.lua.b = true
+  validate_put[put_name]('_G.a, _G.b', { '1', 'true' })
 end
 
 T['put()/put_text()']['handles tuple function output'] = function(put_name)
-  local validate = validate_put[put_name]
-
-  child.lua('_G.f = function() return 1, true end')
-  validate('_G.f()', { '1', 'true' })
+  child.lua.f = function() return 1, true end
+  validate_put[put_name]('_G.f()', { '1', 'true' })
 end
 
 T['put()/put_text()']['prints `nil` values'] = function(put_name)
@@ -402,64 +396,55 @@ T['put()/put_text()']['prints `nil` values'] = function(put_name)
   validate('1, nil, 2', { '1', 'nil', '2' })
 end
 
-local resize_initial_width, resize_win_id
-T['resize_window()'] = new_set({
-  hooks = {
-    pre_case = function()
-      -- Prepare two windows
-      resize_initial_width = child.api.nvim_win_get_width(0)
-      child.cmd('vsplit')
-      resize_win_id = child.api.nvim_list_wins()[1]
-    end,
-  },
-})
+T['resize_window()'] = new_set()
+
+local resize_window = forward_lua('MiniMisc.resize_window')
 
 T['resize_window()']['works'] = function()
+  local resize_initial_width = child.api.nvim_win_get_width(0)
+  child.cmd('vsplit')
+  local resize_win_id = child.api.nvim_list_wins()[1]
   local target_width = math.floor(0.25 * resize_initial_width)
   -- This sets gutter width to 4
   child.api.nvim_win_set_option(resize_win_id, 'signcolumn', 'yes:2')
 
-  child.lua('MiniMisc.resize_window(...)', { resize_win_id, target_width })
+  resize_window(resize_win_id, target_width)
   eq(child.api.nvim_win_get_width(resize_win_id), target_width + 4)
 end
 
 T['resize_window()']['correctly computes default `text_width` argument'] = function()
+  child.cmd('vsplit')
   child.wo.signcolumn = 'yes:2'
 
   -- min(vim.o.columns, 79) < textwidth < colorcolumn
   child.o.columns = 160
-  child.lua('MiniMisc.resize_window(0)')
+  resize_window(0)
   eq(child.api.nvim_win_get_width(0), 79 + 4)
 
   child.o.columns = 60
-  child.lua('MiniMisc.resize_window(0)')
+  resize_window(0)
   -- Should set to maximum available width, which is less than `columns` by 1
   -- (window separator) and 'winminwidth'
   eq(child.api.nvim_win_get_width(0), 60 - 1 - child.o.winminwidth)
 
   child.bo.textwidth = 50
-  child.lua('MiniMisc.resize_window(0)')
+  resize_window(0)
   eq(child.api.nvim_win_get_width(0), 50 + 4)
 
   child.wo.colorcolumn = '+2,-2'
-  child.lua('MiniMisc.resize_window(0)')
+  resize_window(0)
   eq(child.api.nvim_win_get_width(0), 52 + 4)
 
   child.wo.colorcolumn = '-2,+2'
-  child.lua('MiniMisc.resize_window(0)')
+  resize_window(0)
   eq(child.api.nvim_win_get_width(0), 48 + 4)
 
   child.wo.colorcolumn = '40,-2'
-  child.lua('MiniMisc.resize_window(0)')
+  resize_window(0)
   eq(child.api.nvim_win_get_width(0), 40 + 4)
 end
 
 T['safely()'] = new_set()
-
-local safely = function(when, f_string)
-  local lua_cmd = string.format('MiniMisc.safely(%s, %s)', vim.inspect(when), f_string)
-  child.lua(lua_cmd)
-end
 
 local validate_single_warn = function(msg_pattern)
   local notify_log = child.get_log('notify')
@@ -471,15 +456,14 @@ end
 
 -- Helper for populating functions that use `safely` to test proper traceback
 local populate_nested_funs = function(safely_when)
-  child.lua('_G.safely_when = ' .. vim.inspect(safely_when))
-  child.lua([[
-    _G.inner_fun = function(arg) error('My custom error') end
-    _G.outer_fun = function()
-      MiniMisc.safely(_G.safely_when, function(...)
-        log('safely', { _G.safely_when, ... }); _G.inner_fun()
-      end)
-    end
-  ]])
+  child.lua.safely_when = safely_when
+  child.lua.inner_fun = function() error('My custom error') end
+  child.lua.outer_fun = function()
+    MiniMisc.safely(_G.safely_when, function(...)
+      log('safely', { _G.safely_when, ... })
+      _G.inner_fun()
+    end)
+  end
 end
 
 T['safely()']['works with "now"'] = function()
@@ -551,10 +535,10 @@ T['safely()']['works with "event" without patterns'] = function()
   validate_log('notify', {})
 
   -- Should not block triggering other events (even nested) inside callback
+  child.cmd('au BufEnter * lua log("events", "BufEnter")')
+  child.cmd('au FileType * lua log("events", vim.bo.filetype)')
+  child.cmd('au User Test  lua log("events", "Test")')
   child.lua([[
-    vim.cmd('au BufEnter * lua log("events", "BufEnter")')
-    vim.cmd('au FileType * lua log("events", vim.bo.filetype)')
-    vim.cmd('au User Test lua log("events", "Test")')
     MiniMisc.safely('event:BufEnter', function()
       vim.bo.filetype = 'my-filetype'
       vim.api.nvim_exec_autocmds('User', { pattern = 'Test' })
@@ -735,40 +719,39 @@ end
 
 T['safely()']['can be nested'] = function()
   local delay = 5 * small_time
-  child.lua('_G.delay = ' .. delay)
-  child.lua([[
+  child.lua.delay = delay
+  child.lua.f = function()
+    log('safely', 'now 1')
+
+    MiniMisc.safely('delay:' .. _G.delay, function() log('safely', 'delay 1') end)
+    MiniMisc.safely('event:User~Test', function() log('safely', 'event 1') end)
+    MiniMisc.safely('filetype:aaa', function() log('safely', 'filetype 1') end)
+
     MiniMisc.safely('now', function()
-      log('safely', 'now 1')
+      vim.api.nvim_exec_autocmds('User', { pattern = 'Test' })
+      log('safely', 'now 2')
+    end)
 
-      MiniMisc.safely('delay:' .. _G.delay, function() log('safely', 'delay 1') end)
-      MiniMisc.safely('event:User~Test', function() log('safely', 'event 1') end)
-      MiniMisc.safely('filetype:aaa', function() log('safely', 'filetype 1') end)
-
-      MiniMisc.safely('now', function()
-        vim.api.nvim_exec_autocmds('User', { pattern = 'Test' })
-        log('safely', 'now 2')
-      end)
+    MiniMisc.safely('later', function()
+      log('safely', 'later 1')
 
       MiniMisc.safely('later', function()
-        log('safely', 'later 1')
-
-        MiniMisc.safely('later', function()
-          log('safely', 'later 2')
-          vim.bo.filetype = 'aaa'
-        end)
-        MiniMisc.safely('now', function() log('safely', 'now 3') end)
+        log('safely', 'later 2')
+        vim.bo.filetype = 'aaa'
       end)
+      MiniMisc.safely('now', function() log('safely', 'now 3') end)
     end)
-  ]])
+  end
+  child.lua('MiniMisc.safely("now", _G.f)')
 
   sleep(delay + small_time)
   validate_log('safely', { 'now 1', 'event 1', 'now 2', 'later 1', 'now 3', 'later 2', 'filetype 1', 'delay 1' })
 end
 
 T['safely()']['validates input'] = function()
-  expect.error(function() safely(1, 'function() end') end, '`when`.*string')
-  expect.error(function() safely('xxx', 'function() end') end, 'Could not parse `when`')
-  expect.error(function() safely('now', '1') end, '`f`.*callable')
+  expect.error(function() child.lua('MiniMisc.safely(1, function() end)') end, '`when`.*string')
+  expect.error(function() child.lua('MiniMisc.safely("xxx", function() end)') end, 'Could not parse `when`')
+  expect.error(function() child.lua('MiniMisc.safely("now", 1)') end, '`f`.*callable')
 end
 
 local git_repo_path = make_abspath('tests/dir-misc/mocked-git-repo')
@@ -789,7 +772,13 @@ local cleanup_mock_git = function() child.fn.delete(git_path, 'rf') end
 
 T['setup_auto_root()'] = new_set({ hooks = { post_case = cleanup_mock_git } })
 
-local setup_auto_root = function(...) child.lua('MiniMisc.setup_auto_root(...)', { ... }) end
+-- TODO: forward_lua
+-- local setup_auto_root = forward_lua('MiniMisc.setup_auto_root')
+local setup_auto_root = function(names, fallback)
+  child.lua._names, child.lua._fallback = names, fallback
+  child.lua('MiniMisc.setup_auto_root(_G._names, _G._fallback)')
+  child.lua._names, child.lua._fallback = nil, nil
+end
 
 T['setup_auto_root()']['works'] = function()
   eq(getcwd(), project_root)
@@ -833,11 +822,12 @@ end
 
 T['setup_auto_root()']['allows callable `names`'] = function()
   init_mock_git('directory')
-  child.lua([[_G.find_aaa = function(x) return x == 'aaa.lua' end]])
-  child.lua('MiniMisc.setup_auto_root(_G.find_aaa)')
+  local find_aaa = function(x) return x == 'aaa.lua' end
+  setup_auto_root(find_aaa)
 
   -- Should not stop on git repo directory, but continue going up
   child.cmd('edit ' .. test_file_git)
+  child.lua.find_aaa = find_aaa
   eq(child.lua_get('MiniMisc.find_root(0, _G.find_aaa)'), dir_misc_path)
   eq(getcwd(), dir_misc_path)
 end
@@ -845,11 +835,12 @@ end
 T['setup_auto_root()']['respects `fallback` argument'] = function()
   -- Should return and cache fallback result if not found root by going up
   -- NOTE: More tests are done in `find_root()`
-  local lua_cmd = string.format(
-    [[MiniMisc.setup_auto_root({ 'non-existing' }, function(path) _G.path_arg = path; return %s end)]],
-    vim.inspect(dir_misc_path)
-  )
-  child.lua(lua_cmd)
+  child.lua.dir_misc_path = dir_misc_path
+  local fallback = function(path)
+    _G.path_arg = path
+    return _G.dir_misc_path
+  end
+  setup_auto_root({ 'non-existing' }, fallback)
 
   child.cmd('edit ' .. test_file_git)
   eq(child.lua_get('_G.path_arg'), child.fs.normalize(child.api.nvim_buf_get_name(0)))
@@ -870,8 +861,8 @@ T['setup_auto_root()']['works only for current buffer'] = function()
   setup_auto_root()
   init_mock_git('file')
 
-  child.lua('_G.path_1 = ' .. vim.inspect(test_file_makefile))
-  child.lua('_G.path_2 = ' .. vim.inspect(test_file_git))
+  child.lua.path_1 = test_file_makefile
+  child.lua.path_2 = test_file_git
   child.cmd('autocmd DirChanged * lua log("test", vim.fn.getcwd())')
 
   child.lua([[
@@ -943,7 +934,7 @@ T['find_root()']['allows callable `names`'] = function()
   init_mock_git('directory')
   child.cmd('edit ' .. test_file_git)
 
-  child.lua([[_G.find_aaa = function(x) return x == 'aaa.lua' end]])
+  child.lua.find_aaa = function(x) return x == 'aaa.lua' end
   eq(child.lua_get('MiniMisc.find_root(0, _G.find_aaa)'), dir_misc_path)
 end
 
@@ -963,7 +954,7 @@ T['find_root()']['respects `fallback` argument'] = function()
     eq(child.lua_get('_G.path_arg'), child.fs.normalize(child.api.nvim_buf_get_name(0)))
 
     -- Cleanup
-    child.lua('_G.path_arg = nil')
+    child.lua.path_arg = nil
   end
 
   child.cmd('edit ' .. test_file_git)
@@ -1001,16 +992,15 @@ end
 T['setup_termbg_sync()'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua([[
-        -- Mock `io.stdout:write` used to send control sequences to terminal emulator
-        io.stdout = { write = function(self, ...) log('stdout', { ... }) end }
-
-        -- Mock attached UI
-        vim.api.nvim_list_uis = function() return { { stdout_tty = true } } end
-      ]])
+      -- Mock `io.stdout:write` used to send control sequences to terminal emulator
+      child.lua['io.stdout'] = { write = function(self, ...) log('stdout', { ... }) end }
+      -- Mock attached UI
+      child.lua['vim.api.nvim_list_uis'] = function() return { { stdout_tty = true } } end
     end,
   },
 })
+
+local setup_termbg_sync = forward_lua('MiniMisc.setup_termbg_sync')
 
 local validate_termbg_augroup = function(ref)
   local has_augroup = pcall(child.api.nvim_get_autocmds, { group = 'MiniMiscTermbgSync', event = 'TermResponse' })
@@ -1024,7 +1014,7 @@ T['setup_termbg_sync()']['works'] = new_set(
   {
     test = function(response_data)
       child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
-      child.lua('MiniMisc.setup_termbg_sync()')
+      setup_termbg_sync()
 
       -- Should first ask if terminal emulator supports the feature
       validate_log('stdout', { { '\027]11;?\007' } })
@@ -1050,12 +1040,12 @@ T['setup_termbg_sync()']['works'] = new_set(
 
 T['setup_termbg_sync()']['can be called multiple times'] = function()
   child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
-  child.lua('MiniMisc.setup_termbg_sync()')
+  setup_termbg_sync()
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:1111/2626/2d2d' })
   validate_log('stdout', { { '\027]11;?\a' }, { '\027]11;#dddddd\a' } })
 
   -- If called second time, the terminal background color is already synced
-  child.lua('MiniMisc.setup_termbg_sync()')
+  setup_termbg_sync()
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:dddd/dddd/dddd' })
   validate_log('stdout', { { '\027]11;?\a' }, { '\027]11;#dddddd\a' } })
 
@@ -1066,22 +1056,22 @@ end
 
 T['setup_termbg_sync()']['does nothing if there is no proper stdout'] = function()
   local validate = function()
-    child.lua('MiniMisc.setup_termbg_sync()')
+    setup_termbg_sync()
     child.api.nvim_create_augroup('MiniMiscTermbgSync', { clear = false })
     eq(child.lua_get('#vim.api.nvim_get_autocmds({ group = "MiniMiscTermbgSync" })'), 0)
   end
 
   -- No UI
-  child.lua('vim.api.nvim_list_uis = function() return {} end')
+  child.lua['vim.api.nvim_list_uis'] = function() return {} end
   validate()
 
   -- UI without stdout (like GUI)
-  child.lua('vim.api.nvim_list_uis = function() return { { stdout_tty = false } } end')
+  child.lua['vim.api.nvim_list_uis'] = function() return { { stdout_tty = false } } end
   validate()
 end
 
 T['setup_termbg_sync()']['handles no response from terminal emulator'] = function()
-  child.lua('MiniMisc.setup_termbg_sync()')
+  setup_termbg_sync()
   validate_termbg_augroup(true)
 
   -- If there is no response from terminal emulator for 1s, delete autocmd
@@ -1094,7 +1084,7 @@ T['setup_termbg_sync()']['handles no response from terminal emulator'] = functio
 end
 
 T['setup_termbg_sync()']['handles bad response from terminal emulator'] = function()
-  child.lua('MiniMisc.setup_termbg_sync()')
+  setup_termbg_sync()
 
   -- Should not delete augroup/autocommand or show notification yet, because
   -- proper response might comer later
@@ -1115,7 +1105,7 @@ T['setup_termbg_sync()']['handles bad response from terminal emulator'] = functi
 end
 
 T['setup_termbg_sync()']['handles parallel unrelated `TermResponse` events'] = function()
-  child.lua('MiniMisc.setup_termbg_sync()')
+  setup_termbg_sync()
 
   local validate_n_termresponse = function(ref_n)
     eq(#child.api.nvim_get_autocmds({ group = 'MiniMiscTermbgSync', event = 'TermResponse' }), ref_n)
@@ -1169,7 +1159,7 @@ end
 
 T['setup_termbg_sync()']['handles transparent `Normal` background'] = function()
   child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
-  child.lua('MiniMisc.setup_termbg_sync()')
+  setup_termbg_sync()
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:1111/2626/2d2d' })
   child.clear_log('stdout')
 
@@ -1182,7 +1172,7 @@ end
 
 T['setup_termbg_sync()']['respects `opts.explicit_reset`'] = function()
   child.cmd('hi Normal guifg=#222222 guibg=#dddddd')
-  child.lua('MiniMisc.setup_termbg_sync({ explicit_reset = true })')
+  setup_termbg_sync({ explicit_reset = true })
   child.api.nvim_exec_autocmds('TermResponse', { data = '\027]11;rgb:1111/2626/2d2d' })
   child.clear_log('stdout')
 
@@ -1241,10 +1231,11 @@ T['setup_restore_cursor()']['works'] = function()
 end
 
 T['setup_restore_cursor()']['validates input'] = function()
-  local setup_restore_cursor = function(...) child.lua('MiniMisc.setup_restore_cursor(...)', { ... }) end
-
-  expect.error(function() setup_restore_cursor({ center = 1 }) end, '`opts.center`.*boolean')
-  expect.error(function() setup_restore_cursor({ ignore_filetype = 1 }) end, '`opts.ignore_filetype`.*array')
+  expect.error(function() child.lua('MiniMisc.setup_restore_cursor({ center = 1 })') end, '`opts.center`.*boolean')
+  expect.error(
+    function() child.lua('MiniMisc.setup_restore_cursor({ ignore_filetype = 1 })') end,
+    '`opts.ignore_filetype`.*array'
+  )
 end
 
 T['setup_restore_cursor()']['respects `opts.center`'] = function()
@@ -1402,13 +1393,16 @@ T['use_nested_comments()']['respects `buf_id` argument'] = function()
   local new_buf_id = child.api.nvim_create_buf(true, false)
   child.api.nvim_buf_set_option(new_buf_id, 'commentstring', '# %s')
 
-  child.lua('MiniMisc.use_nested_comments(...)', { new_buf_id })
+  child.lua.new_buf_id = new_buf_id
+  child.lua('MiniMisc.use_nested_comments(_G.new_buf_id)')
 
   eq(child.bo.comments, comments_option)
   eq(child.api.nvim_buf_get_option(new_buf_id, 'comments'), 'n:#,' .. comments_option)
 end
 
 T['zoom()'] = new_set()
+
+local zoom = forward_lua('MiniMisc.zoom')
 
 local get_floating_windows = function()
   return vim.tbl_filter(
@@ -1429,7 +1423,7 @@ T['zoom()']['works'] = function()
   child.o.winblend = 50
 
   local buf_id = child.api.nvim_get_current_buf()
-  eq(child.lua_get('MiniMisc.zoom()'), true)
+  eq(zoom(), true)
   local floating_wins = get_floating_windows()
 
   eq(#floating_wins, 1)
@@ -1442,13 +1436,13 @@ T['zoom()']['works'] = function()
   child.expect_screenshot()
 
   -- Should toggle between zoom in and out
-  eq(child.lua_get('MiniMisc.zoom()'), false)
+  eq(zoom(), false)
   eq(#get_floating_windows(), 0)
 end
 
 T['zoom()']['respects `buf_id` argument'] = function()
   local buf_id = child.api.nvim_create_buf(true, false)
-  child.lua('MiniMisc.zoom(...)', { buf_id })
+  zoom(buf_id)
   local floating_wins = get_floating_windows()
 
   eq(#floating_wins, 1)
@@ -1459,7 +1453,7 @@ T['zoom()']['respects `config` argument'] = function()
   child.set_size(5, 30)
 
   local validate = function(config, ref_height, ref_width)
-    child.lua('MiniMisc.zoom(...)', { 0, config })
+    zoom(0, config)
     local floating_wins = get_floating_windows()
 
     eq(#floating_wins, 1)
@@ -1490,12 +1484,11 @@ T['zoom()']["respects 'winborder' option"] = function()
   if child.fn.has('nvim-0.11') == 0 then MiniTest.skip("'winborder' option is present on Neovim>=0.11") end
   child.set_size(5, 30)
 
-  local validate = function(winborder, border_arg)
+  local validate = function(winborder, border)
     child.o.winborder = winborder
-    local lua_cmd = string.format('MiniMisc.zoom(0, { border = %s })', vim.inspect(border_arg))
-    child.lua(lua_cmd)
+    zoom(0, { border = border })
     child.expect_screenshot()
-    child.lua('MiniMisc.zoom()')
+    zoom()
   end
 
   validate('rounded', nil)
@@ -1510,7 +1503,7 @@ end
 
 T['zoom()']['reacts to relevant UI changes'] = function()
   child.set_size(5, 30)
-  child.lua('MiniMisc.zoom()')
+  zoom()
   local win_id = get_floating_windows()[1]
 
   validate_dims(win_id, 4, 30)
@@ -1526,7 +1519,7 @@ end
 
 T['zoom()']['can be safely closed manually'] = function()
   child.set_size(5, 30)
-  child.lua('MiniMisc.zoom()')
+  zoom()
   child.cmd('quit')
 
   expect.no_error(function() child.cmd_capture('au MiniMiscZoom') end)

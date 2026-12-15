@@ -108,8 +108,8 @@ local validate_unshow_with_buf_id = function(fun_name, layout)
 end
 
 local mock_confirm = function(user_choice)
-  local lua_cmd = string.format('vim.fn.confirm = function(...) _G.confirm_args = { ... }; return %d end', user_choice)
-  child.lua(lua_cmd)
+  child.lua.user_choice = user_choice
+  child.lua('vim.fn.confirm = _G.with_args_log(function() return user_choice end, "confirm")')
 end
 
 local validate_force_argument = function(fun_name, layout)
@@ -126,7 +126,7 @@ local validate_force_argument = function(fun_name, layout)
   local prompt =
     string.format('Buffer %d has unsaved changes. Do you want to force %s?', child.api.nvim_get_current_buf(), fun_name)
   -- - Default choice should be 'No'
-  eq(child.lua_get('_G.confirm_args'), { prompt, '&No\n&Yes', 1, 'Question' })
+  child.validate_log('confirm', { { prompt, '&No\n&Yes', 1, 'Question' } })
 
   eq(win_get_buf(layout['win_left']), layout['buf'])
   eq(win_get_buf(layout['win_right']), layout['buf'])
@@ -157,7 +157,7 @@ local validate_disable = function(var_type, fun_name, layout)
 end
 
 local validate_silent = function(fun_name)
-  child.lua('MiniBufremove.config.silent = true')
+  child.lua['MiniBufremove.config.silent'] = true
 
   local command = ('MiniBufremove.%s(-1)'):format(fun_name)
   eq(child.lua_get(command), false)

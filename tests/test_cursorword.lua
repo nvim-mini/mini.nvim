@@ -100,12 +100,12 @@ T['setup()']['ensures colors'] = function()
 end
 
 T['setup()']['properly resets module highlighting'] = function()
-  child.lua('MiniCursorword.config.delay = 0')
+  child.lua['MiniCursorword.config.delay'] = 0
   set_lines({ 'aa a aaa aa a aaa', 'a aa aaa a aa aaa' })
   set_cursor(1, 0)
   eq(#child.fn.getmatches(), 2)
 
-  child.lua([[package.loaded['mini.cursorword'] = nil]])
+  child.lua('package.loaded["mini.cursorword"] = nil')
   load_module({ delay = 0 })
   eq(#child.fn.getmatches(), 0)
   set_cursor(2, 0)
@@ -117,7 +117,7 @@ T['Highlighting'] = new_set({
   hooks = {
     pre_case = function()
       child.set_size(5, 12)
-      child.lua('MiniCursorword.config.delay = 0')
+      child.lua['MiniCursorword.config.delay'] = 0
       set_lines({ 'a aa aaa', 'aa aaa a', 'aaa a aa' })
       set_cursor(1, 0)
     end,
@@ -172,7 +172,7 @@ end
 T['Autohighlighting']['works'] = function() validate_cursorword(default_delay) end
 
 T['Autohighlighting']['respects `config.delay`'] = function()
-  child.lua('MiniCursorword.config.delay = ' .. (3 * default_delay))
+  child.lua['MiniCursorword.config.delay'] = 3 * default_delay
   validate_cursorword(3 * default_delay)
 
   -- Should also use buffer local config
@@ -217,7 +217,7 @@ T['Autohighlighting']['highlights only "keyword" symbols'] = function()
     end
   end
 
-  child.lua('MiniCursorword.config.delay = 0')
+  child.lua['MiniCursorword.config.delay'] = 0
   set_lines({ 'a_111', '  ', 'aa bb', 'aa.bb', '!!!' })
 
   validate_highlighted({ 1, 1 }, 'a_111')
@@ -251,13 +251,13 @@ T['Autohighlighting']['respects ModeChanged'] = function()
   -- Add disabling in Visual mode
   unload_module()
   child.cmd([[
-      augroup VisualDisable
-        au!
-        au ModeChanged *:[vV\x16]* lua vim.b.minicursorword_disable = true
-        au ModeChanged [vV\x16]*:* lua vim.b.minicursorword_disable = false
-      augroup END
-    ]])
-  child.lua([[require('mini.cursorword').setup({ delay = 0 })]])
+    augroup VisualDisable
+      au!
+      au ModeChanged *:[vV\x16]* lua vim.b.minicursorword_disable = true
+      au ModeChanged [vV\x16]*:* lua vim.b.minicursorword_disable = false
+    augroup END
+  ]])
+  child.lua('require("mini.cursorword").setup({ delay = 0 })')
 
   set_cursor(2, 0)
   eq(word_is_highlighted('aa'), true)
@@ -293,12 +293,9 @@ T['Autohighlighting']['respects deferred `vim.{g,b}.minicursorword_disable`'] = 
   test = function(var_type)
     set_cursor(1, 1)
 
-    local lua_cmd = string.format(
-      'vim.defer_fn(function() vim.%s.minicursorword_disable = true end, %d)',
-      var_type,
-      math.floor(0.5 * default_delay)
-    )
-    child.lua(lua_cmd)
+    child.lua.var_type = var_type
+    child.lua.delay = math.floor(0.5 * default_delay)
+    child.lua('vim.defer_fn(function() vim[_G.var_type].minicursorword_disable = true end, _G.delay)')
     set_cursor(1, 0)
 
     sleep(default_delay)

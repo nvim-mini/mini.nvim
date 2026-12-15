@@ -11,13 +11,12 @@ local set_cursor = function(...) return child.set_cursor(...) end
 local get_cursor = function(...) return child.get_cursor(...) end
 local set_lines = function(...) return child.set_lines(...) end
 local type_keys = function(...) return child.type_keys(...) end
+local forward_lua = function(fun_str) return helpers.forward_lua(child, fun_str) end
 
--- Main function wrappers
-local map_open = function(opts) child.lua('MiniMap.open(...)', { opts }) end
-
-local map_refresh = function(opts, parts) child.lua('MiniMap.refresh(...)', { opts, parts }) end
-
-local map_close = function() child.lua('MiniMap.close()') end
+-- Common test wrappers
+local open = forward_lua('MiniMap.open')
+local refresh = forward_lua('MiniMap.refresh')
+local close = forward_lua('MiniMap.close')
 
 -- Helpers related to 'mini.map'
 local get_resolution_test_file = function(id) return 'tests/dir-map/resolution_' .. id end
@@ -48,14 +47,15 @@ local mock_diagnostic = function() child.cmd('source tests/dir-map/mock-diagnost
 local mock_gitsigns = function() child.cmd('set rtp+=tests/dir-map') end
 
 local mock_diff = function()
+  local buf_text = { 'uuu', 'vvv', 'aaa', 'bbb', 'ddd', 'EEE', 'FFF', 'GGG', 'HHH', 'III', 'JJJ', 'KKK', 'LLL' }
+  child.lua.ref_text = { 'aaa', 'bbb', 'ccc', 'ddd', 'eee', 'fff' }
+
+  child.api.nvim_buf_set_lines(0, 0, -1, false, buf_text)
+  child.api.nvim_win_set_cursor(0, { 1, 0 })
+
   child.lua([[
     local diff = require('mini.diff')
     diff.setup({ source = diff.gen_source.none(), options = { linematch = 0 } })
-    local buf_text = { 'uuu', 'vvv', 'aaa', 'bbb', 'ddd', 'EEE', 'FFF', 'GGG', 'HHH', 'III', 'JJJ', 'KKK', 'LLL' }
-    local ref_text = { 'aaa', 'bbb', 'ccc', 'ddd', 'eee', 'fff' }
-
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, buf_text)
-    vim.api.nvim_win_set_cursor(0, { 1, 0 })
     diff.set_ref_text(0, ref_text)
   ]])
 end
@@ -70,10 +70,6 @@ local mock_test_integration = function()
     table.insert(integrations, _G.test_integration)
     MiniMap.config.integrations = integrations
   ]])
-end
-
-local source_test_encode_symbols = function()
-  child.lua([[_G.test_encode_symbols = { '1', '2', '3', '4', resolution = { row = 1, col = 2 } }]])
 end
 
 -- Various utilities
@@ -197,13 +193,14 @@ T['setup()']['validates `config` argument'] = function()
 
   local expect_all_encode_symbols_check = function()
     local expect_bad_config = function(err_pattern)
-      expect.error(function() child.lua([[MiniMap.setup(_G.bad_config)]]) end, err_pattern)
+      expect.error(function() child.lua('MiniMap.setup(_G.bad_config)') end, err_pattern)
     end
 
-    child.lua('_G.bad_config = { symbols = { encode = { resolution = { col = 2, row = 2 } } } }')
+    child.lua.bad_config = { symbols = { encode = { resolution = { col = 2, row = 2 } } } }
     for i = 1, 4 do
       expect_bad_config('symbols%.encode%[' .. i .. '%].*string')
-      child.lua(string.format('_G.bad_config.symbols.encode[%d] = "%d"', i, i))
+      child.lua.i = i
+      child.lua('_G.bad_config.symbols.encode[_G.i] = tostring(_G.i)')
     end
   end
 
@@ -286,11 +283,8 @@ T['encode_strings()']['respects `opts.n_cols`'] = function()
 end
 
 T['encode_strings()']['respects `opts.symbols`'] = function()
-  source_test_encode_symbols()
-  eq(
-    child.lua_get([[MiniMap.encode_strings({ '  aa', 'a  a' }, { symbols = _G.test_encode_symbols })]]),
-    { '14', '23' }
-  )
+  child.lua.symbols = { '1', '2', '3', '4', resolution = { row = 1, col = 2 } }
+  eq(child.lua_get('MiniMap.encode_strings({ "  aa", "a  a" }, { symbols = _G.symbols })'), { '14', '23' })
 end
 
 T['encode_strings()']['works with empty strings'] = function()
@@ -344,14 +338,14 @@ T['open()']['works'] = function()
   -- Should work with global 'nomodifiable'
   child.go.modifiable = false
 
-  map_open()
+  open()
 
   child.expect_screenshot()
 end
 
 T['open()']['sets important map buffer options'] = function()
   local init_buf = child.api.nvim_get_current_buf()
-  map_open()
+  open()
   local all_bufs = child.api.nvim_list_bufs()
   eq(#all_bufs, 2)
   local map_buf_id = all_bufs[1] == init_buf and all_bufs[2] or all_bufs[1]
@@ -369,7 +363,7 @@ end
 
 T['open()']['sets important window options'] = function()
   local init_win = child.api.nvim_get_current_win()
-  map_open()
+  open()
   local all_wins = child.api.nvim_tabpage_list_wins(0)
   eq(#all_wins, 2)
   local map_win_id = all_wins[1] == init_win and all_wins[2] or all_wins[1]
@@ -383,7 +377,7 @@ end
 
 T['open()']['correctly computes window config'] = function()
   child.set_size(30, 20)
-  map_open()
+  open()
   local win_id = get_map_win_id()
 
   local mouse, border, style
@@ -422,23 +416,20 @@ end
 
 T['open()']['respects `opts.symbols` argument'] = function()
   set_lines(example_lines)
-  source_test_encode_symbols()
-  child.lua([[MiniMap.open({
-    symbols = { encode = _G.test_encode_symbols, scroll_line = '>', scroll_view = '+' },
-  })]])
+  child.lua.symbols = { '1', '2', '3', '4', resolution = { row = 1, col = 2 } }
+  child.lua('MiniMap.open({ symbols = { encode = _G.symbols, scroll_line = ">", scroll_view = "+" } })')
 
   child.expect_screenshot()
 
   -- Can have empty strings as scrollbar characters, virtually disabling it
-  map_close()
-  map_open({ symbols = { scroll_line = '', scroll_view = '' } })
+  close()
+  open({ symbols = { scroll_line = '', scroll_view = '' } })
   child.expect_screenshot()
 end
 
 T['open()']['allows more than single character in scroll symbols'] = function()
   set_lines(example_lines)
-  source_test_encode_symbols()
-  map_open({ symbols = { scroll_line = '>|<', scroll_view = '||' } })
+  open({ symbols = { scroll_line = '>|<', scroll_view = '||' } })
   child.expect_screenshot()
 end
 
@@ -448,7 +439,7 @@ T['open()']['respects `opts.window` argument'] = function()
   local opts = {
     window = { focusable = true, side = 'left', show_integration_count = false, width = 15, winblend = 50, zindex = 20 },
   }
-  map_open(opts)
+  open(opts)
 
   child.expect_screenshot()
   eq(child.api.nvim_win_get_option(get_map_win_id(), 'winblend'), 50)
@@ -463,20 +454,20 @@ T['open()']['respects `opts.window` argument'] = function()
 end
 
 T['open()']['respects `MiniMap.config`'] = function()
-  child.lua('MiniMap.config.window.width = 20')
-  map_open()
+  child.lua['MiniMap.config.window.width'] = 20
+  open()
   eq(child.api.nvim_win_get_width(get_map_win_id()), 20)
   eq(child.lua_get('MiniMap.current.opts.window.width'), 20)
 end
 
 T['open()']['respects `MiniMap.current`'] = function()
-  child.lua([[MiniMap.current.opts = { window = { side = 'left' } }]])
-  map_open()
+  child.lua['MiniMap.current.opts'] = { window = { side = 'left' } }
+  open()
   eq(get_map_win_side(), 'left')
 end
 
 T['open()']['correctly updates `MiniMap.current`'] = function()
-  map_open()
+  open()
   local current = get_current()
 
   eq_keys(current, { 'buf_data', 'opts', 'win_data' })
@@ -497,11 +488,11 @@ T['open()']['respects important options when computing window height'] = functio
       child.o[name] = value
     end
 
-    map_open()
+    open()
     local config = child.api.nvim_win_get_config(get_map_win_id())
     eq(config.row, row)
     eq(config.height, height)
-    map_close()
+    close()
 
     for name, value in pairs(default_opts) do
       child.o[name] = value
@@ -529,15 +520,15 @@ T['open()']['respects important options when computing window height'] = functio
 end
 
 T['open()']['can be used with already opened window'] = function()
-  map_open()
+  open()
   local current = get_current()
-  expect.no_error(map_open)
+  expect.no_error(open)
   eq(current, get_current())
 end
 
 T['open()']['can be used in multiple tabpages'] = function()
   local init_tabpage = child.api.nvim_get_current_tabpage()
-  map_open()
+  open()
   child.cmd('tabedit')
   local second_tabpage = child.api.nvim_get_current_tabpage()
 
@@ -545,13 +536,13 @@ T['open()']['can be used in multiple tabpages'] = function()
   eq(get_map_win_id(), vim.NIL)
 
   -- Should open window and register it as second opened
-  map_open()
+  open()
   eq(#get_current().win_data, 2)
   eq(get_map_win_id() ~= nil, true)
 
   -- Should be independently closed
   child.api.nvim_set_current_tabpage(init_tabpage)
-  map_close()
+  close()
   eq(child.lua_get('vim.tbl_count(MiniMap.current.win_data)'), 1)
   eq(get_map_win_id(), vim.NIL)
 
@@ -563,22 +554,22 @@ T['open()']['can open pure scrollbar'] = function()
   set_lines(example_lines)
   set_cursor(15, 0)
   child.cmd('normal! zz')
-  map_open({ window = { width = 1 } })
+  open({ window = { width = 1 } })
   child.expect_screenshot()
 end
 
 T['open()']['works after previous window was closed manually'] = function()
-  map_open()
+  open()
   eq(#child.api.nvim_tabpage_list_wins(0), 2)
   child.api.nvim_win_close(get_map_win_id(), true)
   eq(#child.api.nvim_tabpage_list_wins(0), 1)
 
-  expect.no_error(map_open)
+  expect.no_error(open)
   eq(#child.api.nvim_tabpage_list_wins(0), 2)
 end
 
 T['open()']['shows appropriate integration counts'] = function()
-  child.lua([[_G.integration_many_matches = function()
+  child.lua.integration_many_matches = function()
     local res = {}
     for i = 1, 11 do
       for j = 1, i do
@@ -586,20 +577,18 @@ T['open()']['shows appropriate integration counts'] = function()
       end
     end
     return res
-  end]])
+  end
 
   set_lines(example_lines)
-  child.lua([[MiniMap.open({
-    integrations = { _G.integration_many_matches },
-    symbols = { encode = { ' ', '█', resolution = { row = 1, col = 1 } } }
-  })]])
+  child.lua.symbols = { encode = { ' ', '█', resolution = { row = 1, col = 1 } } }
+  child.lua('MiniMap.open({ integrations = { _G.integration_many_matches }, symbols = _G.symbols })')
   child.expect_screenshot()
 end
 
 T['open()']['respects `MiniMapNormal` highlight group'] = function()
   set_lines(example_lines)
   child.cmd('hi MiniMapNormal ctermfg=black')
-  map_open({ window = { winblend = 0 } })
+  open({ window = { winblend = 0 } })
 
   -- Open separate floating window for comparison
   local buf_id = child.api.nvim_create_buf(true, false)
@@ -623,7 +612,7 @@ T['open()']['respects `vim.{g,b}.minimap_disable`'] = new_set({
   test = function(var_type)
     child[var_type].minimap_disable = true
 
-    map_open()
+    open()
     eq(#child.api.nvim_tabpage_list_wins(0), 1)
   end,
 })
@@ -637,22 +626,22 @@ T['refresh()'] =
   } })
 
 T['refresh()']['works'] = function()
-  map_open()
+  open()
 
   set_lines(example_lines)
   set_cursor(15, 0)
   mock_test_integration()
   child.expect_screenshot()
 
-  map_refresh()
+  refresh()
   child.expect_screenshot()
 end
 
-T['refresh()']['works without opened map'] = function() expect.no_error(map_refresh) end
+T['refresh()']['works without opened map'] = function() expect.no_error(refresh) end
 
 T['refresh()']['respects `opts.integrations` argument'] = function()
   set_lines(example_lines)
-  map_open()
+  open()
 
   source_test_integration()
   child.lua('MiniMap.refresh({ integrations = { _G.test_integration } })')
@@ -664,13 +653,11 @@ end
 
 T['refresh()']['respects `opts.symbols` argument'] = function()
   set_lines(example_lines)
-  source_test_encode_symbols()
+  child.lua.symbols = { '1', '2', '3', '4', resolution = { row = 1, col = 2 } }
 
-  map_open()
+  open()
 
-  child.lua([[MiniMap.refresh({
-    symbols = { encode = _G.test_encode_symbols, scroll_line = '>', scroll_view = '+' },
-  })]])
+  child.lua('MiniMap.refresh({ symbols = { encode = _G.symbols, scroll_line = ">", scroll_view = "+" } })')
   child.expect_screenshot()
 
   -- Updates current data accordingly
@@ -679,13 +666,13 @@ end
 
 T['refresh()']['respects `opts.window` argument'] = function()
   set_lines(example_lines)
-  map_open()
+  open()
 
   --stylua: ignore
   local opts = {
     window = { focusable = true, side = 'left', show_integration_count = false, width = 15, winblend = 50, zindex = 20 },
   }
-  map_refresh(opts)
+  refresh(opts)
 
   child.expect_screenshot()
   eq(child.api.nvim_win_get_option(get_map_win_id(), 'winblend'), 50)
@@ -696,7 +683,7 @@ T['refresh()']['respects `opts.window` argument'] = function()
 end
 
 T['refresh()']['respects `parts` argument'] = function()
-  map_open()
+  open()
   child.expect_screenshot()
 
   set_lines(tbl_repeat('aa aa aa', #example_lines))
@@ -704,49 +691,49 @@ T['refresh()']['respects `parts` argument'] = function()
   mock_test_integration()
 
   -- Nothing should have changed in map window
-  map_refresh({}, { integrations = false, lines = false, scrollbar = false })
+  refresh({}, { integrations = false, lines = false, scrollbar = false })
   child.expect_screenshot()
 
   -- Only lines should have changed in map window
-  map_refresh({}, { integrations = false, lines = true, scrollbar = false })
+  refresh({}, { integrations = false, lines = true, scrollbar = false })
   child.expect_screenshot()
 
   -- Only scrollbar should have changed in map window
   set_lines(example_lines)
-  map_refresh({}, { integrations = false, lines = false, scrollbar = true })
+  refresh({}, { integrations = false, lines = false, scrollbar = true })
   child.expect_screenshot()
 
   -- Only integration highlights should have changed in map window
   set_cursor(1, 0)
-  map_refresh({}, { integrations = true, lines = false, scrollbar = false })
+  refresh({}, { integrations = true, lines = false, scrollbar = false })
   child.expect_screenshot()
 end
 
 T['refresh()']['is not affected by `MiniMap.config.window`'] = function()
-  child.lua('MiniMap.config.window.width = 10')
+  child.lua['MiniMap.config.window.width'] = 10
 
-  map_open()
+  open()
   eq(get_map_width(), 10)
 
-  child.lua('MiniMap.config.window.width = 20')
-  map_refresh()
+  child.lua['MiniMap.config.window.width'] = 20
+  refresh()
   eq(get_map_width(), 10)
 end
 
 T['refresh()']['updates `MiniMap.current`'] = function()
-  child.lua('MiniMap.config.window.width = 20')
-  map_open()
+  child.lua['MiniMap.config.window.width'] = 20
+  open()
   eq(child.api.nvim_win_get_width(get_map_win_id()), 20)
   eq(child.lua_get('MiniMap.current.opts.window.width'), 20)
 end
 
 T['refresh()']['respects `MiniMap.current`'] = function()
   -- Check that any interactive refresh keeps all windows with synced options
-  map_open()
-  child.lua([[MiniMap.current.opts.window.side = 'left']])
+  open()
+  child.lua['MiniMap.current.opts.window.side'] = 'left'
 
   eq(get_map_win_side(), 'right')
-  map_refresh()
+  refresh()
   eq(get_map_win_side(), 'left')
 end
 
@@ -755,11 +742,11 @@ T['refresh()']['respects `vim.{g,b}.minimap_disable`'] = new_set({
 }, {
   test = function(var_type)
     disable_map_updates()
-    map_open()
+    open()
 
     child[var_type].minimap_disable = true
     set_lines(example_lines)
-    map_refresh()
+    refresh()
     -- Shouldn't show any map lines
     child.expect_screenshot()
   end,
@@ -768,44 +755,44 @@ T['refresh()']['respects `vim.{g,b}.minimap_disable`'] = new_set({
 T['close()'] = new_set()
 
 T['close()']['works'] = function()
-  map_open()
+  open()
   eq(#child.api.nvim_tabpage_list_wins(0), 2)
-  map_close()
+  close()
   eq(#child.api.nvim_tabpage_list_wins(0), 1)
 end
 
 T['close()']['resets `MiniMap.current.opts` after closing last map window'] = function()
   local is_current_opts_reset = function() return child.lua_get('vim.tbl_count(MiniMap.current.opts)') == 0 end
 
-  map_open()
+  open()
   local init_tabpage = child.api.nvim_get_current_tabpage()
   child.cmd('tabedit')
   local second_tabpage = child.api.nvim_get_current_tabpage()
-  map_open()
+  open()
 
   eq(#child.api.nvim_list_wins(), 4)
   eq(is_current_opts_reset(), false)
 
   child.api.nvim_set_current_tabpage(init_tabpage)
-  map_close()
+  close()
   eq(#child.api.nvim_list_wins(), 3)
   eq(is_current_opts_reset(), false)
 
   child.api.nvim_set_current_tabpage(second_tabpage)
-  map_close()
+  close()
   eq(#child.api.nvim_list_wins(), 2)
   eq(is_current_opts_reset(), true)
 end
 
 T['close()']['does not error if window was closed manually'] = function()
-  map_open()
+  open()
   eq(#child.api.nvim_tabpage_list_wins(0), 2)
   child.api.nvim_win_close(get_map_win_id(), true)
   eq(#child.api.nvim_tabpage_list_wins(0), 1)
 
   -- Should not error and make proper clean up
   eq(#get_current().win_data, 1)
-  expect.no_error(map_close)
+  expect.no_error(close)
   eq(#get_current().win_data, 0)
 end
 
@@ -813,11 +800,11 @@ T['close()']['disrespects `vim.{g,b}.minimap_disable`'] = new_set({
   parametrize = { { 'g' }, { 'b' } },
 }, {
   test = function(var_type)
-    map_open()
+    open()
     eq(get_n_shown_windows(), 2)
     child[var_type].minimap_disable = true
 
-    map_close()
+    close()
     eq(get_n_shown_windows(), 1)
   end,
 })
@@ -838,16 +825,18 @@ end
 
 T['toggle_focus()'] = new_set()
 
+local toggle_focus = forward_lua('MiniMap.toggle_focus')
+
 T['toggle_focus()']['works'] = function()
   set_lines(example_lines)
   set_cursor(15, 10)
 
   local init_win = child.api.nvim_get_current_win()
-  map_open()
+  open()
   eq(child.api.nvim_get_current_win(), init_win)
 
   -- Should move focus to map window
-  child.lua('MiniMap.toggle_focus()')
+  toggle_focus()
   eq(child.api.nvim_get_current_win(), get_map_win_id())
 
   -- Buffer should not be modifiable
@@ -857,7 +846,7 @@ T['toggle_focus()']['works'] = function()
   -- first one encoded by the current map line; column - first non-blank)
   -- More tests in integration tests
   set_cursor(1, 0)
-  child.lua('MiniMap.toggle_focus()')
+  toggle_focus()
   eq(child.api.nvim_get_current_win(), init_win)
   eq(get_cursor(), { 1, 2 })
 end
@@ -865,11 +854,11 @@ end
 T['toggle_focus()']['respects `use_previous_cursor`'] = function()
   set_lines(example_lines)
   set_cursor(15, 10)
-  map_open()
+  open()
 
-  child.lua('MiniMap.toggle_focus()')
+  toggle_focus()
   set_cursor(1, 0)
-  child.lua('MiniMap.toggle_focus(true)')
+  toggle_focus(true)
   eq(get_cursor(), { 15, 10 })
 end
 
@@ -878,11 +867,11 @@ T['toggle_focus()']['does not move to first non-blank in source if no movement i
   set_cursor(15, 10)
   local init_win = child.api.nvim_get_current_win()
 
-  map_open()
-  child.lua('MiniMap.toggle_focus()')
+  open()
+  toggle_focus()
   eq(child.api.nvim_get_current_win(), get_map_win_id())
 
-  child.lua('MiniMap.toggle_focus()')
+  toggle_focus()
   eq(child.api.nvim_get_current_win(), init_win)
   eq(get_cursor(), { 15, 10 })
 end
@@ -893,7 +882,7 @@ T['toggle_side()']['works'] = function()
   -- Can be used without opened window
   expect.no_error(function() child.lua('MiniMap.toggle_side()') end)
 
-  map_open()
+  open()
   eq(get_map_win_side(), 'right')
   child.lua('MiniMap.toggle_side()')
   eq(get_map_win_side(), 'left')
@@ -913,7 +902,7 @@ end
 
 T['current']['has correct `buf_data` structure'] = function()
   local init_buf = child.api.nvim_get_current_buf()
-  map_open()
+  open()
   local all_bufs = child.api.nvim_list_bufs()
   eq(#all_bufs, 2)
   local map_buf_id = all_bufs[1] == init_buf and all_bufs[2] or all_bufs[1]
@@ -922,16 +911,16 @@ T['current']['has correct `buf_data` structure'] = function()
 end
 
 T['current']['has correct `opts` structure'] = function()
-  map_open()
+  open()
   eq(child.lua_get('vim.deep_equal(MiniMap.current.opts, MiniMap.config)'), true)
 end
 
 T['current']['has correct `win_data` structure'] = function()
-  map_open()
+  open()
   local init_tabpage = child.api.nvim_get_current_tabpage()
   child.cmd('tabedit')
   local second_tabpage = child.api.nvim_get_current_tabpage()
-  map_open()
+  open()
 
   local opts_win_data = child.lua_get('MiniMap.current.win_data')
   eq_keys(opts_win_data, { init_tabpage, second_tabpage })
@@ -944,14 +933,13 @@ T['current']['has correct `win_data` structure'] = function()
 end
 
 local validate_gen_encode_symbols = function(field, id)
-  child.lua(string.format([[_G.symbols = MiniMap.gen_encode_symbols['%s']('%s')]], field, id))
+  child.lua.field, child.lua.id = field, id
+  child.lua('_G.symbols = MiniMap.gen_encode_symbols[_G.field](_G.id)')
 
-  local cmd = string.format(
-    [[MiniMap.encode_strings(vim.fn.readfile('%s'), { symbols = _G.symbols })]],
-    get_resolution_test_file(id)
-  )
+  child.lua.test_file = get_resolution_test_file(id)
+  local out = child.lua['MiniMap.encode_strings(vim.fn.readfile(_G.test_file), { symbols = _G.symbols })']
 
-  eq(child.lua_get(cmd), child.lua_get('{ table.concat(_G.symbols) }'))
+  eq(out, { table.concat(child.lua.symbols) })
 end
 
 T['gen_encode_symbols'] = new_set()
@@ -959,11 +947,10 @@ T['gen_encode_symbols'] = new_set()
 T['gen_encode_symbols']['can be used as `MiniMap.config.symbols.encode`'] = function()
   child.set_size(30, 30)
   unload_module()
-  child.lua([[_G.map = require('mini.map')]])
-  child.lua([[_G.map.setup({ symbols = { encode = _G.map.gen_encode_symbols.block('1x2') } })]])
+  child.lua('require("mini.map").setup({ symbols = { encode = require("mini.map").gen_encode_symbols.block("1x2") } })')
 
   set_lines(example_lines)
-  map_open()
+  open()
   child.expect_screenshot()
 end
 
@@ -971,7 +958,7 @@ T['gen_encode_symbols']['can be used as part of `opts.symbols.encode`'] = functi
   child.set_size(30, 30)
 
   set_lines(example_lines)
-  child.lua([[MiniMap.open({ symbols = { encode = MiniMap.gen_encode_symbols.block('1x2') } })]])
+  child.lua('MiniMap.open({ symbols = { encode = MiniMap.gen_encode_symbols.block("1x2") } })')
   child.expect_screenshot()
 end
 
@@ -992,9 +979,9 @@ T['gen_encode_symbols']['shade()'] = function()
   validate_gen_encode_symbols('shade', '2x1')
 end
 
-local map_open_with_integration = function(integration)
-  local cmd = string.format('MiniMap.open({ integrations = { MiniMap.gen_integration.%s() } })', integration)
-  child.lua(cmd)
+local map_open_with_integration = function(name)
+  child.lua.name = name
+  child.lua('MiniMap.open({ integrations = { MiniMap.gen_integration[_G.name]() } })')
 end
 
 T['gen_integration'] = new_set({
@@ -1019,12 +1006,12 @@ T['gen_integration']['builtin_search()']['works'] = function()
 
   -- Should not affect cursor
   local cur_pos = get_cursor()
-  map_refresh()
+  refresh()
   eq(get_cursor(), cur_pos)
 
   -- Should respect 'hlsearch' option
   child.o.hlsearch = false
-  map_refresh()
+  refresh()
   child.expect_screenshot(screen_opts)
 end
 
@@ -1072,15 +1059,10 @@ T['gen_integration']['builtin_search()']['respects documented keymaps'] = functi
   local screen_opts = child.fn.has('nvim-0.12') == 1 and {} or { ignore_text = { 30 }, ignore_attr = { 30 } }
   map_open_with_integration('builtin_search')
 
-  child.lua([[
-    for _, key in ipairs({ 'n', 'N', '*', '#' }) do
-      vim.keymap.set(
-        'n',
-        key,
-        key ..
-          '<Cmd>lua MiniMap.refresh({}, {lines = false, scrollbar = false})<CR>'
-      )
-    end]])
+  for _, key in ipairs({ 'n', 'N', '*', '#' }) do
+    local rhs = key .. '<Cmd>lua MiniMap.refresh({}, {lines = false, scrollbar = false})<CR>'
+    child.api.nvim_set_keymap('n', key, rhs, {})
+  end
 
   local validate = function(key)
     type_keys('/', ' a', '<CR>')
@@ -1109,16 +1091,13 @@ T['gen_integration']['diagnostic()']['respects `hl_groups` argument'] = function
   mock_diagnostic()
 
   local validate = function(hl_groups)
-    map_close()
-    local cmd = string.format(
-      [[MiniMap.open({ integrations = { MiniMap.gen_integration.diagnostic(%s) } })]],
-      vim.inspect(hl_groups)
-    )
-    child.lua(cmd)
+    close()
+    child.lua.hl_groups = hl_groups
+    child.lua('MiniMap.open({ integrations = { MiniMap.gen_integration.diagnostic(_G.hl_groups) } })')
 
     child.expect_screenshot()
 
-    map_close()
+    close()
   end
 
   -- Each valid non-nil entry results into showing that diagnostic severity
@@ -1136,7 +1115,7 @@ T['gen_integration']['diagnostic()']['respects `hl_groups` argument'] = function
 end
 
 T['gen_integration']['diagnostic()']['updates when appropriate'] = function()
-  map_open()
+  open()
 
   mock_diagnostic()
   child.lua('MiniMap.current.opts.integrations = { MiniMap.gen_integration.diagnostic() }')
@@ -1185,7 +1164,7 @@ T['gen_integration']['gitsigns()']['respects `hl_groups` argument'] = function()
 end
 
 T['gen_integration']['gitsigns()']['updates when appropriate'] = function()
-  map_open()
+  open()
 
   mock_gitsigns()
   child.lua('MiniMap.current.opts.integrations = { MiniMap.gen_integration.gitsigns() }')
@@ -1234,20 +1213,14 @@ T['gen_integration']['diff()']['respects `hl_groups` argument'] = function()
 end
 
 T['gen_integration']['diff()']['updates when appropriate'] = function()
-  map_open()
+  open()
 
   mock_diff()
-  child.lua([[
-    local refresh_orig = MiniMap.refresh
-    MiniMap.refresh = function(...)
-      _G.n = (_G.n or 0) + 1
-      refresh_orig(...)
-    end
-  ]])
+  child.lua('MiniMap.refresh = _G.with_args_log(MiniMap.refresh, "test")')
   child.lua('MiniMap.current.opts.integrations = { MiniMap.gen_integration.diff() }')
-  child.lua('_G.n = 0')
+
   child.cmd('doautocmd User MiniDiffUpdated')
-  eq(child.lua_get('_G.n'), 1)
+  eq(child.get_n_log('test'), 1)
 end
 
 T['gen_integration']['diff()']['works if no diff data is found'] = function()
@@ -1280,7 +1253,7 @@ T['Window']['fully updates on buffer enter'] = function()
   child.api.nvim_buf_set_lines(buf_2, 0, -1, true, example_lines)
 
   child.api.nvim_set_current_buf(buf_1)
-  map_open()
+  open()
   child.expect_screenshot()
 
   child.api.nvim_set_current_buf(buf_2)
@@ -1292,7 +1265,7 @@ T['Window']['fully updates on buffer write'] = function()
   mock_test_integration()
   child.o.autoindent = false
 
-  map_open()
+  open()
   type_keys('i', 'aaa<CR>', '   aa<CR>', '   aa')
 
   child.expect_screenshot()
@@ -1306,7 +1279,7 @@ T['Window']['fully updates on text change in Normal mode'] = function()
 
   set_lines({ 'aaa', '   aa', '   aa' })
   set_cursor(3, 0)
-  map_open()
+  open()
 
   child.expect_screenshot()
   type_keys('d', 'k')
@@ -1318,7 +1291,7 @@ T['Window']['fully updates on vim resize'] = function()
   mock_test_integration()
 
   set_lines(extended_example_lines)
-  map_open()
+  open()
   child.expect_screenshot()
   child.o.lines = 15
   child.expect_screenshot()
@@ -1331,7 +1304,7 @@ T['Window']['fully updates on mode change to Normal'] = function()
   set_lines({ 'aa', '   aa', '   aa' })
   set_cursor(1, 0)
 
-  map_open()
+  open()
   type_keys('i', '   bb<CR>', '   bb<CR>', 'bb<CR>')
   child.expect_screenshot()
   type_keys('<Esc>')
@@ -1340,11 +1313,11 @@ end
 
 T['Window']['implements buffer local mappings'] = function()
   set_lines(example_lines)
-  map_open()
+  open()
 
   local validate = function(key, ref_cursor)
     set_cursor(15, 10)
-    child.lua('MiniMap.toggle_focus()')
+    toggle_focus()
     set_cursor(1, 0)
     type_keys(key)
     eq(get_cursor(), ref_cursor)
@@ -1359,12 +1332,12 @@ T['Window']['implements buffer local mappings'] = function()
 end
 
 T['Window']['has options in sync across all opened windows'] = function()
-  map_open()
+  open()
   child.cmd('tabedit')
-  map_open()
+  open()
 
   type_keys('1gt')
-  map_refresh({ window = { side = 'left' } })
+  refresh({ window = { side = 'left' } })
   eq(get_map_win_side(), 'left')
 
   type_keys('2gt')
@@ -1375,7 +1348,7 @@ T['Window']['does not account for folds'] = function()
   child.set_size(30, 30)
   set_lines(extended_example_lines)
 
-  map_open()
+  open()
   child.expect_screenshot()
 
   -- Make fold
@@ -1393,7 +1366,7 @@ end
 T['Window']['is not focusable by default'] = function()
   local init_win_id = child.api.nvim_get_current_win()
   set_lines(example_lines)
-  map_open()
+  open()
 
   child.cmd('wincmd w')
   eq(child.api.nvim_get_current_win(), init_win_id)
@@ -1401,7 +1374,7 @@ end
 
 T['Window']['can be made focusable by mouse with `window.focusable = true`'] = function()
   set_lines(example_lines)
-  map_open({ window = { focusable = true, side = 'left' } })
+  open({ window = { focusable = true, side = 'left' } })
 
   -- Ensure drawn floating window (github.com/neovim/neovim/issues/25643)
   child.cmd('redraw')
@@ -1413,12 +1386,12 @@ T['Window']['ensures target window is valid'] = function()
   local init_win_id = child.api.nvim_get_current_win()
   child.cmd('wincmd s')
   local target_win_id = child.api.nvim_get_current_win()
-  map_open()
-  child.lua('MiniMap.toggle_focus()')
+  open()
+  toggle_focus()
 
   -- Closing target window should result into recomputing new target window
   child.api.nvim_win_close(target_win_id, true)
-  child.lua('MiniMap.toggle_focus()')
+  toggle_focus()
   eq(child.api.nvim_get_current_win(), init_win_id)
 end
 
@@ -1430,7 +1403,7 @@ T['Window']['handles deleting all buffers'] = function()
     set_lines({ 'aa', 'a', ' a', '' })
     child.bo.modified = false
 
-    map_open()
+    open()
 
     local helper_buf_id, ref_pattern = nil, 'minimap://%d+/content'
     for _, buf_id in ipairs(child.api.nvim_list_bufs()) do
@@ -1439,7 +1412,7 @@ T['Window']['handles deleting all buffers'] = function()
     eq(type(helper_buf_id), 'number')
     eq(child.api.nvim_get_option_value('modified', { buf = helper_buf_id }), false)
 
-    map_close()
+    close()
   end
 
   validate()
@@ -1455,7 +1428,7 @@ T['Window']["does not respect 'winborder' option"] = function()
   if child.fn.has('nvim-0.11') == 0 then MiniTest.skip("'winborder' option is present on Neovim>=0.11") end
   child.set_size(15, 20)
   child.o.winborder = 'rounded'
-  map_open()
+  open()
   child.expect_screenshot()
 end
 
@@ -1464,7 +1437,7 @@ T['Scrollbar'] = new_set()
 T['Scrollbar']['updates on cursor movement'] = function()
   child.set_size(30, 30)
   set_lines(example_lines)
-  map_open()
+  open()
   local init_integration_update_count = child.lua_get('_G.n_test_integration_calls')
 
   set_cursor(1, 0)
@@ -1483,7 +1456,7 @@ end
 T['Scrollbar']['updates on source window scrolling'] = function()
   child.set_size(30, 30)
   set_lines(example_lines)
-  map_open()
+  open()
   local init_integration_update_count = child.lua_get('_G.n_test_integration_calls')
 
   set_cursor(21, 0)
@@ -1500,7 +1473,7 @@ T['Pure scrollbar'] = new_set()
 T['Pure scrollbar']['works'] = function()
   child.set_size(30, 30)
   set_lines(example_lines)
-  map_open({ window = { width = 1, show_integration_count = false } })
+  open({ window = { width = 1, show_integration_count = false } })
 
   -- Should try to span all height in case of few lines
   child.expect_screenshot()
@@ -1513,15 +1486,15 @@ T['Pure scrollbar']['is active when width is lower than offset'] = function()
   set_lines(example_lines)
 
   -- Still should be pure scrollbar because integration count is shown
-  map_open({ window = { width = 2, show_integration_count = true } })
+  open({ window = { width = 2, show_integration_count = true } })
   child.expect_screenshot()
 
   -- Still should be pure scrollbar because scroll symbols are wider
-  map_refresh({ symbols = { scroll_line = '><' }, window = { width = 3 } })
+  refresh({ symbols = { scroll_line = '><' }, window = { width = 3 } })
   child.expect_screenshot()
 
   -- Should stop being pure scrollbar ones actual encoding can be shown
-  map_refresh({ window = { width = 4 } })
+  refresh({ window = { width = 4 } })
   child.expect_screenshot()
 end
 
@@ -1532,8 +1505,8 @@ T['Cursor in map window']['moves cursor in source window'] = function()
   local validate_source_cursor = function(ref_cursor) eq(child.api.nvim_win_get_cursor(init_win_id), ref_cursor) end
   set_lines(example_lines)
   set_cursor(2, 10)
-  map_open()
-  child.lua('MiniMap.toggle_focus()')
+  open()
+  toggle_focus()
 
   -- It shouldn't move just after focusing
   eq(get_cursor(), { 1, 2 })
@@ -1560,9 +1533,9 @@ T['Cursor in map window']['opens enough folds in source window'] = function()
   type_keys('zf', '2j')
   set_cursor(1, 0)
 
-  map_open()
+  open()
   child.expect_screenshot()
-  child.lua('MiniMap.toggle_focus()')
+  toggle_focus()
   type_keys('2G')
   child.expect_screenshot()
 end
@@ -1571,8 +1544,8 @@ T['Cursor in map window']['can not move on scrollbar or integration counts'] = f
   set_lines(example_lines)
   set_cursor(1, 0)
 
-  map_open()
-  child.lua('MiniMap.toggle_focus()')
+  open()
+  toggle_focus()
   eq(get_cursor(), { 1, 2 })
 
   type_keys('h')
@@ -1586,7 +1559,7 @@ T['Cursor in map window']['is properly set outside of `MiniMap.toggle_focus()`']
   set_lines(example_lines)
   set_cursor(15, 0)
 
-  map_open({ window = { focusable = true } })
+  open({ window = { focusable = true } })
   type_keys('<C-w><C-w>')
   eq(child.api.nvim_get_current_win(), get_map_win_id())
   eq(get_cursor(), { 5, 2 })

@@ -73,7 +73,7 @@ local prepare_main_content_layout = function()
   set_statuscol_unique_hl()
 
   child.o.foldmethod = 'manual'
-  child.lua('_G.foldtext = function() return "+--" end')
+  child.lua.foldtext = function() return '+--' end
   child.o.foldtext = 'v:lua.foldtext()'
   child.o.laststatus = 2
   child.o.statusline = '%{%nvim_get_current_win()==#g:actual_curwin ? "active" : "inactive"%}'
@@ -222,20 +222,20 @@ T['setup()']['correctly computes dimmed highlight attributes'] = function()
 end
 
 T['setup()']['correctly infers missing content functions'] = function()
-  child.lua('_G.wins = {}')
-  child.lua('_G.content_fun = function(win_data) _G.wins[tostring(win_data.win_id)] = true end')
+  child.lua.wins = {}
+  child.lua['content_fun'] = function(win_data) _G.wins[tostring(win_data.win_id)] = true end
   local wins = { [tostring(child.api.nvim_get_current_win())] = true }
   child.cmd('vsplit')
   wins[tostring(child.api.nvim_get_current_win())] = true
 
   -- One missing function should be inferred as the other
-  child.lua('require("mini.statuscolumn").setup({ content = { active = content_fun } })')
-  child.lua('_G.wins = {}')
+  child.lua('require("mini.statuscolumn").setup({ content = { active = _G.content_fun } })')
+  child.lua.wins = {}
   child.cmd('redraw!')
   eq(child.lua_get('_G.wins'), wins)
 
-  child.lua('require("mini.statuscolumn").setup({ content = { inactive = content_fun } })')
-  child.lua('_G.wins = {}')
+  child.lua('require("mini.statuscolumn").setup({ content = { inactive = _G.content_fun } })')
+  child.lua.wins = {}
   child.cmd('redraw!')
   eq(child.lua_get('_G.wins'), wins)
 end
@@ -261,7 +261,7 @@ T['gen_content']['main()']['works'] = function()
   eq(child.o.statuscolumn == '', false)
 
   local validate = function(spec)
-    child.lua('_G.spec = ' .. vim.inspect(spec))
+    child.lua.spec = spec
     child.lua('MiniStatuscolumn.setup({ content = MiniStatuscolumn.gen_content.main(_G.spec) })')
     child.expect_screenshot()
   end
@@ -354,7 +354,7 @@ T['gen_content']['main()']['respects `opts.click`'] = function()
   -- fssllS (fold, sign, lnum, sep)
   child.o.numberwidth = 2
   child.lua([[
-    local click = function(...) log('test', { ... }) end
+    local click = _G.with_args_log(function() end, 'test')
     local spec = { { sep = "|" }, { ltype = 'virt', lnum = '!' }, { ltype = 'wrap', lnum = '?' } }
     local content = MiniStatuscolumn.gen_content.main(spec, { click = click })
     MiniStatuscolumn.setup({ content = content })
@@ -484,24 +484,25 @@ end
 
 -- Integration tests ==========================================================
 local mock_dim_test_content = function()
-  child.lua([[
-    local make_content = function(win_type)
-      return function()
-        local is_cur = vim.v.relnum == 0
-        local cur_lnum = vim.api.nvim_win_get_cursor(0)[1]
+  child.lua.make_content = function(win_type)
+    return function()
+      local is_cur = vim.v.relnum == 0
+      local cur_lnum = vim.api.nvim_win_get_cursor(0)[1]
 
-        local win = win_type == 'active' and 'a' or 'i'
-        local pos = is_cur and 'c' or (vim.v.lnum < cur_lnum and 'a' or 'b')
-        local ltype = vim.v.virtnum == 0 and 't' or (vim.v.virtnum < 0 and 'v' or 'w')
+      local win = win_type == 'active' and 'a' or 'i'
+      local pos = is_cur and 'c' or (vim.v.lnum < cur_lnum and 'a' or 'b')
+      local ltype = vim.v.virtnum == 0 and 't' or (vim.v.virtnum < 0 and 'v' or 'w')
 
-        local fold_hl = is_cur and 'CursorLineFold' or 'FoldColumn'
-        local line_hl = is_cur and 'CursorLineNr' or (vim.v.lnum > 3 and 'LineNr' or (pos == 'a' and 'LineNrAbove' or 'LineNrBelow'))
-        local sign_hl = is_cur and 'CursorLineSign' or 'SignColumn'
-        local sep_hl  = is_cur and 'MiniStatuscolumnSepCursor' or 'MiniStatuscolumnSep'
+      local fold_hl = is_cur and 'CursorLineFold' or 'FoldColumn'
+      local line_hl = is_cur and 'CursorLineNr'
+        or (vim.v.lnum > 3 and 'LineNr' or (pos == 'a' and 'LineNrAbove' or 'LineNrBelow'))
+      local sign_hl = is_cur and 'CursorLineSign' or 'SignColumn'
+      local sep_hl = is_cur and 'MiniStatuscolumnSepCursor' or 'MiniStatuscolumnSep'
 
-        return string.format('%%#%s#%s%%#%s#%s%%#%s#%s%%#%s#|', fold_hl, win, line_hl, pos, sign_hl, ltype, sep_hl)
-      end
+      return string.format('%%#%s#%s%%#%s#%s%%#%s#%s%%#%s#|', fold_hl, win, line_hl, pos, sign_hl, ltype, sep_hl)
     end
+  end
+  child.lua([[
     require('mini.statuscolumn').setup({
       content = {
         active = make_content('active'),
@@ -613,19 +614,18 @@ T['Content'] = new_set({
   hooks = {
     pre_case = function()
       child.set_size(10, 20)
-      child.lua([[
-        local make_content = function(log_name, res)
-          return function(...)
-            local v = { lnum = vim.v.lnum, relnum = vim.v.relnum, virtnum = vim.v.virtnum }
-            table.insert(_G[log_name], { args = { ... }, v = v })
-            return res
-          end
+      child.lua.make_content = function(log_name, res)
+        return function(...)
+          local v = { lnum = vim.v.lnum, relnum = vim.v.relnum, virtnum = vim.v.virtnum }
+          log(log_name, { args = { ... }, v = v })
+          return res
         end
-        _G.log_active, _G.log_inactive = {}, {}
+      end
+      child.lua([[
         require('mini.statuscolumn').setup({
           content = {
-            active = make_content('log_active', 'act'),
-            inactive = make_content('log_inactive', 'ina'),
+            active = make_content('active', 'act'),
+            inactive = make_content('inactive', 'ina'),
           },
         })
       ]])
@@ -634,10 +634,9 @@ T['Content'] = new_set({
 })
 
 local get_content_args = function(win_type)
-  local log_tbl = '_G.log_' .. win_type
-  child.lua(log_tbl .. ' = {}')
+  child.clear_log(win_type)
   child.cmd('redraw!')
-  return child.lua_get(log_tbl .. '[1].args[1]')
+  return child.get_log(win_type)[1].args[1]
 end
 
 local setup_two_windows = function()
@@ -658,7 +657,8 @@ end
 
 T['Content']['works'] = function()
   local layout = setup_two_windows()
-  child.lua('_G.log_active, _G.log_inactive = {}, {}')
+  child.clear_log('active')
+  child.clear_log('inactive')
   child.cmd('redraw!')
 
   local get_win_option = function(win_id, option_name)
@@ -686,7 +686,7 @@ T['Content']['works'] = function()
     { args = { ref_args_active }, v = { lnum = 2, relnum = 1, virtnum = 0 } },
     { args = { ref_args_active }, v = { lnum = 3, relnum = 2, virtnum = 0 } },
   }
-  eq(child.lua_get('_G.log_active'), ref_log_active)
+  eq(child.get_log('active'), ref_log_active)
 
   local win_inactive = layout.inactive.win_id
   local ref_args_inactive = vim.deepcopy(ref_args_active)
@@ -698,7 +698,7 @@ T['Content']['works'] = function()
     { args = { ref_args_inactive }, v = { lnum = 2, relnum = 1, virtnum = 1 } },
     { args = { ref_args_inactive }, v = { lnum = 2, relnum = 1, virtnum = -1 } },
   }
-  eq(child.lua_get('_G.log_inactive'), ref_log_inactive)
+  eq(child.get_log('inactive'), ref_log_inactive)
 end
 
 T['Content']['reacts to buf/win changes'] = function()
@@ -733,15 +733,14 @@ T['Content']['reacts to buf/win changes'] = function()
   ref.win_id = child.api.nvim_get_current_win()
   eq(get_content_args('active'), ref)
 
-  child.lua('_G.win_id = ' .. layout.inactive.win_id)
-  local new_win_id = child.lua([[
-    return vim.api.nvim_win_call(_G.win_id, function()
-      vim.cmd('wincmd v')
-      return vim.api.nvim_get_current_win()
-    end)
-  ]])
+  child.lua.win_id = layout.inactive.win_id
+  child.lua.f = function()
+    vim.cmd('wincmd v')
+    return vim.api.nvim_get_current_win()
+  end
+  local new_win_id = child.lua_get('vim.api.nvim_win_call(_G.win_id, _G.f)')
   local all_win_inactive = {}
-  for _, t in ipairs(child.lua_get('_G.log_inactive')) do
+  for _, t in ipairs(child.get_log('inactive')) do
     all_win_inactive[t.args[1].win_id] = true
   end
   -- NOTE: The window that was active in initial layout is now inactive
@@ -845,7 +844,7 @@ T['Content']['tracks non-fixed foldcolumn'] = function()
 
   local validate_single = function(win_type, ref_empty)
     eq(get_content_args(win_type).is_statuscolumn_empty, ref_empty)
-    child.lua('_G.win_id = ' .. layout[win_type].win_id)
+    child.lua.win_id = layout[win_type].win_id
 
     -- Adding fold to any enabled fold column makes statuscolumn non-empty
     child.lua('vim.api.nvim_win_call(_G.win_id, function() vim.cmd("1,2fold") end)')
@@ -874,18 +873,13 @@ T['Content']['tracks non-fixed foldcolumn'] = function()
 end
 
 T['Content']['draws correct width after its change'] = function()
-  child.lua([[
-    require('mini.statuscolumn').setup({
-      content = {
-        active = function(win_data) return win_data.is_statuscolumn_empty and '' or 'act|' end,
-        inactive = function(win_data) return win_data.is_statuscolumn_empty and '' or 'ina|' end,
-      }
-    })
-  ]])
+  child.lua.active = function(win_data) return win_data.is_statuscolumn_empty and '' or 'act|' end
+  child.lua.inactive = function(win_data) return win_data.is_statuscolumn_empty and '' or 'ina|' end
+  child.lua('require("mini.statuscolumn").setup({ content = { active = _G.active, inactive = _G.inactive } })')
 
   child.o.signcolumn, child.o.foldcolumn = 'auto', 'auto'
   local layout = setup_two_windows()
-  child.lua('_G.win_inactive = ' .. layout.inactive.win_id)
+  child.lua.win_inactive = layout.inactive.win_id
   local ns_id = child.api.nvim_create_namespace('sign')
   local expect_screenshot = function() child.expect_screenshot({ redraw = false }) end
 
@@ -926,11 +920,7 @@ T['Content']['draws correct width after its change'] = function()
 end
 
 T['Content']['handles temporary windows when tracking window data'] = function()
-  child.lua([[
-    vim.cmd('vsplit')
-    vim.cmd('redraw!')
-    vim.cmd('close')
-  ]])
+  child.cmd('vsplit | redraw! | close')
   eq(child.cmd_capture('messages'), '')
 end
 
@@ -992,12 +982,11 @@ T['Default content']['works with non-fixed fold column'] = function()
   validate_with_win_options(true, 'auto', 'no')
   validate_with_win_options(true, 'auto:1', 'no')
 
-  child.lua([[
-    for _, win_id in ipairs(vim.api.nvim_list_wins()) do
-      -- Delete existing fold on line 4
-      vim.api.nvim_win_call(win_id, function() vim.cmd('normal! 4Gzd') end)
-    end
-  ]])
+  for _, win_id in ipairs(child.api.nvim_list_wins()) do
+    -- Delete existing fold on line 4
+    child.lua.win_id = win_id
+    child.lua('vim.api.nvim_win_call(_G.win_id, function() vim.cmd("normal! 4Gzd") end)')
+  end
 
   validate_with_win_options(true, 'auto', 'no')
   validate_with_win_options(true, 'auto:1', 'no')
