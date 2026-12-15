@@ -177,6 +177,11 @@ Helpers.new_child_neovim = function()
     MiniTest.expect.equality(child.api.nvim_buf_get_mark(0, '>'), last)
   end
 
+  child.finally_ensure_content = function(path)
+    local content = child.fn.readfile(path, 'b')
+    MiniTest.finally(function() child.fn.writefile(content, path, 'b') end)
+  end
+
   child.validate_edit = function(lines_before, cursor_before, keys, lines_after, cursor_after)
     child.ensure_normal_mode()
 
