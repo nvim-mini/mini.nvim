@@ -160,6 +160,167 @@ Helpers.new_child_neovim = function()
     return { child.o.lines, child.o.columns }
   end
 
+  local ensure_running = function()
+    if not child.is_running() then error('Child process is not running. Did you call `child.start()`?') end
+  end
+
+  -- Encode and decode object to work around "Cannot convert ..." errors
+  -- when "talking" between test runner and child process.
+  -- Like `{1, a=2}`, `{[0] = 1}`, `function() end`, `{{ function() end }}`, etc.
+  -- Also preserves metatables.
+  -- NOTE: This increases the nesting level of tables in around two times
+  -- (needed to differentiate encoding methods for table/function/etc from one
+  -- another). This might be a problem since `vim.mpack.encode` can only handle
+  -- maximum 31 levels deep.
+  local encode_obj = function(obj)
+    -- NOTE: make inline function to make recursion work after `loadstring()`
+    local f
+    f = function(x)
+      local res = { type(x), x }
+      if res[1] == 'table' then
+        res[2] = {}
+        for k, v in pairs(x) do
+          table.insert(res[2], f(k))
+          table.insert(res[2], f(v))
+        end
+        if getmetatable(x) ~= nil then res[3] = f(getmetatable(x)) end
+      end
+      if res[1] == 'function' then
+        local ok, dumped = pcall(string.dump, x)
+        res[2] = ok and dumped or nil
+        -- NOTE: intentionally do not store upvalues, because it has subtle
+        -- problems using later and it is hard to make robustly and efficiently
+      end
+      -- NOTE: do not error for "bad" types to allow to test structure
+      if res[1] == 'thread' or (res[1] == 'userdata' and x ~= vim.NIL) then res[2] = res[1] end
+      return res
+    end
+    return f(obj)
+  end
+
+  local decode_obj = function(obj)
+    local g
+    g = function(x)
+      if x[1] == 'function' then return x[2] == nil and 'function' or loadstring(x[2]) end
+      if x[1] ~= 'table' then return x[2] end
+      local arr, res = x[2], {}
+      local i, n = 1, #arr
+      while i < n do
+        res[g(arr[i])] = g(arr[i + 1])
+        i = i + 2
+      end
+      if x[3] ~= nil then setmetatable(res, g(x[3])) end
+      return res
+    end
+    return g(obj)
+  end
+
+  -- Dumped values to be used inside like `loadstring(dumped)(obj)`
+  local encode_obj_dump = string.dump(encode_obj)
+  local decode_obj_dump = string.dump(decode_obj)
+
+  -- Make `child.lua` also serve as a "redirection table":
+  -- - `child.lua('...')` executes code.
+  -- - `child.lua.xxx`, `child.lua['MiniXxx.config']`, and
+  --   `child.lua['MiniXxx.fun()']` return value.
+  -- - `child.lua.xxx = yyy` and `child.lua['MiniXxx.config'] = yyy` set value.
+  local __index = function(method, key)
+    ensure_running()
+
+    prevent_hanging(method)
+    -- Notes:
+    -- - Make sure that `key` is evaluated exactly once, as it may be the
+    --   result of an expression (like `child.lua['MiniXxx.fun()']`).
+    -- - Encoding even for not tables allows to use exact function without
+    --   relying on the the `key` being defined and safely return userdata and
+    --   threads as `'userdata'` and `'thread'` strings.
+    -- - `(select(1, ...))` selects exactly single seconds argument.
+    -- - This returns plain `nil` instead of `vim.NIL`. This makes it more
+    --   consistent with how it is used in other places (like `{[2] = true}` is
+    --   returned as is and not `{vim.NIL, true}` as plain `child.lua()` does).
+    --   This also allows distinguishing actual `vim.NIL` and `nil` in the
+    --   child process.
+    local encoded = child.api.nvim_exec_lua('return loadstring((select(1, ...)))(' .. key .. ')', { encode_obj_dump })
+    if encoded[1] ~= 'function' then return decode_obj(encoded) end
+
+    local exec_lua_args = { encode_obj_dump, encoded[2], decode_obj_dump, nil }
+    local encode_str = 'loadstring((select(1, ...)))'
+    -- Prefer recreating functions only for pure Lua redirection. Otherwise
+    -- there will be problems, like functions in `vim.fn` are not reproduced
+    -- with `loadstring(string.dump(vim.fn[...]))`: it becomes a function but
+    -- which errors when (properly) called.
+    local f_str = (method == 'lua' and encoded[2] ~= nil) and 'loadstring((select(2, ...)))' or key
+    local decode_str = 'loadstring((select(3, ...)))'
+    local f_args_str = '(select(4, ...))'
+    local lua_cmd = string.format('return %s(%s(unpack(%s(%s))))', encode_str, f_str, decode_str, f_args_str)
+
+    return function(...)
+      prevent_hanging(method)
+      exec_lua_args[4] = encode_obj({ ... })
+      return decode_obj(child.api.nvim_exec_lua(lua_cmd, exec_lua_args))
+    end
+  end
+  local __newindex = function(method, key, value)
+    ensure_running()
+
+    prevent_hanging(method)
+    if type(value) == 'function' then
+      child.api.nvim_exec_lua(key .. ' = loadstring(...)', { string.dump(value) })
+    elseif type(value) == 'table' then
+      local args = { decode_obj_dump, encode_obj(value) }
+      child.api.nvim_exec_lua(key .. ' = loadstring((select(1, ...)))((select(2, ...)))', args)
+    else
+      child.api.nvim_exec_lua(key .. ' = ...', { value })
+    end
+  end
+
+  child.lua = setmetatable({}, {
+    __index = function(_, key) return __index('lua', key) end,
+    __newindex = function(_, key, value) return __newindex('lua', key, value) end,
+    __call = function(_, str, args)
+      ensure_running()
+      prevent_hanging('lua')
+      return child.api.nvim_exec_lua(str, args or {})
+    end,
+  })
+
+  -- NOTE: Making `child.api` be `nvim_exec_lua('vim.api')` with encode-decode
+  -- of arguments has the advantage of a more robust data structures
+  -- (`child.api.nvim_buf_call(buf_id, function() end)` works as is). The
+  -- downside is that a considerable amount of functions are "RPC-only", which
+  -- makes it not work and requires manual tracking.
+  -- Probably, having `child.api` as a low-level tool is a good thing.
+
+  -- For backward compatibility return `vim.NIL` instead of plain `nil`.
+  -- TODO: consider breaking it for the improvement of being able to
+  -- distinguish `vim.NIL` and `nil` in the child process?
+  -- TODO: cover other redirection tables + missing ones (`keymap`, `log`) and
+  -- use the new ones (`log.levels`, `g.clipboard`, `keymap.set`,
+  -- `diagnostic.severity`, `fn.maparg`).
+  local vim_nil_if_nil = function(x) return x == nil and vim.NIL or x end
+  child.fn = setmetatable({}, {
+    __index = function(_, key) return vim_nil_if_nil(__index('fn.' .. key, 'vim.fn.' .. key)) end,
+    __newindex = function(_, key, value) return vim_nil_if_nil(__newindex('fn.' .. key, 'vim.fn.' .. key, value)) end,
+  })
+
+  -- TODO: Test cases
+  -- child.lua('_G.timer = vim.uv.new_timer()')
+  -- eq(child.lua.timer, 'userdata')
+  --
+  -- local t = { [0] = true, [true] = 0, a = 1 }
+  -- child.lua.t = t
+  -- eq(child.lua.t, t)
+  -- child.lua.t = nil
+  -- eq(child.lua.t, nil)
+  --
+  -- child.lua('_G.my_nil = vim.NIL')
+  -- eq(child.lua.my_nil, vim.NIL)
+  --
+  -- child.lua('_G.f = function(x, y) return setmetatable({ [0] = x.zero, two = x.two }, { __call = y.f }) end')
+  -- local f = child.lua.f
+  -- child.lua('_G.f = nil')
+  -- eq(f({ [0] = 'zero', zero = 0, [2] = 'b', two = '2' }, { 1, f = function() end }))
+
   --- Assert visual marks
   ---
   --- Useful to validate visual selection
@@ -206,12 +367,9 @@ Helpers.new_child_neovim = function()
   end
 
   -- Work with test logs
-  child.get_log = function(log_name) return child.lua_get('_G.get_log(...)', { log_name }) end
-
-  child.get_n_log = function(log_name) return child.lua_get('_G.get_n_log(...)', { log_name }) end
-
-  child.clear_log = function(log_name) return child.lua_get('_G.clear_log(...)', { log_name }) end
-
+  child.get_log = Helpers.forward_lua(child, 'get_log')
+  child.get_n_log = Helpers.forward_lua(child, 'get_n_log')
+  child.clear_log = Helpers.forward_lua(child, 'clear_log')
   child.validate_log = function(log_name, ref, opts)
     Helpers.expect.equality(child.get_log(log_name), ref)
     if (opts or {}).clear ~= false then child.clear_log(log_name) end
@@ -301,7 +459,16 @@ end
 -- Create a function that forwards its arguments to a global function
 -- inside a child process and returns the output
 Helpers.forward_lua = function(child, fun_str)
-  return function(...) return child.lua_get(fun_str .. '(...)', { ... }) end
+  return function(...)
+    -- Go through `child.lua[...]` to make it encode/decode
+    -- TODO: maybe in `__index = function(_, key)` allow `key` as
+    -- `{string, table}` for this kind of situations?
+    local __args = child.lua.__args
+    child.lua.__args = { ... }
+    local res = child.lua[fun_str .. '(unpack(_G.__args))']
+    child.lua.__args = __args
+    return res
+  end
 end
 
 -- Detect CI

@@ -185,8 +185,9 @@ end
 
 T['new_set()']['stores `opts`'] = function()
   local opts = { parametrize = { { 'a' } }, n_retry = 10 }
-  child.lua([[_G.set = MiniTest.new_set(...)]], { opts })
-  eq(child.lua_get([[getmetatable(_G.set).opts]]), opts)
+  child.lua.opts = opts
+  child.lua('_G.set = MiniTest.new_set(_G.opts)')
+  eq(child.lua_get('getmetatable(_G.set).opts'), opts)
 end
 
 T['case helpers'] = new_set()
@@ -250,12 +251,12 @@ T['run()']['tries to execute script if no arguments are supplied'] = function()
   end
 
   local script_path = get_ref_path('testref_custom-script.lua')
-  child.lua('MiniTest.config.script_path = ' .. vim.inspect(script_path))
+  child.lua['MiniTest.config.script_path'] = script_path
   validate()
 
   -- Should also use buffer local config
-  child.lua([[MiniTest.config.script_path = '']])
-  child.lua('_G.custom_script_result = nil')
+  child.lua['MiniTest.config.script_path'] = ''
+  child.lua.custom_script_result = nil
   child.b.minitest_config = { script_path = script_path }
   validate()
 end
@@ -382,7 +383,7 @@ T['run()']['handles `n_retry`'] = function()
   for i, case in ipairs(res) do
     if case.desc[2] == 'updates state on every retry' then update_case_num = i end
   end
-  child.lua('_G.target_case_num = ' .. (update_case_num or #res))
+  child.lua.target_case_num = update_case_num or #res
   local updates_of_target_case = child.lua([[
     local res = {}
     for _, t in ipairs(get_log('reporter')) do
@@ -635,7 +636,7 @@ T['execute()']['properly calls `reporter` methods'] = function()
   })
 
   -- Should also call all methods if no cases is supplied
-  child.lua('_G.all_cases = {}')
+  child.lua.all_cases = {}
   child.lua('MiniTest.execute({}, { reporter = _G.reporter })')
   eq(child.lua_get('#_G.all_cases'), 0)
   validate_log('reporter', { { stage = 'start' }, { stage = 'finish' } })
@@ -643,8 +644,8 @@ T['execute()']['properly calls `reporter` methods'] = function()
 end
 
 T['execute()']['handles async-adjacent functions'] = function()
-  child.lua('_G.file_path = ' .. vim.inspect(get_ref_path('testref_asynclike.lua')))
-  child.lua('_G.wait_time = ' .. wait_time)
+  child.lua.file_path = get_ref_path('testref_asynclike.lua')
+  child.lua.wait_time = wait_time
   child.lua([[
     local cases = MiniTest.collect({ find_files = function() return { _G.file_path } end })
     local report_in_log = {
@@ -663,7 +664,7 @@ T['execute()']['handles async-adjacent functions'] = function()
 end
 
 T['execute()']['respects `config.silent`'] = function()
-  child.lua('MiniTest.config.silent = true')
+  child.lua['MiniTest.config.silent'] = true
   child.lua('MiniTest.execute({})')
   eq(child.lua_get('MiniTest.current.all_cases'), {})
 
@@ -676,7 +677,8 @@ T['stop()'] = new_set()
 T['stop()']['works'] = function()
   collect_general()
 
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
   child.lua('MiniTest.execute(_G.cases, { reporter = { start = function() MiniTest.stop() end } })')
 
   eq(child.lua_get('type(_G.cases[1].exec)'), 'nil')
@@ -689,7 +691,8 @@ end
 T['stop()']['respects `close_all_child_neovim` option'] = function()
   collect_general()
 
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
   -- Register cleanup
   finally(function() child.lua('_G.grandchild.stop()') end)
   child.lua([[MiniTest.execute(
@@ -1235,7 +1238,8 @@ T['new_child_neovim()'] = new_set()
 
 T['new_child_neovim()']['works'] = function()
   finally(function() child.lua('_G.grandchild.stop()') end)
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
   eq(child.lua_get('_G.grandchild.is_running()'), true)
 end
 
@@ -1259,9 +1263,10 @@ end
 
 T['child']['start()']['does nothing if already running'] = function()
   finally(function() child.lua('_G.grandchild.stop()') end)
-  child.lua('_G.grandchild = MiniTest.new_child_neovim(); _G.grandchild.start()')
+  child.lua('_G.grandchild = MiniTest.new_child_neovim()')
+  child.lua('_G.grandchild.start()')
 
-  child.lua('_G.should_be_present = true')
+  child.lua.should_be_present = true
   child.lua('_G.grandchild.start()')
   eq(child.lua_get('_G.should_be_present'), true)
 
@@ -1447,7 +1452,7 @@ T['child']['cmd_capture()'] = function()
 end
 
 T['child']['lua()'] = function()
-  local method = function() return child.lua('_G.n = 0') end
+  local method = function() child.lua.n = 0 end
 
   eq(child.lua_get('_G.n'), vim.NIL)
   method()
@@ -1482,7 +1487,7 @@ T['child']['lua_func()'] = function()
   eq(method(), 2)
 
   -- Actually executes function in child neovim
-  child.lua('_G.var = 1')
+  child.lua.var = 1
   child.lua_func(function() _G.var = 10 end)
   eq(child.lua_get('_G.var'), 10)
 

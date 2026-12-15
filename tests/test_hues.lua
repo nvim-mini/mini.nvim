@@ -523,7 +523,7 @@ T['apply_palette()']['respects `opts.autoadjust`'] = function()
   local palette = make_palette({ background = '#222222', foreground = '#dddddd' })
 
   -- By default it should follow `config.autoadjust`
-  child.lua('MiniHues.config.autoadjust = false')
+  child.lua['MiniHues.config.autoadjust'] = false
   child.cmd('highlight clear')
   child.o.fillchars = 'msgsep:-'
 

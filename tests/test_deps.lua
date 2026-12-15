@@ -534,21 +534,18 @@ T['add()']['Install']['works'] = function()
   mock_bad_env_vars()
   local ref_environ = child.fn.environ()
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone
-      { out = 'sha0head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      { out = 'origin/main' },       -- Check if `main` is origin branch
-      { out = 'sha0head' },          -- Get commit of `origin/main`
-      {},                            -- Stash changes
-      {},                            -- Checkout changes
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone
+    { out = 'sha0head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    { out = 'origin/main' }, -- Check if `main` is origin branch
+    { out = 'sha0head' }, -- Get commit of `origin/main`
+    {}, -- Stash changes
+    {}, -- Checkout changes
+  }
+  child.lua.process_mock_data = { { duration = 5 } }
 
-    -- Mock non-trivial cloning duration
-    _G.process_mock_data = { { duration = 5 } }
-  ]])
   add('user/new_plugin')
 
   -- Should result into a proper sequence of CLI runs
@@ -595,26 +592,22 @@ T['add()']['Install']['works'] = function()
 end
 
 T['add()']['Install']['checks for executable Git'] = function()
-  child.lua([[
-    _G.stdio_queue = { { err = 'No Git'} }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = { { err = 'No Git' } }
+  child.lua.process_mock_data = { { exit_code = 1 } }
   expect.error(function() add('user/new_plugin') end, 'Could not find executable `git` CLI tool')
 end
 
 T['add()']['Install']['reacts to early Git version'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.35.10'}, -- Check Git executable
-      {},                             -- Clone
-      { out = 'sha0head' },           -- Get `HEAD`
-      { out = 'origin/main' },        -- Get default branch
-      { out = 'origin/main' },        -- Check if `main` is origin branch
-      { out = 'sha0head' },           -- Get commit of `origin/main`
-      {},                             -- Stash changes
-      {},                             -- Checkout changes
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.35.10' }, -- Check Git executable
+    {}, -- Clone
+    { out = 'sha0head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    { out = 'origin/main' }, -- Check if `main` is origin branch
+    { out = 'sha0head' }, -- Get commit of `origin/main`
+    {}, -- Stash changes
+    {}, -- Checkout changes
+  }
   add('user/new_plugin')
 
   -- Should result into a proper sequence of CLI runs
@@ -637,21 +630,18 @@ T['add()']['Install']['reacts to early Git version'] = function()
 end
 
 T['add()']['Install']['checks out non-default target'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone
-      { out = 'sha0head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      { out = 'origin/hello' },      -- Check if `hello` is origin branch
-      { out = 'new0hello' },         -- Get commit of `hello`
-      {},                            -- Stash changes
-      {},                            -- Checkout changes
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone
+    { out = 'sha0head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    { out = 'origin/hello' }, -- Check if `hello` is origin branch
+    { out = 'new0hello' }, -- Get commit of `hello`
+    {}, -- Stash changes
+    {}, -- Checkout changes
+  }
+  child.lua.process_mock_data = { { duration = 5 } }
 
-    -- Mock non-trivial cloning duration
-    _G.process_mock_data = { { duration = 5 } }
-  ]])
   add({ source = 'user/new_plugin', checkout = 'hello' })
 
   -- Should result into a proper sequence of CLI runs
@@ -682,18 +672,17 @@ T['add()']['Install']['checks out non-default target'] = function()
 end
 
 T['add()']['Install']['can checkout to a not branch'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone
-      { out = 'sha0head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      { out = '' },                  -- Check if `stable_tag` is origin branch (it is not)
-      { out = 'new0hello' },         -- Get commit of `stable_tag`
-      {},                            -- Stash changes
-      {},                            -- Checkout changes
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone
+    { out = 'sha0head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    { out = '' }, -- Check if `stable_tag` is origin branch (it is not)
+    { out = 'new0hello' }, -- Get commit of `stable_tag`
+    {}, -- Stash changes
+    {}, -- Checkout changes
+  }
+
   add({ source = 'user/new_plugin', checkout = 'stable_tag' })
 
   -- Should result into a proper sequence of CLI runs
@@ -725,31 +714,28 @@ T['add()']['Install']['can checkout to a not branch'] = function()
 end
 
 T['add()']['Install']['installs dependencies in parallel'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone dep_plugin_2
-      {},                            -- Clone dep_plugin_1
-      {},                            -- Clone new_plugin
-      { out = 'sha2head' },          -- Get `HEAD` in dep_plugin_2
-      { out = 'sha1head' },          -- Get `HEAD` in dep_plugin_1
-      { out = 'sha0head' },          -- Get `HEAD` in new_plugin
-      { out = 'origin/trunk' },      -- Get default branch in dep_plugin_2
-      { out = 'origin/master' },     -- Get default branch in dep_plugin_1
-      { out = 'origin/main' },       -- Get default branch in new_plugin
-      { out = 'origin/trunk' },      -- Check if `trunk`  is origin branch in dep_plugin_2
-      { out = 'origin/master' },     -- Check if `master` is origin branch in dep_plugin_1
-      { out = 'origin/main' },       -- Check if `main`   is origin branch in new_plugin
-      { out = 'sha2head' },          -- Get commit of `trunk`  in dep_plugin_2
-      { out = 'new1head' },          -- Get commit of `master` in dep_plugin_1
-      { out = 'sha0head' },          -- Get commit of `main`   in new_plugin
-      {},                            -- Stash changes in dep_plugin_1
-      {},                            -- Checkout changes in dep_plugin_1
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone dep_plugin_2
+    {}, -- Clone dep_plugin_1
+    {}, -- Clone new_plugin
+    { out = 'sha2head' }, -- Get `HEAD` in dep_plugin_2
+    { out = 'sha1head' }, -- Get `HEAD` in dep_plugin_1
+    { out = 'sha0head' }, -- Get `HEAD` in new_plugin
+    { out = 'origin/trunk' }, -- Get default branch in dep_plugin_2
+    { out = 'origin/master' }, -- Get default branch in dep_plugin_1
+    { out = 'origin/main' }, -- Get default branch in new_plugin
+    { out = 'origin/trunk' }, -- Check if `trunk`  is origin branch in dep_plugin_2
+    { out = 'origin/master' }, -- Check if `master` is origin branch in dep_plugin_1
+    { out = 'origin/main' }, -- Check if `main`   is origin branch in new_plugin
+    { out = 'sha2head' }, -- Get commit of `trunk`  in dep_plugin_2
+    { out = 'new1head' }, -- Get commit of `master` in dep_plugin_1
+    { out = 'sha0head' }, -- Get commit of `main`   in new_plugin
+    {}, -- Stash changes in dep_plugin_1
+    {}, -- Checkout changes in dep_plugin_1
+  }
+  child.lua.process_mock_data = { {}, { duration = 50 }, { duration = 30 }, { duration = 40 } }
 
-    -- Mock non-trivial cloning duration
-    _G.process_mock_data = { [2] = { duration = 50 }, [3] = { duration = 30 }, [4] = { duration = 40 } }
-  ]])
   local start_time = child.uv.hrtime()
   add({
     source = 'user/new_plugin',
@@ -818,18 +804,16 @@ T['add()']['Install']['can handle both present and not present plugins'] = new_s
     -- Make clean mock
     mock_spawn()
 
-    child.lua([[
-      _G.stdio_queue = {
-        { out = 'git version 2.43.0'}, -- Check Git executable
-        {},                            -- Clone
-        { out = 'sha0head' },          -- Get `HEAD`
-        { out = 'origin/main' },       -- Get default branch
-        { out = 'origin/main' },       -- Check if `main` is origin branch
-        { out = 'sha0head' },          -- Get commit of `origin/main`
-        {},                            -- Stash changes
-        {},                            -- Checkout changes
-      }
-    ]])
+    child.lua.stdio_queue = {
+      { out = 'git version 2.43.0' }, -- Check Git executable
+      {}, -- Clone
+      { out = 'sha0head' }, -- Get `HEAD`
+      { out = 'origin/main' }, -- Get default branch
+      { out = 'origin/main' }, -- Check if `main` is origin branch
+      { out = 'sha0head' }, -- Get commit of `origin/main`
+      {}, -- Stash changes
+      {}, -- Checkout changes
+    }
     add(spec)
 
     -- Should result into a proper sequence of CLI runs
@@ -850,26 +834,26 @@ T['add()']['Install']['can handle both present and not present plugins'] = new_s
 })
 
 T['add()']['Install']['properly executes `*_install` hooks'] = function()
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone dep_plugin
+    {}, -- Clone new_plugin
+    { out = 'sha1head' }, -- Get `HEAD` in dep_plugin
+    { out = 'sha0head' }, -- Get `HEAD` in new_plugin
+    { out = 'origin/master' }, -- Get default branch in dep_plugin
+    { out = 'origin/main' }, -- Get default branch in new_plugin
+    { out = 'origin/master' }, -- Check if `master` is origin branch in dep_plugin
+    { out = 'origin/main' }, -- Check if `main`   is origin branch in new_plugin
+    { out = 'new1head' }, -- Get commit of `master` in dep_plugin
+    { out = 'sha0head' }, -- Get commit of `main`   in new_plugin
+    {}, -- Stash changes in dep_plugin
+    {}, -- Checkout changes in dep_plugin
+  }
+
+  -- Mock non-trivial cloning duration to simulate out of order finish
+  child.lua.process_mock_data = { {}, { duration = 10 }, { duration = 5 } }
+
   child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone dep_plugin
-      {},                            -- Clone new_plugin
-      { out = 'sha1head' },          -- Get `HEAD` in dep_plugin
-      { out = 'sha0head' },          -- Get `HEAD` in new_plugin
-      { out = 'origin/master' },     -- Get default branch in dep_plugin
-      { out = 'origin/main' },       -- Get default branch in new_plugin
-      { out = 'origin/master' },     -- Check if `master` is origin branch in dep_plugin
-      { out = 'origin/main' },       -- Check if `main`   is origin branch in new_plugin
-      { out = 'new1head' },          -- Get commit of `master` in dep_plugin
-      { out = 'sha0head' },          -- Get commit of `main`   in new_plugin
-      {},                            -- Stash changes in dep_plugin
-      {},                            -- Checkout changes in dep_plugin
-    }
-
-    -- Mock non-trivial cloning duration to simulate out of order finish
-    _G.process_mock_data = { [2] = { duration = 10 }, [3] = { duration = 5 } }
-
     -- Add plugin with dependency and hooks
     local make_hook = function(msg)
       return _G.with_args_log(function() vim.notify(msg) end, 'hooks')
@@ -922,7 +906,7 @@ T['add()']['Install']['properly executes `*_install` hooks'] = function()
 end
 
 T['add()']['Install']['handles errors in hooks'] = function()
-  child.lua([[_G.stdio_queue = { { out = 'git version 2.43.0'} } -- Check Git executable]])
+  child.lua.stdio_queue = { { out = 'git version 2.43.0' } } -- Check Git executable
   child.lua([[
     MiniDeps.add({
       source = 'user/new_plugin',
@@ -942,37 +926,38 @@ T['add()']['Install']['generates help tags'] = function()
   local cur_package_path = test_dir_absolute .. '/temp'
   local cur_opt_dir = cur_package_path .. '/pack/deps/opt'
 
-  child.lua('_G.temp_package_path = ' .. vim.inspect(cur_package_path))
-  MiniTest.finally(function() child.lua('vim.fn.delete(_G.temp_package_path, "rf")') end)
+  MiniTest.finally(function() child.fn.delete(cur_package_path, 'rf') end)
+  child.lua.temp_package_path = cur_package_path
   child.lua('MiniDeps.setup({ path = { package = _G.temp_package_path } })')
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone dep_plugin_2
-      {},                            -- Clone dep_plugin_1
-      {},                            -- Clone new_plugin
-      { out = 'sha2head' },          -- Get `HEAD` in dep_plugin_2
-      { out = 'sha1head' },          -- Get `HEAD` in dep_plugin_1
-      { out = 'sha0head' },          -- Get `HEAD` in new_plugin
-      { out = 'origin/trunk' },      -- Get default branch in dep_plugin_2
-      { out = 'origin/master' },     -- Get default branch in dep_plugin_1
-      { out = 'origin/main' },       -- Get default branch in new_plugin
-      { out = 'origin/trunk' },      -- Check if `trunk`  is origin branch in dep_plugin_2
-      { out = 'origin/master' },     -- Check if `master` is origin branch in dep_plugin_1
-      { out = 'origin/main' },       -- Check if `main`   is origin branch in new_plugin
-      { out = 'new2head' },          -- Get commit of `trunk`  in dep_plugin_2
-      { out = 'new1head' },          -- Get commit of `master` in dep_plugin_1
-      { out = 'sha0head' },          -- Get commit of `main`   in new_plugin
-      {},                            -- Stash changes in dep_plugin_1
-      {},                            -- Checkout changes in dep_plugin_1
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone dep_plugin_2
+    {}, -- Clone dep_plugin_1
+    {}, -- Clone new_plugin
+    { out = 'sha2head' }, -- Get `HEAD` in dep_plugin_2
+    { out = 'sha1head' }, -- Get `HEAD` in dep_plugin_1
+    { out = 'sha0head' }, -- Get `HEAD` in new_plugin
+    { out = 'origin/trunk' }, -- Get default branch in dep_plugin_2
+    { out = 'origin/master' }, -- Get default branch in dep_plugin_1
+    { out = 'origin/main' }, -- Get default branch in new_plugin
+    { out = 'origin/trunk' }, -- Check if `trunk`  is origin branch in dep_plugin_2
+    { out = 'origin/master' }, -- Check if `master` is origin branch in dep_plugin_1
+    { out = 'origin/main' }, -- Check if `main`   is origin branch in new_plugin
+    { out = 'new2head' }, -- Get commit of `trunk`  in dep_plugin_2
+    { out = 'new1head' }, -- Get commit of `master` in dep_plugin_1
+    { out = 'sha0head' }, -- Get commit of `main`   in new_plugin
+    {}, -- Stash changes in dep_plugin_1
+    {}, -- Checkout changes in dep_plugin_1
+  }
 
+  child.lua([[
     -- Mock action cloning side-effects which creates '/doc' directories
     local opt_dir = _G.temp_package_path .. '/pack/deps/opt'
     _G.process_mock_data = {
+      {},
       -- 'dep_plugin_2' has '/doc' with already present conflicting '/tag'
-      [2] = {
+      {
         action = function()
           vim.fn.mkdir(opt_dir .. '/dep_plugin_2/doc', 'p')
           vim.fn.writefile({ 'old_dep_2_tag	dep_2.txt	/*old_dep_2_tag*' }, opt_dir .. '/dep_plugin_2/doc/dep_2.txt')
@@ -981,7 +966,7 @@ T['add()']['Install']['generates help tags'] = function()
       },
 
       -- 'dep_plugin_1' has '/doc' with help files and has explicit checkout
-      [3] = {
+      {
         action = function()
           vim.fn.mkdir(opt_dir .. '/dep_plugin_1/doc', 'p')
           vim.fn.writefile({ '*depstest_dep_1_tag*', 'Help for dep_1.' }, opt_dir .. '/dep_plugin_1/doc/dep_1.txt')
@@ -989,7 +974,7 @@ T['add()']['Install']['generates help tags'] = function()
       },
 
       -- 'new_plugin' has '/doc' with help files and has no explicit checkout
-      [4] = {
+      {
         action = function()
           vim.fn.mkdir(opt_dir .. '/new_plugin/doc', 'p')
           vim.fn.writefile({ '*depstest_new_tag*', 'Help for new.' }, opt_dir .. '/new_plugin/doc/new.txt')
@@ -1023,17 +1008,14 @@ T['add()']['Install']['generates help tags'] = function()
 end
 
 T['add()']['Install']['handles process errors and warnings'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'},                            -- Check Git executable
-      { err = 'filtering not recognized by server, ignoring' }, -- Clone dep_plugin
-      { err = 'Could not clone' },                              -- Clone new_plugin
-      { out = 'sha2head' },                                     -- Get `HEAD` in dep_plugin
-    }
-
-    -- Mock non-zero exit code in getting dep_plugin's head
-    _G.process_mock_data = { [3] = { exit_code = 1 }, [4] = { exit_code = 128 } }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    { err = 'filtering not recognized by server, ignoring' }, -- Clone dep_plugin
+    { err = 'Could not clone' }, -- Clone new_plugin
+    { out = 'sha2head' }, -- Get `HEAD` in dep_plugin
+  }
+  -- Mock non-zero exit code in getting dep_plugin's head
+  child.lua.process_mock_data = { {}, {}, { exit_code = 1 }, { exit_code = 128 } }
 
   add({ source = 'user/new_plugin', depends = { 'user/dep_plugin' } })
 
@@ -1067,7 +1049,7 @@ T['add()']['Install']['handles process errors and warnings'] = function()
 end
 
 T['add()']['Install']['handles no `source` for absent plugin'] = function()
-  child.lua([[_G.stdio_queue = { { out = 'git version 2.43.0'} } -- Check Git executable]])
+  child.lua.stdio_queue = { { out = 'git version 2.43.0' } } -- Check Git executable
   add({ name = 'new_plugin' })
   local ref_notify_log = {
     { '(mini.deps) Installing `new_plugin`', 'INFO' },
@@ -1080,26 +1062,22 @@ T['add()']['Install']['handles no `source` for absent plugin'] = function()
 end
 
 T['add()']['Install']['respects `config.job.n_threads`'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone dep_plugin
-      {},                            -- Clone new_plugin
-      { out = 'sha2head' },          -- Get `HEAD` in dep_plugin
-      { out = 'sha0head' },          -- Get `HEAD` in new_plugin
-      { out = 'origin/trunk' },      -- Get default branch in dep_plugin
-      { out = 'origin/main' },       -- Get default branch in new_plugin
-      { out = 'origin/trunk' },      -- Check if `trunk`  is origin branch in dep_plugin
-      { out = 'origin/main' },       -- Check if `main`   is origin branch in new_plugin
-      { out = 'sha2head' },          -- Get commit of `trunk`  in dep_plugin
-      { out = 'sha0head' },          -- Get commit of `main`   in new_plugin
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone dep_plugin
+    {}, -- Clone new_plugin
+    { out = 'sha2head' }, -- Get `HEAD` in dep_plugin
+    { out = 'sha0head' }, -- Get `HEAD` in new_plugin
+    { out = 'origin/trunk' }, -- Get default branch in dep_plugin
+    { out = 'origin/main' }, -- Get default branch in new_plugin
+    { out = 'origin/trunk' }, -- Check if `trunk`  is origin branch in dep_plugin
+    { out = 'origin/main' }, -- Check if `main`   is origin branch in new_plugin
+    { out = 'sha2head' }, -- Get commit of `trunk`  in dep_plugin
+    { out = 'sha0head' }, -- Get commit of `main`   in new_plugin
+  }
+  child.lua.process_mock_data = { {}, { duration = 30 }, { duration = 30 } }
 
-    -- Mock non-trivial cloning duration
-    _G.process_mock_data = { [2] = { duration = 30 }, [3] = { duration = 30 } }
-  ]])
-
-  child.lua('MiniDeps.config.job.n_threads = 1')
+  child.lua['MiniDeps.config.job.n_threads'] = 1
 
   local start_time = child.uv.hrtime()
   add({ source = 'user/new_plugin', depends = { 'user/dep_plugin' } })
@@ -1108,18 +1086,16 @@ T['add()']['Install']['respects `config.job.n_threads`'] = function()
 end
 
 T['add()']['Install']['works when no information about number of cores is available'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone
-      { out = 'sha0head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      { out = 'origin/main' },       -- Check if `main` is origin branch
-      { out = 'sha0head' },          -- Get commit of `origin/main`
-      {},                            -- Stash changes
-      {},                            -- Checkout changes
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone
+    { out = 'sha0head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    { out = 'origin/main' }, -- Check if `main` is origin branch
+    { out = 'sha0head' }, -- Get commit of `origin/main`
+    {}, -- Stash changes
+    {}, -- Checkout changes
+  }
   child.lua('vim.uv.cpu_info = function() return nil end')
   expect.no_error(function() add('user/new_plugin') end)
 end
@@ -1128,20 +1104,18 @@ T['add()']['Install']['respects `config.job.timeout`'] = new_set({ n_retry = hel
   test = function()
     helpers.skip_if_slow()
 
-    child.lua('_G.duration = ' .. (20 * small_time))
-    child.lua([[
-      _G.stdio_queue = {
-        { out = 'git version 2.43.0'}, -- Check Git executable
-        {},                            -- Clone dep_plugin
-        {},                            -- Clone new_plugin
-        { out = 'sha2head' },          -- Get `HEAD` in dep_plugin
-      }
+    child.lua.stdio_queue = {
+      { out = 'git version 2.43.0' }, -- Check Git executable
+      {}, -- Clone dep_plugin
+      {}, -- Clone new_plugin
+      { out = 'sha2head' }, -- Get `HEAD` in dep_plugin
+    }
 
-      -- Mock long execution of some jobs
-      _G.process_mock_data = { [2] = { duration = _G.duration }, [3] = { duration = 0 }, [4] = { duration = _G.duration } }
-    ]])
+    -- Mock long execution of some jobs
+    local delay = 20 * small_time
+    child.lua.process_mock_data = { {}, { duration = delay }, { duration = 0 }, { duration = delay } }
 
-    child.lua('MiniDeps.config.job.timeout = ' .. (10 * small_time))
+    child.lua['MiniDeps.config.job.timeout'] = 10 * small_time
     add({ source = 'user/new_plugin', depends = { 'user/dep_plugin' } })
 
     local ref_notify_log = {
@@ -1155,19 +1129,17 @@ T['add()']['Install']['respects `config.job.timeout`'] = new_set({ n_retry = hel
 })
 
 T['add()']['Install']['respects `config.silent`'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Clone
-      { out = 'sha0head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      { out = 'origin/hello' },      -- Check if `hello` is origin branch
-      { out = 'new0hello' },         -- Get commit of `hello`
-      {},                            -- Stash changes
-      {},                            -- Checkout changes
-    }
-  ]])
-  child.lua('MiniDeps.config.silent = true')
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Clone
+    { out = 'sha0head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    { out = 'origin/hello' }, -- Check if `hello` is origin branch
+    { out = 'new0hello' }, -- Get commit of `hello`
+    {}, -- Stash changes
+    {}, -- Checkout changes
+  }
+  child.lua['MiniDeps.config.silent'] = true
   add({ source = 'user/new_plugin', checkout = 'hello' })
 
   -- Should produce no notifications
@@ -1175,7 +1147,7 @@ T['add()']['Install']['respects `config.silent`'] = function()
 end
 
 T['add()']['Install']['does not affect newly added session data'] = function()
-  child.lua([[_G.stdio_queue = { { out = 'git version 2.43.0'} } -- Check Git executable]])
+  child.lua.stdio_queue = { { out = 'git version 2.43.0' } } -- Check Git executable
   add('user/new_plugin')
   eq(get_session(), {
     {
@@ -1218,30 +1190,27 @@ T['update()']['works'] = function()
     '> new2head | 2024-01-02 02:02:02 +0200 | Neo McVim',
     '  Added commit in plugin_2.',
   }, '\n')
-  child.lua('_G.plugin_2_log = ' .. vim.inspect(plugin_2_log))
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      { out = 'https://github.com/user/plugin_1' }, -- Get source from `origin` in plugin_1
-      { err = 'Some warning' },                     -- Set `origin` to source in plugin_2
-      { err = 'Error computing origin' },           -- Get source from `origin` in plugin_3
-      { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-      { out = 'sha2head' },          -- Get `HEAD` in plugin_2
-      { out = 'origin/main' },       -- Get default branch in plugin_1
-      { out = 'origin/master' },     -- Get default branch in plugin_2
-      {},                            -- Fetch in plugin_1
-      {},                            -- Fetch in plugin_2
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch in plugin_1
-      { out = 'origin/master' },     -- Check if `checkout` is origin branch in plugin_2
-      { out = 'sha1head' },          -- Get commit of `checkout` in plugin_1
-      { out = 'new2head' },          -- Get commit of `checkout` in plugin_2
-      { out = _G.plugin_2_log },     -- Get log of `checkout` changes in plugin_2
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    { out = 'https://github.com/user/plugin_1' }, -- Get source from `origin` in plugin_1
+    { err = 'Some warning' }, -- Set `origin` to source in plugin_2
+    { err = 'Error computing origin' }, -- Get source from `origin` in plugin_3
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'sha2head' }, -- Get `HEAD` in plugin_2
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    { out = 'origin/master' }, -- Get default branch in plugin_2
+    {}, -- Fetch in plugin_1
+    {}, -- Fetch in plugin_2
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+    { out = 'origin/master' }, -- Check if `checkout` is origin branch in plugin_2
+    { out = 'sha1head' }, -- Get commit of `checkout` in plugin_1
+    { out = 'new2head' }, -- Get commit of `checkout` in plugin_2
+    { out = plugin_2_log }, -- Get log of `checkout` changes in plugin_2
+  }
 
-    -- Mock non-trivial fetch duration
-    _G.process_mock_data = { [4] = { exit_code = 1 }, [9] = { duration = 50 }, [10] = { duration = 40 } }
-  ]])
+  -- Mock non-trivial fetch duration
+  child.lua.process_mock_data = { {}, {}, {}, { exit_code = 1 }, {}, {}, {}, {}, { duration = 50 }, { duration = 40 } }
 
   -- Update should be done in parallel
   local start_time = child.uv.hrtime()
@@ -1301,10 +1270,8 @@ end
 
 T['update()']['checks for executable Git'] = function()
   add('plugin_1')
-  child.lua([[
-    _G.stdio_queue = { { err = 'No Git'} }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = { { err = 'No Git' } }
+  child.lua.process_mock_data = { { exit_code = 1 } }
   expect.error(function() update() end, 'Could not find executable `git` CLI tool')
 end
 
@@ -1314,27 +1281,25 @@ T['update()']['Confirm buffer'] = new_set({
       add('plugin_1')
       add('plugin_2')
 
-      child.lua([[
-        _G.plugin_1_log = '> new1head | 2024-01-02 01:01:01 +0200 | Neo McVim\n  Added commit in plugin_1.'
-        _G.plugin_2_log = '> new2head | 2024-01-02 02:02:02 +0200 | Neo McVim\n  Added commit in plugin_2.'
-        _G.stdio_queue = {
-          { out = 'git version 2.43.0'}, -- Check Git executable
-          { out = 'https://github.com/user/plugin_1' }, -- Get source from `origin` in plugin_1
-          { out = 'https://github.com/user/plugin_2' }, -- Get source from `origin` in plugin_2
-          { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-          { out = 'sha2head' },          -- Get `HEAD` in plugin_2
-          { out = 'origin/main' },       -- Get default branch in plugin_1
-          { out = 'origin/master' },     -- Get default branch in plugin_2
-          {},                            -- Fetch in plugin_1
-          {},                            -- Fetch in plugin_2
-          { out = 'origin/main' },       -- Check if `checkout` is origin branch in plugin_1
-          { out = 'origin/master' },     -- Check if `checkout` is origin branch in plugin_2
-          { out = 'new1head' },          -- Get commit of `checkout` in plugin_1
-          { out = 'new2head' },          -- Get commit of `checkout` in plugin_2
-          { out = _G.plugin_1_log },     -- Get log of `checkout` changes in plugin_1
-          { out = _G.plugin_2_log },     -- Get log of `checkout` changes in plugin_2
-        }
-      ]])
+      local plugin_1_log = '> new1head | 2024-01-02 01:01:01 +0200 | Neo McVim\n  Added commit in plugin_1.'
+      local plugin_2_log = '> new2head | 2024-01-02 02:02:02 +0200 | Neo McVim\n  Added commit in plugin_2.'
+      child.lua.stdio_queue = {
+        { out = 'git version 2.43.0' }, -- Check Git executable
+        { out = 'https://github.com/user/plugin_1' }, -- Get source from `origin` in plugin_1
+        { out = 'https://github.com/user/plugin_2' }, -- Get source from `origin` in plugin_2
+        { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+        { out = 'sha2head' }, -- Get `HEAD` in plugin_2
+        { out = 'origin/main' }, -- Get default branch in plugin_1
+        { out = 'origin/master' }, -- Get default branch in plugin_2
+        {}, -- Fetch in plugin_1
+        {}, -- Fetch in plugin_2
+        { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+        { out = 'origin/master' }, -- Check if `checkout` is origin branch in plugin_2
+        { out = 'new1head' }, -- Get commit of `checkout` in plugin_1
+        { out = 'new2head' }, -- Get commit of `checkout` in plugin_2
+        { out = plugin_1_log }, -- Get log of `checkout` changes in plugin_1
+        { out = plugin_2_log }, -- Get log of `checkout` changes in plugin_2
+      }
 
       -- Confirmation buffer should be configurable in `FileType` event with
       -- window being current (so as to `vim.wo` can work)
@@ -1410,29 +1375,26 @@ T['update()']['can fold in confirm buffer'] = function()
     '> new2head | 2024-01-02 02:02:02 +0200 | Neo McVim',
     '  Added commit in plugin_2.',
   }, '\n')
-  child.lua('_G.plugin_2_log = ' .. vim.inspect(plugin_2_log))
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'},    -- Check Git executable
-      {},                               -- Set `origin` to source in plugin_1
-      {},                               -- Set `origin` to source in plugin_2
-      { err = 'Error setting origin' }, -- Set `origin` to source in plugin_3
-      { out = 'sha1head' },             -- Get `HEAD` in plugin_1
-      { out = 'sha2head' },             -- Get `HEAD` in plugin_2
-      { out = 'origin/main' },          -- Get default branch in plugin_1
-      { out = 'origin/master' },        -- Get default branch in plugin_2
-      {},                               -- Fetch in plugin_1
-      {},                               -- Fetch in plugin_2
-      { out = 'origin/main' },          -- Check if `checkout` is origin branch in plugin_1
-      { out = 'origin/master' },        -- Check if `checkout` is origin branch in plugin_2
-      { out = 'sha1head' },             -- Get commit of `checkout` in plugin_1
-      { out = 'new2head' },             -- Get commit of `checkout` in plugin_2
-      { out = _G.plugin_2_log },        -- Get log of `checkout` changes in plugin_2
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source in plugin_1
+    {}, -- Set `origin` to source in plugin_2
+    { err = 'Error setting origin' }, -- Set `origin` to source in plugin_3
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'sha2head' }, -- Get `HEAD` in plugin_2
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    { out = 'origin/master' }, -- Get default branch in plugin_2
+    {}, -- Fetch in plugin_1
+    {}, -- Fetch in plugin_2
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+    { out = 'origin/master' }, -- Check if `checkout` is origin branch in plugin_2
+    { out = 'sha1head' }, -- Get commit of `checkout` in plugin_1
+    { out = 'new2head' }, -- Get commit of `checkout` in plugin_2
+    { out = plugin_2_log }, -- Get log of `checkout` changes in plugin_2
+  }
 
-    _G.process_mock_data = { [4] = { exit_code = 1 } }
-  ]])
+  child.lua.process_mock_data = { {}, {}, {}, { exit_code = 1 } }
 
   update()
   mock_hide_path(test_dir_absolute)
@@ -1465,20 +1427,17 @@ T['update()']['can highlight breaking changes'] = function()
     '> wow2head | 2024-01-02 03:03:03 +0200 | Neo McVim',
     '  fix: not a fix!: breaking change',
   }, '\n')
-  child.lua('_G.plugin_1_log = ' .. vim.inspect(plugin_1_log))
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      { out = 'https://github.com/user/plugin_1' }, -- Get source from `origin` in plugin_1
-      { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-      { out = 'origin/main' },       -- Get default branch in plugin_1
-      {},                            -- Fetch in plugin_1
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch in plugin_1
-      { out = 'wow1head' },          -- Get commit of `checkout` in plugin_1
-      { out = _G.plugin_1_log },     -- Get log of `checkout` changes in plugin_1
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    { out = 'https://github.com/user/plugin_1' }, -- Get source from `origin` in plugin_1
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    {}, -- Fetch in plugin_1
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+    { out = 'wow1head' }, -- Get commit of `checkout` in plugin_1
+    { out = plugin_1_log }, -- Get log of `checkout` changes in plugin_1
+  }
 
   update()
 
@@ -1491,25 +1450,24 @@ T['update()']['can work with non-default branches'] = function()
   child.set_size(32, 80)
 
   add({ source = 'user/plugin_1', checkout = 'hello', monitor = 'world' })
-  child.lua([[
-    _G.checkout_log = '> new1head | 2024-01-02 01:01:01 +0200 | Neo McVim\n  Added commit in checkout.'
-    _G.monitor_log = '> new2head | 2024-01-02 02:02:02 +0200 | Neo McVim\n  Added commit in monitor.'
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source
-      { out = 'sha1head' },          -- Get `HEAD`
-      -- NOTE: Don't get default branch as both every target is explicit
-      { out = 'origin/world' },      -- Check if `monitor` is origin branch
-      { out = 'sha2head' },          -- Get commit of `monitor`
-      {},                            -- Fetch
-      { out = 'origin/hello' },      -- Check if `checkout` is origin branch (it is)
-      { out = 'new1head' },          -- Get commit of `checkout`
-      { out = 'origin/world' },      -- Check if `monitor` is origin branch (it is)
-      { out = 'new2head' },          -- Get commit of `monitor`
-      { out = _G.checkout_log },     -- Get log of `checkout` changes
-      { out = _G.monitor_log },      -- Get log of `monitor` changes
-    }
-  ]])
+
+  local checkout_log = '> new1head | 2024-01-02 01:01:01 +0200 | Neo McVim\n  Added commit in checkout.'
+  local monitor_log = '> new2head | 2024-01-02 02:02:02 +0200 | Neo McVim\n  Added commit in monitor.'
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source
+    { out = 'sha1head' }, -- Get `HEAD`
+    -- NOTE: Don't get default branch as both every target is explicit
+    { out = 'origin/world' }, -- Check if `monitor` is origin branch
+    { out = 'sha2head' }, -- Get commit of `monitor`
+    {}, -- Fetch
+    { out = 'origin/hello' }, -- Check if `checkout` is origin branch (it is)
+    { out = 'new1head' }, -- Get commit of `checkout`
+    { out = 'origin/world' }, -- Check if `monitor` is origin branch (it is)
+    { out = 'new2head' }, -- Get commit of `monitor`
+    { out = checkout_log }, -- Get log of `checkout` changes
+    { out = monitor_log }, -- Get log of `monitor` changes
+  }
   update()
 
   -- Should result into a proper sequence of CLI runs
@@ -1539,21 +1497,19 @@ T['update()']['shows empty monitor log'] = function()
   child.set_size(27, 80)
 
   add({ source = 'user/plugin_1', checkout = 'hello', monitor = 'world' })
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source
-      { out = 'sha1head' },          -- Get `HEAD`
-      -- NOTE: Don't get default branch as both every target is explicit
-      { out = 'origin/world' },      -- Check if `monitor` is origin branch
-      { out = 'sha2head' },          -- Get commit of `monitor`
-      {},                            -- Fetch
-      { out = 'origin/hello' },      -- Check if `checkout` is origin branch (it is)
-      { out = 'sha1head' },          -- Get commit of `checkout`
-      { out = 'origin/world' },      -- Check if `monitor` is origin branch (it is)
-      { out = 'sha2head' },          -- Get commit of `monitor`
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source
+    { out = 'sha1head' }, -- Get `HEAD`
+    -- NOTE: Don't get default branch as both every target is explicit
+    { out = 'origin/world' }, -- Check if `monitor` is origin branch
+    { out = 'sha2head' }, -- Get commit of `monitor`
+    {}, -- Fetch
+    { out = 'origin/hello' }, -- Check if `checkout` is origin branch (it is)
+    { out = 'sha1head' }, -- Get commit of `checkout`
+    { out = 'origin/world' }, -- Check if `monitor` is origin branch (it is)
+    { out = 'sha2head' }, -- Get commit of `monitor`
+  }
   update()
 
   mock_hide_path(test_dir_absolute)
@@ -1577,35 +1533,36 @@ T['update()']['properly executes `*_checkout` hooks'] = function()
         },
       })
     end
-
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source in plugin_1
-      {},                            -- Set `origin` to source in plugin_2
-      {},                            -- Set `origin` to source in plugin_3
-      { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-      { out = 'sha2head' },          -- Get `HEAD` in plugin_2
-      { out = 'sha3head' },          -- Get `HEAD` in plugin_3
-      { out = 'origin/main' },       -- Get default branch in plugin_1
-      { out = 'origin/master' },     -- Get default branch in plugin_2
-      { out = 'origin/master' },     -- Get default branch in plugin_3
-      {},                            -- Fetch in plugin_1
-      {},                            -- Fetch in plugin_2
-      {},                            -- Fetch in plugin_3
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch in plugin_1
-      { out = 'origin/master' },     -- Check if `checkout` is origin branch in plugin_2
-      { out = 'origin/master' },     -- Check if `checkout` is origin branch in plugin_3
-      { out = 'new1head' },          -- Get commit of `checkout` in plugin_1
-      { out = 'new2head' },          -- Get commit of `checkout` in plugin_2
-      { out = 'sha3head' },          -- Get commit of `checkout` in plugin_3
-      { out = 'Log 1' },             -- Get log of `checkout` changes in plugin_1
-      { out = 'Log 2' },             -- Get log of `checkout` changes in plugin_2
-      {},                            -- Stash in plugin_1
-      {},                            -- Stash in plugin_2
-      {},                            -- Checkout in plugin_1
-      {},                            -- Checkout in plugin_2
-    }
   ]])
+
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source in plugin_1
+    {}, -- Set `origin` to source in plugin_2
+    {}, -- Set `origin` to source in plugin_3
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'sha2head' }, -- Get `HEAD` in plugin_2
+    { out = 'sha3head' }, -- Get `HEAD` in plugin_3
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    { out = 'origin/master' }, -- Get default branch in plugin_2
+    { out = 'origin/master' }, -- Get default branch in plugin_3
+    {}, -- Fetch in plugin_1
+    {}, -- Fetch in plugin_2
+    {}, -- Fetch in plugin_3
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+    { out = 'origin/master' }, -- Check if `checkout` is origin branch in plugin_2
+    { out = 'origin/master' }, -- Check if `checkout` is origin branch in plugin_3
+    { out = 'new1head' }, -- Get commit of `checkout` in plugin_1
+    { out = 'new2head' }, -- Get commit of `checkout` in plugin_2
+    { out = 'sha3head' }, -- Get commit of `checkout` in plugin_3
+    { out = 'Log 1' }, -- Get log of `checkout` changes in plugin_1
+    { out = 'Log 2' }, -- Get log of `checkout` changes in plugin_2
+    {}, -- Stash in plugin_1
+    {}, -- Stash in plugin_2
+    {}, -- Checkout in plugin_1
+    {}, -- Checkout in plugin_2
+  }
+
   child.lua('MiniDeps.update(nil, { force = true })')
 
   -- Should be called with proper arguments
@@ -1641,19 +1598,19 @@ T['update()']['handles errors in hooks'] = function()
       source = 'user/plugin_1',
       hooks = { pre_checkout = function() error('Error in `pre_checkout`') end },
     })
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source
-      { out = 'sha1head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      {},                            -- Fetch
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch
-      { out = 'new1head' },          -- Get commit of `checkout`
-      { out = 'Log 1' },             -- Get log of `checkout` changes
-      {},                            -- Stash
-      {},                            -- Checkout
-    }
   ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source
+    { out = 'sha1head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    {}, -- Fetch
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch
+    { out = 'new1head' }, -- Get commit of `checkout`
+    { out = 'Log 1' }, -- Get log of `checkout` changes
+    {}, -- Stash
+    {}, -- Checkout
+  }
   child.lua('MiniDeps.update(nil, { force = true, offline = true })')
   --stylua: ignore
   validate_log('notify', {
@@ -1663,26 +1620,24 @@ T['update()']['handles errors in hooks'] = function()
 end
 
 T['update()']['generates help tags'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source in plugin_1
-      {},                            -- Set `origin` to source in plugin_2
-      { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-      { out = 'sha2head' },          -- Get `HEAD` in plugin_2
-      { out = 'origin/main' },       -- Get default branch in plugin_1
-      { out = 'origin/master' },     -- Get default branch in plugin_2
-      {},                            -- Fetch in plugin_1
-      {},                            -- Fetch in plugin_2
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch in plugin_1
-      { out = 'origin/master' },     -- Check if `checkout` is origin branch in plugin_2
-      { out = 'new1head' },          -- Get commit of `checkout` in plugin_1
-      { out = 'sha2head' },          -- Get commit of `checkout` in plugin_2
-      { out = 'Log 1' },             -- Get log of `checkout` changes in plugin_1
-      {},                            -- Stash in plugin_1
-      {},                            -- Checkout in plugin_1
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source in plugin_1
+    {}, -- Set `origin` to source in plugin_2
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'sha2head' }, -- Get `HEAD` in plugin_2
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    { out = 'origin/master' }, -- Get default branch in plugin_2
+    {}, -- Fetch in plugin_1
+    {}, -- Fetch in plugin_2
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+    { out = 'origin/master' }, -- Check if `checkout` is origin branch in plugin_2
+    { out = 'new1head' }, -- Get commit of `checkout` in plugin_1
+    { out = 'sha2head' }, -- Get commit of `checkout` in plugin_2
+    { out = 'Log 1' }, -- Get log of `checkout` changes in plugin_1
+    {}, -- Stash in plugin_1
+    {}, -- Checkout in plugin_1
+  }
   add('user/plugin_1')
   add('user/plugin_2')
 
@@ -1730,21 +1685,19 @@ end
 T['update()']['respects `opts.force`'] = function()
   add('user/plugin_1')
 
-  child.lua([[
-    _G.checkout_log = '> new1head | 2024-01-02 01:01:01 +0200 | Neo McVim\n  Added commit in checkout.'
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source
-      { out = 'sha1head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      {},                            -- Fetch
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch (it is)
-      { out = 'new1head' },          -- Get commit of `checkout`
-      { out = _G.checkout_log },     -- Get log of `checkout` changes
-      {},                            -- Stash
-      {},                            -- Checkout
-    }
-  ]])
+  local checkout_log = '> new1head | 2024-01-02 01:01:01 +0200 | Neo McVim\n  Added commit in checkout.'
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source
+    { out = 'sha1head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    {}, -- Fetch
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch (it is)
+    { out = 'new1head' }, -- Get commit of `checkout`
+    { out = checkout_log }, -- Get log of `checkout` changes
+    {}, -- Stash
+    {}, -- Checkout
+  }
   child.lua('MiniDeps.update(nil, { force = true })')
 
   -- Should result into a proper sequence of CLI runs
@@ -1801,18 +1754,16 @@ end
 T['update()']['respects `opts.offline`'] = function()
   add('user/plugin_1')
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source
-      { out = 'sha1head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      -- No fetch with `opts.offline`
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch (it is)
-      { out = 'new1head' },          -- Get commit of `checkout`
-      { out = 'Log 1' },             -- Get log of `checkout` changes
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source
+    { out = 'sha1head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    -- No fetch with `opts.offline`
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch (it is)
+    { out = 'new1head' }, -- Get commit of `checkout`
+    { out = 'Log 1' }, -- Get log of `checkout` changes
+  }
   child.lua('MiniDeps.update(nil, { offline = true })')
 
   -- Should result into a proper sequence of CLI runs
@@ -1836,30 +1787,28 @@ T['update()']['respects `opts.offline`'] = function()
 end
 
 T['update()']['respects `config.job.n_threads`'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source in plugin_1
-      {},                            -- Set `origin` to source in plugin_2
-      { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-      { out = 'sha2head' },          -- Get `HEAD` in plugin_2
-      { out = 'origin/main' },       -- Get default branch in plugin_1
-      { out = 'origin/master' },     -- Get default branch in plugin_2
-      {},                            -- Fetch in plugin_1
-      {},                            -- Fetch in plugin_2
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch in plugin_1
-      { out = 'origin/master' },     -- Check if `checkout` is origin branch in plugin_2
-      { out = 'sha1head' },          -- Get commit of `checkout` in plugin_1
-      { out = 'sha2head' },          -- Get commit of `checkout` in plugin_2
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source in plugin_1
+    {}, -- Set `origin` to source in plugin_2
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'sha2head' }, -- Get `HEAD` in plugin_2
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    { out = 'origin/master' }, -- Get default branch in plugin_2
+    {}, -- Fetch in plugin_1
+    {}, -- Fetch in plugin_2
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+    { out = 'origin/master' }, -- Check if `checkout` is origin branch in plugin_2
+    { out = 'sha1head' }, -- Get commit of `checkout` in plugin_1
+    { out = 'sha2head' }, -- Get commit of `checkout` in plugin_2
+  }
+  -- Mock non-trivial fetch duration
+  child.lua.process_mock_data = { {}, {}, {}, {}, {}, {}, {}, { duration = 30 }, { duration = 30 } }
 
-    -- Mock non-trivial fetch duration
-    _G.process_mock_data = { [8] = { duration = 30 }, [9] = { duration = 30 } }
-  ]])
   add('user/plugin_1')
   add('user/plugin_2')
 
-  child.lua('MiniDeps.config.job.n_threads = 1')
+  child.lua['MiniDeps.config.job.n_threads'] = 1
   local start_time = child.uv.hrtime()
   update()
   local duration = 0.000001 * (child.uv.hrtime() - start_time)
@@ -1867,17 +1816,15 @@ T['update()']['respects `config.job.n_threads`'] = function()
 end
 
 T['update()']['works when no information about number of cores is available'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source in plugin_1
-      { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-      { out = 'origin/main' },       -- Get default branch in plugin_1
-      {},                            -- Fetch in plugin_1
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch in plugin_1
-      { out = 'sha1head' },          -- Get commit of `checkout` in plugin_1
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source in plugin_1
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    {}, -- Fetch in plugin_1
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch in plugin_1
+    { out = 'sha1head' }, -- Get commit of `checkout` in plugin_1
+  }
   add('user/plugin_1')
   child.lua('vim.uv.cpu_info = function() return nil end')
   expect.no_error(update)
@@ -1887,24 +1834,21 @@ T['update()']['respects `config.job.timeout`'] = new_set({ n_retry = helpers.get
   test = function()
     helpers.skip_if_slow()
 
-    child.lua('_G.duration = ' .. (20 * small_time))
-    child.lua([[
-      _G.stdio_queue = {
-        { out = 'git version 2.43.0'}, -- Check Git executable
-        {},                            -- Set `origin` to source in plugin_1
-        {},                            -- Set `origin` to source in plugin_2
-        { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-        { out = 'origin/main' },       -- Get default branch in plugin_1
-        {},                            -- Fetch in plugin_1
-      }
+    child.lua.stdio_queue = {
+      { out = 'git version 2.43.0' }, -- Check Git executable
+      {}, -- Set `origin` to source in plugin_1
+      {}, -- Set `origin` to source in plugin_2
+      { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+      { out = 'origin/main' }, -- Get default branch in plugin_1
+      {}, -- Fetch in plugin_1
+    }
+    local delay = 20 * small_time
+    child.lua.process_mock_data = { {}, {}, { duration = delay }, {}, {}, { duration = delay } }
 
-      -- Mock non-trivial durations
-      _G.process_mock_data = { [3] = { duration = _G.duration }, [6] = { duration = _G.duration } }
-    ]])
     add('user/plugin_1')
     add('user/plugin_2')
 
-    child.lua('MiniDeps.config.job.timeout = ' .. (10 * small_time))
+    child.lua['MiniDeps.config.job.timeout'] = 10 * small_time
     update()
 
     local ref_notify_log = {
@@ -1919,22 +1863,20 @@ T['update()']['respects `config.job.timeout`'] = new_set({ n_retry = helpers.get
 T['update()']['respects `config.silent`'] = function()
   add('user/plugin_1')
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      {},                            -- Set `origin` to source
-      { out = 'sha1head' },          -- Get `HEAD`
-      { out = 'origin/main' },       -- Get default branch
-      {},                            -- Fetch
-      { out = 'origin/main' },       -- Check if `checkout` is origin branch (it is)
-      { out = 'new1head' },          -- Get commit of `checkout`
-      { out = 'Log 1' },             -- Get log of `checkout` changes
-      {},                            -- Stash
-      {},                            -- Checkout
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    {}, -- Set `origin` to source
+    { out = 'sha1head' }, -- Get `HEAD`
+    { out = 'origin/main' }, -- Get default branch
+    {}, -- Fetch
+    { out = 'origin/main' }, -- Check if `checkout` is origin branch (it is)
+    { out = 'new1head' }, -- Get commit of `checkout`
+    { out = 'Log 1' }, -- Get log of `checkout` changes
+    {}, -- Stash
+    {}, -- Checkout
+  }
 
-  child.lua('MiniDeps.config.silent = true')
+  child.lua['MiniDeps.config.silent'] = true
   child.lua('MiniDeps.update(nil, { force = true })')
 
   -- Should produce no notifications
@@ -1945,17 +1887,15 @@ T['update()']['handles process errors and warnings'] = function()
   add('user/plugin_1')
   add('user/plugin_2')
 
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      { err = 'Some warning' },      -- Set `origin` to source in plugin_1
-      { err = 'Bad `origin`'},       -- Set `origin` to source in plugin_2
-      { out = 'sha2head' },          -- Get `HEAD` in plugin_1
-    }
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    { err = 'Some warning' }, -- Set `origin` to source in plugin_1
+    { err = 'Bad `origin`' }, -- Set `origin` to source in plugin_2
+    { out = 'sha2head' }, -- Get `HEAD` in plugin_1
+  }
 
-    -- Mock non-zero exit code in getting plugin_1's head
-    _G.process_mock_data = { [3] = { exit_code = 1 }, [4] = { exit_code = 128 } }
-  ]])
+  -- Mock non-zero exit code in getting plugin_1's head
+  child.lua.process_mock_data = { {}, {}, { exit_code = 1 }, { exit_code = 128 } }
 
   update()
 
@@ -2080,7 +2020,7 @@ T['clean()']['respects `opts.force`'] = function()
 end
 
 T['clean()']['respects `config.silent`'] = function()
-  child.lua('MiniDeps.config.silent = true')
+  child.lua['MiniDeps.config.silent'] = true
   clean({ force = true })
   validate_log('notify', {})
 end
@@ -2106,13 +2046,11 @@ T['snap_get()'] = new_set({
 local snap_get = forward_lua('MiniDeps.snap_get')
 
 T['snap_get()']['works'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      { out = 'sha1head' },          -- Get `HEAD` in plugin_1
-      { out = 'sha2head' },          -- Get `HEAD` in start_plugin
-    }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    { out = 'sha2head' }, -- Get `HEAD` in start_plugin
+  }
 
   local snap = snap_get()
 
@@ -2125,22 +2063,18 @@ end
 
 T['snap_get()']['checks for executable Git'] = function()
   add('plugin_1')
-  child.lua([[
-    _G.stdio_queue = { { err = 'No Git'} }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = { { err = 'No Git' } }
+  child.lua.process_mock_data = { { exit_code = 1 } }
   expect.error(snap_get, 'Could not find executable `git` CLI tool')
 end
 
 T['snap_get()']['handles process errors'] = function()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'}, -- Check Git executable
-      { err = 'Some error' },        -- Get `HEAD` in plugin_1
-      { out = 'sha2head' },          -- Get `HEAD` in start_plugin
-    }
-    _G.process_mock_data = { [2] = { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    { err = 'Some error' }, -- Get `HEAD` in plugin_1
+    { out = 'sha2head' }, -- Get `HEAD` in start_plugin
+  }
+  child.lua.process_mock_data = { {}, { exit_code = 1 } }
 
   -- Should still return snapshot but without data for errored plugins
   local snap = snap_get()
@@ -2172,24 +2106,22 @@ local snap_set = forward_lua('MiniDeps.snap_set')
 
 T['snap_set()']['works'] = function()
   local init_session = get_session()
-  child.lua([[
-    _G.stdio_queue = {
-      { out = 'git version 2.43.0'},  -- Check Git executable
-      { out = 'sha1head' },           -- Get `HEAD` in plugin_1
-      -- Should stop other steps for plugin after first error
-      { err = 'Error getting HEAD' }, -- Get `HEAD` in plugin_2
-      { out = 'shaShead' },           -- Get `HEAD` in start_plugin
-      { out = 'origin/main' },        -- Get default branch in plugin_1
-      { out = 'origin/master' },      -- Get default branch in start_plugin
-      { out = '' },                   -- Check if snap state is origin branch in plugin_1 (it is not)
-      { out = '' },                   -- Check if snap state is origin branch in start_plugin (it is not)
-      { out = 'new1head' },           -- Get commit of `checkout` in plugin_1
-      { out = 'shaShead' },           -- Get commit of `checkout` in start_plugin
-      {},                             -- Stash in start_plugin
-      {},                             -- Checkout in start_plugin
-    }
-    _G.process_mock_data = { [3] = { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = {
+    { out = 'git version 2.43.0' }, -- Check Git executable
+    { out = 'sha1head' }, -- Get `HEAD` in plugin_1
+    -- Should stop other steps for plugin after first error
+    { err = 'Error getting HEAD' }, -- Get `HEAD` in plugin_2
+    { out = 'shaShead' }, -- Get `HEAD` in start_plugin
+    { out = 'origin/main' }, -- Get default branch in plugin_1
+    { out = 'origin/master' }, -- Get default branch in start_plugin
+    { out = '' }, -- Check if snap state is origin branch in plugin_1 (it is not)
+    { out = '' }, -- Check if snap state is origin branch in start_plugin (it is not)
+    { out = 'new1head' }, -- Get commit of `checkout` in plugin_1
+    { out = 'shaShead' }, -- Get commit of `checkout` in start_plugin
+    {}, -- Stash in start_plugin
+    {}, -- Checkout in start_plugin
+  }
+  child.lua.process_mock_data = { {}, {}, { exit_code = 1 } }
 
   -- Should apply only to plugins inside current session
   snap_set({ plugin_1 = 'new1head', plugin_2 = 'sha2head', start_plugin = 'shaShead' })
@@ -2243,10 +2175,8 @@ end
 
 T['snap_set()']['checks for executable Git'] = function()
   add('plugin_1')
-  child.lua([[
-    _G.stdio_queue = { { err = 'No Git'} }
-    _G.process_mock_data = { { exit_code = 1 } }
-  ]])
+  child.lua.stdio_queue = { { err = 'No Git' } }
+  child.lua.process_mock_data = { { exit_code = 1 } }
   expect.error(function() snap_set({}) end, 'Could not find executable `git` CLI tool')
 end
 
@@ -2256,7 +2186,7 @@ end
 
 T['snap_load()'] = new_set({
   hooks = {
-    pre_case = function() child.lua('MiniDeps.snap_set = function(...) _G.snap_set_args = { ... } end') end,
+    pre_case = function() child.lua('MiniDeps.snap_set = _G.with_args_log(function() end, "test")') end,
   },
 })
 
@@ -2265,14 +2195,14 @@ local snap_load = forward_lua('MiniDeps.snap_load')
 T['snap_load()']['works'] = function()
   load_module({ path = { snapshot = test_snap_path } })
   snap_load()
-  eq(child.lua_get('_G.snap_set_args'), { { plugin_1 = 'sha1head', plugin_2 = 'sha2head' } })
+  validate_log('test', { { { plugin_1 = 'sha1head', plugin_2 = 'sha2head' } } })
 end
 
 T['snap_load()']['respects `path`'] = function()
   local validate = function(path)
     snap_load(path)
-    eq(child.lua_get('_G.snap_set_args'), { { plugin_1 = 'sha1head', plugin_2 = 'sha2head' } })
-    child.lua('_G.snap_set_args = nil')
+    validate_log('test', { { { plugin_1 = 'sha1head', plugin_2 = 'sha2head' } } })
+    child.lua.snap_set_args = nil
   end
 
   -- Should work both with absolute and relative paths
@@ -2502,7 +2432,7 @@ end
 
 T['now()']['does not respect `config.silent`'] = function()
   -- Should still show errors even if `config.silent = true`
-  child.lua('MiniDeps.config.silent = true')
+  child.lua['MiniDeps.config.silent'] = true
   child.lua('MiniDeps.now(function() error("Inside now()") end)')
   sleep(micro_time)
   local notify_log = child.get_log('notify')
@@ -2589,7 +2519,7 @@ end
 
 T['later()']['does not respect `config.silent`'] = function()
   -- Should still show errors even if `config.silent = true`
-  child.lua('MiniDeps.config.silent = true')
+  child.lua['MiniDeps.config.silent'] = true
   child.lua('MiniDeps.later(function() error("Inside later()") end)')
   sleep(small_time)
   local notify_log = child.get_log('notify')

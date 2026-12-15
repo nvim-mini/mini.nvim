@@ -847,7 +847,7 @@ end
 T['Close action']['works with visible wildmenu'] = function()
   apply_map('map', '"c", "(", { action = "open", pair = "()" }')
   apply_map('map', '"c", ")", { action = "close", pair = "()" }')
-  child.lua('_G.AAA = 1')
+  child.lua.AAA = 1
   type_keys(':', 'lua print(1 + ', '<Tab>')
   validate_cmdline('lua print(1 + AAA)', 18)
 
@@ -1020,7 +1020,7 @@ end
 
 T['Closeopen action']['works with visible wildmenu'] = function()
   apply_map('map', '"c", "`", { action = "closeopen", pair = "``" }')
-  child.lua('_G.AAA = 1')
+  child.lua.AAA = 1
   type_keys(':', 'lua print`1 + ', '<Tab>')
   validate_cmdline('lua print`1 + AAA`', 18)
 

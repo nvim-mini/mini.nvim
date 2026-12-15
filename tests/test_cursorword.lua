@@ -100,7 +100,7 @@ T['setup()']['ensures colors'] = function()
 end
 
 T['setup()']['properly resets module highlighting'] = function()
-  child.lua('MiniCursorword.config.delay = 0')
+  child.lua['MiniCursorword.config.delay'] = 0
   set_lines({ 'aa a aaa aa a aaa', 'a aa aaa a aa aaa' })
   set_cursor(1, 0)
   eq(#child.fn.getmatches(), 2)
@@ -117,7 +117,7 @@ T['Highlighting'] = new_set({
   hooks = {
     pre_case = function()
       child.set_size(5, 12)
-      child.lua('MiniCursorword.config.delay = 0')
+      child.lua['MiniCursorword.config.delay'] = 0
       set_lines({ 'a aa aaa', 'aa aaa a', 'aaa a aa' })
       set_cursor(1, 0)
     end,
@@ -172,7 +172,7 @@ end
 T['Autohighlighting']['works'] = function() validate_cursorword(default_delay) end
 
 T['Autohighlighting']['respects `config.delay`'] = function()
-  child.lua('MiniCursorword.config.delay = ' .. (3 * default_delay))
+  child.lua['MiniCursorword.config.delay'] = 3 * default_delay
   validate_cursorword(3 * default_delay)
 
   -- Should also use buffer local config
@@ -217,7 +217,7 @@ T['Autohighlighting']['highlights only "keyword" symbols'] = function()
     end
   end
 
-  child.lua('MiniCursorword.config.delay = 0')
+  child.lua['MiniCursorword.config.delay'] = 0
   set_lines({ 'a_111', '  ', 'aa bb', 'aa.bb', '!!!' })
 
   validate_highlighted({ 1, 1 }, 'a_111')

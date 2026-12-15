@@ -62,7 +62,7 @@ local T = new_set({
       child.setup()
       child.set_size(10, 15)
 
-      child.lua('_G.test_config = ' .. vim.inspect(test_config))
+      child.lua.test_config = test_config
     end,
     post_once = child.stop,
   },
@@ -231,17 +231,12 @@ T['Autocommands']['resets on color scheme change'] = function()
   child.set_size(10, 30)
   child.o.winwidth = 1
 
-  child.lua([[_G.new_hl_group_highlighter = {
-    pattern = 'aaa',
-    group = function()
-      vim.cmd('hi AAA cterm=underline')
-      return 'AAA'
-    end,
-  }]])
-  child.lua([[require('mini.hipatterns').setup({
-    highlighters = { aaa = _G.new_hl_group_highlighter },
-    delay = _G.test_config.delay,
-  })]])
+  child.lua.group = function()
+    vim.cmd('hi AAA cterm=underline')
+    return 'AAA'
+  end
+  child.lua('_G.highlighters = { aaa = { pattern = "aaa", group = _G.group } }')
+  child.lua('require("mini.hipatterns").setup({ highlighters = highlighters, delay = _G.test_config.delay })')
 
   set_lines({ 'aaa' })
   child.cmd('wincmd v | enew')
@@ -370,18 +365,12 @@ T['enable()']['reacts to buffer enter'] = function()
 end
 
 T['enable()']['reacts to filetype change'] = function()
-  child.lua([[_G.hipatterns_config = {
-    highlighters = {
-      abcd_ft = {
-        pattern = function(buf_id)
-          if vim.bo[buf_id].filetype == 'aaa' then return nil end
-          return 'abcd'
-        end,
-        group = 'Error'
-      },
-    },
-    delay = _G.test_config.delay,
-  }]])
+  child.lua.pattern = function(buf_id)
+    if vim.bo[buf_id].filetype == 'aaa' then return nil end
+    return 'abcd'
+  end
+  child.lua('_G.highlighters = { abcd_ft = { pattern = _G.pattern, group = "Error" } }')
+  child.lua('_G.hipatterns_config = { highlighters = _G.highlighters, delay = _G.test_config.delay }')
 
   set_lines({ 'xxabcdxx' })
   child.lua([[require('mini.hipatterns').enable(0, _G.hipatterns_config)]])
@@ -543,17 +532,12 @@ T['Highlighters']['allows callable `pattern`'] = function()
 end
 
 T['Highlighters']['allows return `nil` `pattern` to not highlight'] = function()
-  child.lua([[_G.hi_conditional_pattern = {
-    pattern = function(buf_id)
-      if vim.b[buf_id].not_highlight then return nil end
-      return 'abcd'
-    end,
-    group = 'Error'
-  }]])
-  child.lua([[require('mini.hipatterns').enable(
-    0,
-    { highlighters = { test = _G.hi_conditional_pattern }, delay = _G.test_config.delay }
-  )]])
+  child.lua.pattern = function(buf_id)
+    if vim.b[buf_id].not_highlight then return nil end
+    return 'abcd'
+  end
+  child.lua('_G.highlighters = { test = { pattern = _G.pattern, group = "Error" } }')
+  child.lua('require("mini.hipatterns").enable(0, { highlighters = highlighters, delay = _G.test_config.delay })')
 
   set_lines({ 'xxabcd' })
   sleep(test_config.delay.text_change + small_time)
@@ -567,20 +551,12 @@ end
 
 T['Highlighters']['allows array `pattern`'] = function()
   -- Should allow both string and callable elements
-  child.lua([[_G.hi_array = {
-    pattern = {
-      'abcd',
-      function(buf_id)
-        if vim.b[buf_id].not_highlight then return nil end
-        return 'efgh'
-      end
-    } ,
-    group = 'Error'
-  }]])
-  child.lua([[require('mini.hipatterns').enable(
-    0,
-    { highlighters = { array = _G.hi_array }, delay = _G.test_config.delay }
-  )]])
+  child.lua.f = function(buf_id)
+    if vim.b[buf_id].not_highlight then return nil end
+    return 'efgh'
+  end
+  child.lua('_G.highlighters = { array = { pattern = { "abcd", _G.f }, group = "Error" } }')
+  child.lua('require("mini.hipatterns").enable(0, { highlighters = _G.highlighters, delay = _G.test_config.delay })')
 
   set_lines({ 'xxabcd', 'xxefgh' })
   sleep(test_config.delay.text_change + small_time)
@@ -606,7 +582,7 @@ T['Highlighters']['allows callable `group`'] = function()
 
   -- Check arguments with submatch
   local validate_submatch = function(pattern, ref_args)
-    child.lua('_G.hi_callable_group.pattern = ' .. vim.inspect(pattern))
+    child.lua['hi_callable_group.pattern'] = pattern
     set_lines({ 'abcd' })
     sleep(test_config.delay.text_change + small_time)
     child.validate_log('test', { ref_args })
@@ -620,18 +596,13 @@ T['Highlighters']['allows callable `group`'] = function()
 end
 
 T['Highlighters']['allows return `nil` `group` to not highlight'] = function()
-  child.lua([[_G.hi_conditional_group = {
-    pattern = 'abcd',
-    group = function(buf_id, match, data)
-      -- Don't highlight on even lines
-      if data.line % 2 == 0 then return nil end
-      return 'Error'
-    end,
-  }]])
-  child.lua([[require('mini.hipatterns').enable(
-    0,
-    { highlighters = { test = _G.hi_conditional_group }, delay = _G.test_config.delay }
-  )]])
+  child.lua.group = function(buf_id, match, data)
+    -- Don't highlight on even lines
+    if data.line % 2 == 0 then return nil end
+    return 'Error'
+  end
+  child.lua('_G.highlighters = { test = { pattern = "abcd", group = _G.group } }')
+  child.lua('require("mini.hipatterns").enable(0, { highlighters = _G.highlighters, delay = _G.test_config.delay })')
 
   set_lines({ 'xxabcd', 'xxabcd', 'xxabcd', 'xxabcd', 'xxabcd' })
   sleep(test_config.delay.text_change + small_time)
@@ -662,21 +633,15 @@ T['Highlighters']['respects `extmark_opts.priority`'] = function()
 end
 
 T['Highlighters']['respects `extmark_opts`'] = function()
-  child.lua([[_G.hi_abcd = { pattern = 'abcd', group = 'Error', extmark_opts = { priority = 100 } }]])
-  child.lua([[_G.hi_efgh = {
-    pattern = 'efgh',
-    group = function() return 'Comment' end,
-    extmark_opts = function(buf_id, match, data)
-      _G.extmark_args = { buf_id = buf_id, match = match, data = vim.deepcopy(data) }
-      return { hl_group = data.hl_group, end_row = data.line - 1, end_col = data.to_col - 2 }
-    end,
-  }]])
+  child.lua.hi_abcd = { pattern = 'abcd', group = 'Error', extmark_opts = { priority = 100 } }
+  child.lua.group = function() return 'Comment' end
+  child.lua.ext_opts = function(_, _, data)
+    return { hl_group = data.hl_group, end_row = data.line - 1, end_col = data.to_col - 2 }
+  end
+  child.lua('_G.hi_efgh = { pattern = "efgh", group = _G.group, extmark_opts = _G.with_args_log(_G.ext_opts, "test") }')
 
   set_lines({ 'abcd', 'efgh' })
-  child.lua([[require('mini.hipatterns').enable(
-    0,
-    { highlighters = { abcd = _G.hi_abcd, efgh = _G.hi_efgh } }
-  )]])
+  child.lua('require("mini.hipatterns").enable(0, { highlighters = { abcd = _G.hi_abcd, efgh = _G.hi_efgh } })')
 
   child.expect_screenshot()
 
@@ -703,11 +668,12 @@ T['Highlighters']['respects `extmark_opts`'] = function()
   validate_full_extmark(efgh_extmarks[1], 1, 0, { hl_group = 'Comment', end_row = 1, end_col = 2 })
 
   -- - Should be called with correct arguments
-  eq(child.lua_get('_G.extmark_args'), {
-    buf_id = child.api.nvim_get_current_buf(),
-    match = 'efgh',
-    data = { from_col = 1, full_match = 'efgh', hl_group = 'Comment', line = 2, to_col = 4 },
-  })
+  local ref_args = {
+    child.api.nvim_get_current_buf(),
+    'efgh',
+    { from_col = 1, full_match = 'efgh', hl_group = 'Comment', line = 2, to_col = 4 },
+  }
+  child.validate_log('test', { ref_args })
 end
 
 T['enable()']['validates arguments'] = function()
@@ -803,7 +769,6 @@ T['toggle()']['works'] = function()
   set_lines(test_lines)
 
   -- By default should disable current buffer
-  child.lua('_G.test_config = ' .. vim.inspect(test_config))
   child.lua([[require('mini.hipatterns').toggle(nil, test_config)]])
   child.expect_screenshot()
   eq(get_enabled_buffers(), { cur_buf_id })
@@ -830,17 +795,12 @@ T['update()'] = new_set()
 local update = forward_lua([[require('mini.hipatterns').update]])
 
 T['update()']['works'] = function()
-  child.lua([[_G.hi_conditional_pattern = {
-    pattern = function(buf_id)
-      if vim.b[buf_id].not_highlight then return nil end
-      return 'abcd'
-    end,
-    group = 'Error'
-  }]])
-  child.lua([[require('mini.hipatterns').enable(
-    0,
-    { highlighters = { test = _G.hi_conditional_pattern }, delay = { text_change = 20 } }
-  )]])
+  child.lua.pattern = function(buf_id)
+    if vim.b[buf_id].not_highlight then return nil end
+    return 'abcd'
+  end
+  child.lua('_G.highlighters = { test = { pattern = _G.pattern, group = "Error" } }')
+  child.lua('require("mini.hipatterns").enable(0, { highlighters = _G.highlighters, delay = { text_change = 20 } })')
 
   local lines = { 'xxabcd', 'xxabcd', 'xxabcd', 'xxabcd' }
   set_lines(lines)

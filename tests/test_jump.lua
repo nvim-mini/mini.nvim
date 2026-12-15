@@ -536,7 +536,7 @@ T['Jumping with f/t/F/T']['stops jumping when leaving buffer'] = function()
   -- Set up windows and buffers
   local buf_id_other = child.api.nvim_create_buf(true, false)
   child.api.nvim_set_current_buf(buf_id_other)
-  child.lua('_G.buf_id_other = ' .. buf_id_other)
+  child.lua.buf_id_other = buf_id_other
 
   child.cmd('vsplit')
   local buf_id_cur = child.api.nvim_create_buf(true, false)
@@ -907,7 +907,7 @@ T['Jumping with f/t/F/T']['respects `vim.{g,b}.minijump_disable`'] = new_set({
 })
 
 T['Jumping with f/t/F/T']['respects `config.silent`'] = function()
-  child.lua('MiniJump.config.silent = true')
+  child.lua['MiniJump.config.silent'] = true
   child.set_size(10, 20)
 
   -- Execute one time to test if 'needs help message' flag is set per call
@@ -1190,7 +1190,7 @@ T['Delayed highlighting']['respects `config.delay.highlight`'] = new_set(
       key = vim.startswith(direction, 'backward') and key:upper() or key
 
       local new_highlight_delay = 5 * small_time
-      child.lua('MiniJump.config.delay.highlight = ' .. new_highlight_delay)
+      child.lua['MiniJump.config.delay.highlight'] = new_highlight_delay
 
       set_cursor(1, key == key:lower() and 0 or 3)
       type_keys(key, 'e')
@@ -1206,7 +1206,7 @@ T['Delayed highlighting']['respects `config.delay.highlight`'] = new_set(
 )
 
 T['Delayed highlighting']['respects `vim.b.minijump_config`'] = function()
-  child.lua('MiniJump.config.delay.highlight = ' .. (5 * small_time))
+  child.lua['MiniJump.config.delay.highlight'] = 5 * small_time
   local new_highlight_delay = 3 * small_time
   child.b.minijump_config = { delay = { highlight = new_highlight_delay } }
 
@@ -1284,7 +1284,7 @@ T['Delayed highlighting']['never highlights in Insert mode'] = function()
 end
 
 T['Delayed highlighting']['done only if actually jumping'] = function()
-  child.lua('MiniJump.config.delay.highlight = 0')
+  child.lua['MiniJump.config.delay.highlight'] = 0
 
   -- Mock conditions for automatically stopping jumping
   child.lua([[
@@ -1328,7 +1328,7 @@ end
 T['Stop jumping after idle'] = new_set({
   hooks = {
     pre_case = function()
-      child.lua('MiniJump.config.delay.idle_stop = ' .. (default_highlight_delay + 2 * small_time))
+      child.lua['MiniJump.config.delay.idle_stop'] = default_highlight_delay + 2 * small_time
       set_lines({ '1e2e3e4e', 'ff' })
       set_cursor(1, 0)
       child.set_size(5, 12)
@@ -1358,7 +1358,7 @@ T['Stop jumping after idle']['works'] = function()
 end
 
 T['Stop jumping after idle']['works if should be done before target highlighting'] = function()
-  child.lua('MiniJump.config.delay.idle_stop = ' .. (default_highlight_delay - small_time))
+  child.lua['MiniJump.config.delay.idle_stop'] = default_highlight_delay - small_time
 
   type_keys('f', 'e')
   eq(get_cursor(), { 1, 1 })
@@ -1477,7 +1477,7 @@ T['Events']['work for automatic jump stop'] = function()
 
   -- Idle stop
   local idle_stop = 10 * small_time
-  child.lua('MiniJump.config.delay.idle_stop = ' .. idle_stop)
+  child.lua['MiniJump.config.delay.idle_stop'] = idle_stop
   type_keys('f', 'e')
   clear_log('events')
 

@@ -15,14 +15,14 @@ local type_keys = function(...) return child.type_keys(...) end
 local sleep = function(ms) helpers.sleep(ms, child) end
 
 local set_config_steps = function(tbl)
-  for key, value in pairs(tbl) do
-    child.lua('MiniAlign.config.steps.' .. key .. ' = ' .. value)
+  for key, strvalue in pairs(tbl) do
+    child.lua('MiniAlign.config.steps.' .. key .. ' = ' .. strvalue)
   end
 end
 
 local set_config_opts = function(tbl)
   for key, value in pairs(tbl) do
-    child.lua('MiniAlign.config.options.' .. key .. ' = ' .. vim.inspect(value))
+    child.lua['MiniAlign.config.options.' .. key] = value
   end
 end
 
@@ -177,8 +177,8 @@ T['align_strings()']['works'] = function()
 end
 
 T['align_strings()']['validates `strings` argument'] = function()
-  expect.error(function() child.lua([[MiniAlign.align_strings({'a', 1})]]) end, 'string')
-  expect.error(function() child.lua([[MiniAlign.align_strings('a')]]) end, 'array')
+  expect.error(function() child.lua('MiniAlign.align_strings({ "a", 1 })') end, 'string')
+  expect.error(function() child.lua('MiniAlign.align_strings("a")') end, 'array')
 end
 
 T['align_strings()']['respects `strings` argument'] = function()
@@ -187,10 +187,10 @@ end
 
 T['align_strings()']['respects `opts` argument'] = function()
   -- Should take default values from `MiniAlign.config.options`
-  child.lua([[MiniAlign.config.options.test = 'xxx']])
-  child.lua([[ MiniAlign.config.steps.pre_split = {
-    MiniAlign.new_step('test', function(strings, opts) strings[1] = opts.test end)
-  }]])
+  child.lua['MiniAlign.config.options.test'] = 'xxx'
+  set_config_steps({
+    pre_split = '{ MiniAlign.new_step("test", function(strings, opts) strings[1] = opts.test end) }',
+  })
   eq(child.lua_get([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, { split_pattern = '=' }, {})]]), { 'xxx', 'aa=b' })
 end
 
@@ -249,188 +249,175 @@ T['align_strings()']['validates `steps` argument'] = function()
   -- `split_pattern` is `''` by default but it is needed for `align_strings()`
   set_config_opts({ split_pattern = '=' })
 
-  local validate = function(steps_str, error_pattern)
-    expect.error(function()
-      local cmd = string.format([[MiniAlign.align_strings({'a=b', 'aa=b'}, {}, %s)]], steps_str)
-      child.lua(cmd)
-    end, error_pattern)
+  local validate = function(steps, error_pattern)
+    child.lua.steps = steps
+    expect.error(function() child.lua('MiniAlign.align_strings({ "a=b", "aa=b" }, {}, _G.steps)') end, error_pattern)
   end
 
-  validate([[{ pre_split = 1 }]], 'pre_split.*array of steps')
-  validate([[{ pre_split = { function() end } }]], 'pre_split.*array of steps')
+  validate({ pre_split = 1 }, 'pre_split.*array of steps')
+  validate({ pre_split = { function() end } }, 'pre_split.*array of steps')
 
-  validate([[{ split = 1 }]], 'split.*step')
-  validate([[{ split = function() end }]], 'split.*step')
+  validate({ split = 1 }, 'split.*step')
+  validate({ split = function() end }, 'split.*step')
 
-  validate([[{ pre_justify = 1 }]], 'pre_justify.*array of steps')
-  validate([[{ pre_justify = { function() end } }]], 'pre_justify.*array of steps')
+  validate({ pre_justify = 1 }, 'pre_justify.*array of steps')
+  validate({ pre_justify = { function() end } }, 'pre_justify.*array of steps')
 
-  validate([[{ justify = 1 }]], 'justify.*step')
-  validate([[{ justify = function() end }]], 'justify.*step')
+  validate({ justify = 1 }, 'justify.*step')
+  validate({ justify = function() end }, 'justify.*step')
 
-  validate([[{ pre_merge = 1 }]], 'pre_merge.*array of steps')
-  validate([[{ pre_merge = { function() end } }]], 'pre_merge.*array of steps')
+  validate({ pre_merge = 1 }, 'pre_merge.*array of steps')
+  validate({ pre_merge = { function() end } }, 'pre_merge.*array of steps')
 
-  validate([[{ merge = 1 }]], 'merge.*step')
-  validate([[{ merge = function() end }]], 'merge.*step')
+  validate({ merge = 1 }, 'merge.*step')
+  validate({ merge = function() end }, 'merge.*step')
 end
 
 T['align_strings()']['respects `steps.pre_split` argument'] = function()
   set_config_opts({ split_pattern = '=' })
-  local step_str, cmd
 
   -- Array of steps
-  step_str = [[MiniAlign.new_step('tmp', function(strings) strings[1] = 'a=b' end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'aaa=b', 'aa=b' }, {}, { pre_split = { %s } })]], step_str)
-  eq(child.lua_get(cmd), { 'a =b', 'aa=b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(strings) strings[1] = "a=b" end)')
+  child.lua('res = MiniAlign.align_strings({ "aaa=b", "aa=b" }, {}, { pre_split = { step } })')
+  eq(child.lua_get('res'), { 'a =b', 'aa=b' })
 
   -- Should validate that step correctly modified in place
-  step_str = [[MiniAlign.new_step('tmp', function(strings) strings[1] = 1 end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { pre_split = { %s } })]], step_str)
-  expect.error(function() child.lua(cmd) end, 'Step `tmp` of `pre_split` should preserve structure of `strings`.')
+  child.lua('step = MiniAlign.new_step("tmp", function(strings) strings[1] = 1 end)')
+  local lua_cmd = 'MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { pre_split = { step } })'
+  expect.error(function() child.lua(lua_cmd) end, 'Step `tmp` of `pre_split` should preserve structure of `strings`.')
 
   -- Uses `MiniAlign.config.steps` as default
-  set_config_steps({ pre_split = [[{ MiniAlign.new_step('tmp', function(strings) strings[1] = 'a=b' end) }]] })
+  set_config_steps({ pre_split = '{ MiniAlign.new_step("tmp", function(strings) strings[1] = "a=b" end) }' })
   validate_align_strings({ 'aaa=b', 'aa=b' }, { split_pattern = '=' }, { 'a =b', 'aa=b' })
 
   -- Is called with `opts`
-  step_str = [[MiniAlign.new_step('tmp', function(strings, opts) strings[1] = opts.tmp end)]]
-  cmd =
-    string.format([[MiniAlign.align_strings({ 'aaa=b', 'aa=b' }, { tmp = 'xxx' }, { pre_split = { %s } })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx', 'aa=b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(strings, opts) strings[1] = opts.tmp end)')
+  child.lua('res = MiniAlign.align_strings({ "aaa=b", "aa=b" }, { tmp = "xxx" }, { pre_split = { step } })')
+  eq(child.lua_get('res'), { 'xxx', 'aa=b' })
 end
 
 T['align_strings()']['respects `steps.split` argument'] = function()
-  local step_str, cmd
-
   -- Action output should be parts or convertible to it.
-  step_str = [[MiniAlign.new_step('tmp', function(strings) return { { 'a', 'b' }, {'aa', 'b'} } end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { split = %s })]], step_str)
-  eq(child.lua_get(cmd), { 'a b', 'aab' })
+  child.lua('step = MiniAlign.new_step("tmp", function(strings) return { { "a", "b" }, { "aa", "b" } } end)')
+  child.lua('res = MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { split = step })')
+  eq(child.lua_get('res'), { 'a b', 'aab' })
 
-  step_str =
-    [[MiniAlign.new_step('tmp', function(strings) return MiniAlign.as_parts({ { 'a', 'b' }, {'aa', 'b'} }) end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { split = %s })]], step_str)
-  eq(child.lua_get(cmd), { 'a b', 'aab' })
+  child.lua.f = function(_) return MiniAlign.as_parts({ { 'a', 'b' }, { 'aa', 'b' } }) end
+  child.lua('res = MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { split = MiniAlign.new_step("tmp", f) })')
+  eq(child.lua_get('res'), { 'a b', 'aab' })
 
   -- Uses `MiniAlign.config.steps` as default
   set_config_steps({
-    split = [[MiniAlign.new_step('tmp', function(strings) return MiniAlign.as_parts({ { 'a', 'b' }, {'aa', 'b'} }) end)]],
+    split = 'MiniAlign.new_step("tmp", function(_) return MiniAlign.as_parts({ { "a", "b" }, { "aa", "b" } }) end)',
   })
   validate_align_strings({ 'a,b', 'aa,b' }, {}, { 'a b', 'aab' })
 
   -- Should validate that step's output is convertible to parts
-  step_str = [[MiniAlign.new_step('tmp', function(strings) return { { 'a', 1 }, {'aa', 'b'} } end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { split = %s })]], step_str)
-  expect.error(function() child.lua(cmd) end, 'convertible to parts')
+  child.lua('step = MiniAlign.new_step("tmp", function(_) return { { "a", 1 }, { "aa", "b" } } end)')
+  local lua_cmd = 'MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { split = step })'
+  expect.error(function() child.lua(lua_cmd) end, 'convertible to parts')
 
   -- Is called with `opts`
-  step_str = [[MiniAlign.new_step('tmp', function(strings, opts) return MiniAlign.as_parts(opts.tmp) end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, { tmp = { { 'xxx' } } }, { split = %s })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx' })
+  child.lua('step = MiniAlign.new_step("tmp", function(_, opts) return MiniAlign.as_parts(opts.tmp) end)')
+  child.lua('res = MiniAlign.align_strings({ "a=b", "aa=b" }, { tmp = { { "xxx" } } }, { split = step })')
+  eq(child.lua_get('res'), { 'xxx' })
 end
 
 T['align_strings()']['respects `steps.pre_justify` argument'] = function()
   set_config_opts({ split_pattern = '=' })
-  local step_str, cmd
 
   -- Array of steps
-  step_str = [[MiniAlign.new_step('tmp', function(parts) parts[1][1] = 'xxx' end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'aaa=b', 'aa=b' }, {}, { pre_justify = { %s } })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx=b', 'aa =b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) parts[1][1] = "xxx" end)')
+  child.lua('res = MiniAlign.align_strings({ "aaa=b", "aa=b" }, {}, { pre_justify = { step } })')
+  eq(child.lua_get('res'), { 'xxx=b', 'aa =b' })
 
   -- Should validate that step correctly modified in place
-  step_str = [[MiniAlign.new_step('tmp', function(parts) parts[1][1] = 1 end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { pre_justify = { %s } })]], step_str)
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) parts[1][1] = 1 end)')
+  local lua_cmd = 'MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { pre_justify = { step } })'
   local ref_text = 'Step `tmp` of `pre_justify` should preserve structure of `parts`. See `:h MiniAlign.as_parts()`.'
-  expect.error(function() child.lua(cmd) end, vim.pesc(ref_text))
+  expect.error(function() child.lua(lua_cmd) end, vim.pesc(ref_text))
 
   -- Uses `MiniAlign.config.steps` as default
-  set_config_steps({ pre_justify = [[{ MiniAlign.new_step('tmp', function(parts) parts[1][1] = 'xxx' end) }]] })
+  set_config_steps({ pre_justify = '{ MiniAlign.new_step("tmp", function(parts) parts[1][1] = "xxx" end) }' })
   validate_align_strings({ 'aaa=b', 'aa=b' }, { split_pattern = '=' }, { 'xxx=b', 'aa =b' })
 
   -- Is called with `opts`
-  step_str = [[MiniAlign.new_step('tmp', function(parts, opts) parts[1][1] = opts.tmp end)]]
-  cmd =
-    string.format([[MiniAlign.align_strings({ 'aaa=b', 'aa=b' }, { tmp = 'xxx' }, { pre_justify = { %s } })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx=b', 'aa =b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts, opts) parts[1][1] = opts.tmp end)')
+  child.lua('res = MiniAlign.align_strings({ "aaa=b", "aa=b" }, { tmp = "xxx" }, { pre_justify = { step } })')
+  eq(child.lua_get('res'), { 'xxx=b', 'aa =b' })
 end
 
 T['align_strings()']['respects `steps.justify` argument'] = function()
   set_config_opts({ split_pattern = '=' })
-  local step_str, cmd
 
   -- Action should modify parts in place.
-  step_str = [[MiniAlign.new_step('tmp', function(parts) parts[1][1] = 'xxx' end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { justify = %s })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx=b', 'aa=b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) parts[1][1] = "xxx" end)')
+  child.lua('res = MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { justify = step })')
+  eq(child.lua_get('res'), { 'xxx=b', 'aa=b' })
 
   -- Uses `MiniAlign.config.steps` as default
   set_config_steps({
-    justify = [[MiniAlign.new_step('tmp', function(parts) parts[1][1] = 'xxx' end)]],
+    justify = 'MiniAlign.new_step("tmp", function(parts) parts[1][1] = "xxx" end)',
   })
   validate_align_strings({ 'a=b', 'aa=b' }, { split_pattern = '=' }, { 'xxx=b', 'aa=b' })
 
   -- Should validate that step correctly modified in place
-  step_str = [[MiniAlign.new_step('tmp', function(parts) parts[1][1] = 1 end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { justify = %s })]], step_str)
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) parts[1][1] = 1 end)')
+  local lua_cmd = 'MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { justify = step })'
   local ref_text = 'Step `tmp` of `justify` should preserve structure of `parts`. See `:h MiniAlign.as_parts()`.'
-  expect.error(function() child.lua(cmd) end, vim.pesc(ref_text))
+  expect.error(function() child.lua(lua_cmd) end, vim.pesc(ref_text))
 
   -- Is called with `opts`
-  step_str = [[MiniAlign.new_step('tmp', function(parts, opts) parts[1][1] = opts.tmp end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, { tmp = 'xxx' }, { justify = %s })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx=b', 'aa=b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts, opts) parts[1][1] = opts.tmp end)')
+  child.lua('res = MiniAlign.align_strings({ "a=b", "aa=b" }, { tmp = "xxx" }, { justify = steps })')
+  eq(child.lua_get('res'), { 'xxx=b', 'aa=b' })
 end
 
 T['align_strings()']['respects `steps.pre_merge` argument'] = function()
   set_config_opts({ split_pattern = '=' })
-  local step_str, cmd
 
   -- Array of steps
-  step_str = [[MiniAlign.new_step('tmp', function(parts) parts[1][1] = 'xxx' end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'aaa=b', 'aa=b' }, {}, { pre_merge = { %s } })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx=b', 'aa =b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) parts[1][1] = "xxx" end)')
+  child.lua('res = MiniAlign.align_strings({ "aaa=b", "aa=b" }, {}, { pre_merge = { step } })')
+  eq(child.lua_get('res'), { 'xxx=b', 'aa =b' })
 
   -- Should validate that step correctly modified in place
-  step_str = [[MiniAlign.new_step('tmp', function(parts) parts[1][1] = 1 end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { pre_merge = { %s } })]], step_str)
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) parts[1][1] = 1 end)')
+  local lua_cmd = 'MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { pre_merge = { step } })'
   local ref_text = 'Step `tmp` of `pre_merge` should preserve structure of `parts`. See `:h MiniAlign.as_parts()`.'
-  expect.error(function() child.lua(cmd) end, vim.pesc(ref_text))
+  expect.error(function() child.lua(lua_cmd) end, vim.pesc(ref_text))
 
   -- Uses `MiniAlign.config.steps` as default
-  set_config_steps({ pre_merge = [[{ MiniAlign.new_step('tmp', function(parts) parts[1][1] = 'xxx' end) }]] })
+  set_config_steps({ pre_merge = '{ MiniAlign.new_step("tmp", function(parts) parts[1][1] = "xxx" end) }' })
   validate_align_strings({ 'aaa=b', 'aa=b' }, { split_pattern = '=' }, { 'xxx=b', 'aa =b' })
 
   -- Is called with `opts`
-  step_str = [[MiniAlign.new_step('tmp', function(parts, opts) parts[1][1] = opts.tmp end)]]
-  cmd =
-    string.format([[MiniAlign.align_strings({ 'aaa=b', 'aa=b' }, { tmp = 'xxx' }, { pre_merge = { %s } })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx=b', 'aa =b' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts, opts) parts[1][1] = opts.tmp end)')
+  child.lua('res = MiniAlign.align_strings({ "aaa=b", "aa=b" }, { tmp = "xxx" }, { pre_merge = { step } })')
+  eq(child.lua_get('res'), { 'xxx=b', 'aa =b' })
 end
 
 T['align_strings()']['respects `steps.merge` argument'] = function()
   set_config_opts({ split_pattern = '=' })
-  local step_str, cmd
 
   -- Action should return array of strings.
-  step_str = [[MiniAlign.new_step('tmp', function(parts) return { 'xxx' } end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { merge = %s })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) return { "xxx" } end)')
+  child.lua('res = MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { merge = step })')
+  eq(child.lua_get('res'), { 'xxx' })
 
   -- Uses `MiniAlign.config.steps` as default
-  set_config_steps({ merge = [[MiniAlign.new_step('tmp', function(parts) return { 'xxx' } end)]] })
+  set_config_steps({ merge = 'MiniAlign.new_step("tmp", function(parts) return { "xxx" } end)' })
   validate_align_strings({ 'a=b' }, { split_pattern = '=' }, { 'xxx' })
 
   -- Should validate that output is an array of strings
-  step_str = [[MiniAlign.new_step('tmp', function(parts) return { 'a', 1 } end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, {}, { merge = %s })]], step_str)
-  expect.error(function() child.lua(cmd) end, vim.pesc('Output of `merge` step should be array of strings.'))
+  child.lua('step = MiniAlign.new_step("tmp", function(parts) return { "a", 1 } end)')
+  local lua_cmd = 'MiniAlign.align_strings({ "a=b", "aa=b" }, {}, { merge = step })'
+  expect.error(function() child.lua(lua_cmd) end, vim.pesc('Output of `merge` step should be array of strings.'))
 
   -- Is called with `opts`
-  step_str = [[MiniAlign.new_step('tmp', function(parts, opts) return { opts.tmp } end)]]
-  cmd = string.format([[MiniAlign.align_strings({ 'a=b', 'aa=b' }, { tmp = 'xxx' }, { merge = %s })]], step_str)
-  eq(child.lua_get(cmd), { 'xxx' })
+  child.lua('step = MiniAlign.new_step("tmp", function(parts, opts) return { opts.tmp } end)')
+  child.lua('res = MiniAlign.align_strings({ "a=b", "aa=b" }, { tmp = "xxx" }, { merge = step })')
+  eq(child.lua_get('res'), { 'xxx' })
 end
 
 T['align_strings()']['works with multibyte characters'] = function()
@@ -449,9 +436,9 @@ T['align_strings()']['works in edge cases'] = function()
 end
 
 T['align_strings()']['does not affect input array'] = function()
-  child.lua([[strings = { 'a=b', 'aa=b' }]])
-  child.lua([[pre_split = { MiniAlign.new_step('aaa', function(s, _) s[1] = 'xxx' end) }]])
-  child.lua([[MiniAlign.align_strings(strings, { split_pattern = '=' }, { pre_split = pre_split })]])
+  child.lua.strings = { 'a=b', 'aa=b' }
+  child.lua('pre_split = { MiniAlign.new_step("aaa", function(s, _) s[1] = "xxx" end) }')
+  child.lua('MiniAlign.align_strings(_G.strings, { split_pattern = "=" }, { pre_split = _G.pre_split })')
   eq(child.lua_get('strings'), { 'a=b', 'aa=b' })
 end
 
@@ -464,34 +451,29 @@ T['align_strings()']['respects `vim.b.minialign_config`'] = function()
   validate_align_strings({ 'a=b', 'aa=b' }, {}, { 'a =b', 'aa=b' })
 end
 
-local is_parts = function(var_name)
-  local cmd = string.format('getmetatable(%s).class', var_name)
-  eq(child.lua_get(cmd), 'parts')
-end
-
 T['as_parts()'] = new_set()
 
 T['as_parts()']['works'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { 'a', 'b' }, { 'c' } })]])
-  eq(child.lua_get('type(parts.get_dims)'), 'function')
+  eq(child.lua_get('type(MiniAlign.as_parts({ { "a", "b" }, { "c" } }).get_dims)'), 'function')
 end
 
 T['as_parts()']['validates arguments'] = function()
-  local validate = function(input_str, err_pattern)
-    expect.error(function() child.lua('MiniAlign.as_parts(' .. input_str .. ')') end, err_pattern)
+  local validate = function(input, pat)
+    child.lua.input = input
+    expect.error(function() child.lua('MiniAlign.as_parts(input)') end, pat)
   end
 
-  validate('', 'Input of `as_parts%(%)` should be table')
-  validate('1', 'table')
-  validate([[{ 'a' }]], 'Input of `as_parts%(%)` values should be an array of strings')
-  validate([[{ { 1 } }]], 'array of strings')
-  validate([[{ { 'a' }, 'a' }]], 'array of strings')
+  validate(nil, 'Input of `as_parts%(%)` should be table')
+  validate(1, 'table')
+  validate({ 'a' }, 'Input of `as_parts%(%)` values should be an array of strings')
+  validate({ { 1 } }, 'array of strings')
+  validate({ { 'a' }, 'a' }, 'array of strings')
 end
 
 T['as_parts()']['works with empty table'] = function()
   -- Empty parts
   child.lua('empty = MiniAlign.as_parts({})')
-  is_parts('empty')
+  eq(child.lua['getmetatable(empty).class'], 'parts')
 
   -- All methods should work
   local validate_method = function(method_call, output, ...)
@@ -505,7 +487,7 @@ T['as_parts()']['works with empty table'] = function()
     end
   end
 
-  validate_method([[apply_inplace(function(s) return 'a' end)]])
+  validate_method('apply_inplace(function(s) return "a" end)')
   validate_method('group()')
   validate_method('pair()')
   validate_method('trim()')
@@ -517,39 +499,40 @@ T['as_parts()']['works with empty table'] = function()
 end
 
 T['as_parts()']['`apply()` method'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { 'a', 'b' }, { 'c' } })]])
-  eq(
-    child.lua_get('parts.apply(function(x, data) return x .. data.row .. data.col end)'),
-    { { 'a11', 'b12' }, { 'c21' } }
-  )
+  child.lua('_G.parts = MiniAlign.as_parts({ { "a", "b" }, { "c" } })')
+  local ref = { { 'a11', 'b12' }, { 'c21' } }
+  eq(child.lua_get('_G.parts.apply(function(x, data) return x .. data.row .. data.col end)'), ref)
 end
 
 T['as_parts()']['`apply_inplace()` method'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { 'a', 'b' }, { 'c' } })]])
-  child.lua('new_parts = parts.apply_inplace(function(x, data) return x .. data.row .. data.col end)')
-  eq(child.lua_get('parts'), { { 'a11', 'b12' }, { 'c21' } })
+  child.lua('_G.parts = MiniAlign.as_parts({ { "a", "b" }, { "c" } })')
+  child.lua('_G.new_parts = _G.parts.apply_inplace(function(x, data) return x .. data.row .. data.col end)')
+  eq(child.lua_get('_G.parts'), { { 'a11', 'b12' }, { 'c21' } })
 
   -- Should return itself to enable chaining
   eq_tostring('parts', 'new_parts')
 end
 
 T['as_parts()']['`get_dims()` method'] = function()
-  local validate = function(arr2d_str, dims)
-    local cmd = string.format('MiniAlign.as_parts(%s).get_dims()', arr2d_str)
-    eq(child.lua_get(cmd), dims)
+  local validate = function(arr2d, dims)
+    child.lua.arr2d = arr2d
+    eq(child.lua_get('MiniAlign.as_parts(_G.arr2d).get_dims()'), dims)
   end
 
-  validate([[{ { 'a' } }]], { row = 1, col = 1 })
-  validate([[{ { 'a', 'b' } }]], { row = 1, col = 2 })
-  validate([[{ { 'a', 'b' }, { 'c' } }]], { row = 2, col = 2 })
-  validate([[{ { 'a', 'b' }, { 'c', 'd', 'e' } }]], { row = 2, col = 3 })
-  validate([[{}]], { row = 0, col = 0 })
+  validate({ { 'a' } }, { row = 1, col = 1 })
+  validate({ { 'a', 'b' } }, { row = 1, col = 2 })
+  validate({ { 'a', 'b' }, { 'c' } }, { row = 2, col = 2 })
+  validate({ { 'a', 'b' }, { 'c', 'd', 'e' } }, { row = 2, col = 3 })
+  validate({}, { row = 0, col = 0 })
 end
 
-local validate_parts_group = function(arr2d_str, mask_str, output, direction)
-  child.lua(('parts = MiniAlign.as_parts(%s)'):format(arr2d_str))
-  direction = direction == nil and '' or (', ' .. vim.inspect(direction))
-  child.lua(('new_parts = parts.group(%s%s)'):format(mask_str, direction))
+local validate_parts_group = function(arr2d, mask, output, direction)
+  child.lua.arr2d = arr2d
+  child.lua('_G.parts = MiniAlign.as_parts(_G.arr2d)')
+
+  child.lua.mask = mask
+  child.lua.direction = direction
+  child.lua('_G.new_parts = _G.parts.group(_G.mask, _G.direction)')
   eq(child.lua_get('parts'), output)
 
   -- Should return itself to enable chaining
@@ -559,58 +542,44 @@ end
 T['as_parts()']['`group()` method'] = new_set()
 
 T['as_parts()']['`group()` method']['works'] = function()
-  validate_parts_group(
-    [[{ { 'a', 'b', 'c' }, { 'd' } }]],
-    '{ { false, false, true }, { true } }',
-    { { 'abc' }, { 'd' } }
-  )
+  validate_parts_group({ { 'a', 'b', 'c' }, { 'd' } }, { { false, false, true }, { true } }, { { 'abc' }, { 'd' } })
 end
 
 T['as_parts()']['`group()` method']['respects `mask` argument'] = function()
-  local arr2d_str
+  local arr2d = { { 'a', 'b' } }
+  validate_parts_group(arr2d, { { false, false } }, { { 'ab' } })
+  validate_parts_group(arr2d, { { false, true } }, { { 'ab' } })
+  validate_parts_group(arr2d, { { true, false } }, { { 'a', 'b' } })
+  validate_parts_group(arr2d, { { true, true } }, { { 'a', 'b' } })
 
-  arr2d_str = [[{ { 'a', 'b' } }]]
-  validate_parts_group(arr2d_str, '{ { false, false } }', { { 'ab' } })
-  validate_parts_group(arr2d_str, '{ { false, true } }', { { 'ab' } })
-  validate_parts_group(arr2d_str, '{ { true, false } }', { { 'a', 'b' } })
-  validate_parts_group(arr2d_str, '{ { true, true } }', { { 'a', 'b' } })
-
-  arr2d_str = [[{ { 'a', 'b' }, { 'c', 'd', 'e' } }]]
-  validate_parts_group(arr2d_str, '{ { false, true }, { true, false, true } }', { { 'ab' }, { 'c', 'de' } })
+  arr2d = { { 'a', 'b' }, { 'c', 'd', 'e' } }
+  validate_parts_group(arr2d, { { false, true }, { true, false, true } }, { { 'ab' }, { 'c', 'de' } })
 
   -- Default direction is 'left'
-  arr2d_str = [[{ { 'a', 'b', 'c', 'd' } }]]
-  validate_parts_group(arr2d_str, '{ { false, true, false, false } }', { { 'ab', 'cd' } })
+  arr2d = { { 'a', 'b', 'c', 'd' } }
+  validate_parts_group(arr2d, { { false, true, false, false } }, { { 'ab', 'cd' } })
 end
 
 T['as_parts()']['`group()` method']['respects `direction` argument'] = function()
-  local validate = function(...)
-    local dots = { ... }
-    table.insert(dots, 'right')
-    validate_parts_group(unpack(dots))
-  end
+  local arr2d = { { 'a', 'b' } }
+  validate_parts_group(arr2d, { { false, false } }, { { 'ab' } }, 'right')
+  validate_parts_group(arr2d, { { false, true } }, { { 'a', 'b' } }, 'right')
+  validate_parts_group(arr2d, { { true, false } }, { { 'ab' } }, 'right')
+  validate_parts_group(arr2d, { { true, true } }, { { 'a', 'b' } }, 'right')
 
-  local arr2d_str
-
-  arr2d_str = [[{ { 'a', 'b' } }]]
-  validate(arr2d_str, '{ { false, false } }', { { 'ab' } })
-  validate(arr2d_str, '{ { false, true } }', { { 'a', 'b' } })
-  validate(arr2d_str, '{ { true, false } }', { { 'ab' } })
-  validate(arr2d_str, '{ { true, true } }', { { 'a', 'b' } })
-
-  arr2d_str = [[{ { 'a', 'b' }, { 'c', 'd', 'e' } }]]
-  validate(arr2d_str, '{ { false, true }, { true, false, true } }', { { 'a', 'b' }, { 'cd', 'e' } })
+  arr2d = { { 'a', 'b' }, { 'c', 'd', 'e' } }
+  validate_parts_group(arr2d, { { false, true }, { true, false, true } }, { { 'a', 'b' }, { 'cd', 'e' } }, 'right')
 
   -- Should differ from default 'left' direction
-  arr2d_str = [[{ { 'a', 'b', 'c', 'd' } }]]
-  validate(arr2d_str, '{ { false, true, false, false } }', { { 'a', 'bcd' } })
+  arr2d = { { 'a', 'b', 'c', 'd' } }
+  validate_parts_group(arr2d, { { false, true, false, false } }, { { 'a', 'bcd' } }, 'right')
 end
 
 T['as_parts()']['`pair()` method'] = new_set()
 
 T['as_parts()']['`pair()` method']['works'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { 'a' }, { 'b', 'c' }, { 'd', 'e', 'f' } })]])
-  child.lua('new_parts = parts.pair()')
+  child.lua('_G.parts = MiniAlign.as_parts({ { "a" }, { "b", "c" }, { "d", "e", "f" } })')
+  child.lua('_G.new_parts = _G.parts.pair()')
   eq(child.lua_get('parts'), { { 'a' }, { 'bc' }, { 'de', 'f' } })
 
   -- Should return itself to enable chaining
@@ -618,64 +587,65 @@ T['as_parts()']['`pair()` method']['works'] = function()
 end
 
 T['as_parts()']['`pair()` method']['respects `direction` argument'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { 'a' }, { 'b', 'c' }, { 'd', 'e', 'f' } })]])
-  child.lua([[parts.pair('right')]])
+  child.lua('_G.parts = MiniAlign.as_parts({ { "a" }, { "b", "c" }, { "d", "e", "f" } })')
+  child.lua('_G.parts.pair("right")')
   eq(child.lua_get('parts'), { { 'a' }, { 'bc' }, { 'd', 'ef' } })
 end
 
 T['as_parts()']['`slice_col()` method'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { 'a' }, { 'b', 'c' }, { 'd' } })]])
+  child.lua('_G.parts = MiniAlign.as_parts({ { "a" }, { "b", "c" }, { "d" } })')
 
-  eq(child.lua_get('parts.slice_col(0)'), {})
-  eq(child.lua_get('parts.slice_col(1)'), { 'a', 'b', 'd' })
+  eq(child.lua_get('_G.parts.slice_col(0)'), {})
+  eq(child.lua_get('_G.parts.slice_col(1)'), { 'a', 'b', 'd' })
   -- `slice_col()` may not return array (table with only 1, ..., n keys)
-  eq(child.lua_get([[vim.deep_equal(parts.slice_col(2), { [2] = 'c' })]]), true)
-  eq(child.lua_get('parts.slice_col(3)'), {})
+  eq(child.lua_get('vim.deep_equal(parts.slice_col(2), { [2] = "c" })'), true)
+  eq(child.lua_get('_G.parts.slice_col(3)'), {})
 end
 
 T['as_parts()']['`slice_row()` method'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { 'a' }, { 'b', 'c' } })]])
+  child.lua('_G.parts = MiniAlign.as_parts({ { "a" }, { "b", "c" } })')
 
-  eq(child.lua_get('parts.slice_row(0)'), {})
-  eq(child.lua_get('parts.slice_row(1)'), { 'a' })
-  eq(child.lua_get('parts.slice_row(2)'), { 'b', 'c' })
-  eq(child.lua_get('parts.slice_col(3)'), {})
+  eq(child.lua_get('_G.parts.slice_row(0)'), {})
+  eq(child.lua_get('_G.parts.slice_row(1)'), { 'a' })
+  eq(child.lua_get('_G.parts.slice_row(2)'), { 'b', 'c' })
+  eq(child.lua_get('_G.parts.slice_col(3)'), {})
 end
 
 T['as_parts()']['`trim()` method'] = new_set()
 
 T['as_parts()']['`trim()` method']['works'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { ' a ', ' b ', ' c', 'd ', 'e' }, { '  f ' } })]])
-  child.lua('new_parts = parts.trim()')
+  child.lua('_G.parts = MiniAlign.as_parts({ { " a ", " b ", " c", "d ", "e" }, { "  f " } })')
+  child.lua('_G.new_parts = _G.parts.trim()')
   -- By default trims from both directions and keeps indentation (left
   -- whitespace of every first row string)
-  eq(child.lua_get('parts'), { { ' a', 'b', 'c', 'd', 'e' }, { '  f' } })
+  eq(child.lua_get('_G.parts'), { { ' a', 'b', 'c', 'd', 'e' }, { '  f' } })
 
   -- Should return itself to enable chaining
   eq_tostring('parts', 'new_parts')
 end
 
 T['as_parts()']['`trim()` method']['validates arguments'] = function()
-  child.lua([[parts = MiniAlign.as_parts({ { ' a ' } })]])
-  local err_pattern
+  child.lua('_G.parts = MiniAlign.as_parts({ { " a " } })')
+  local pat
 
   -- `direction`
-  err_pattern = '`direction` should be one of "both", "left", "none", "right"'
-  expect.error(function() child.lua([[parts.trim(1)]]) end, err_pattern)
-  expect.error(function() child.lua([[parts.trim('a')]]) end, err_pattern)
+  pat = '`direction` should be one of "both", "left", "none", "right"'
+  expect.error(function() child.lua('_G.parts.trim(1)') end, pat)
+  expect.error(function() child.lua('_G.parts.trim("a")') end, pat)
 
   -- `indent`
-  err_pattern = '`indent` should be one of "high", "keep", "low", "remove"'
-  expect.error(function() child.lua([[parts.trim('both', 1)]]) end, err_pattern)
-  expect.error(function() child.lua([[parts.trim('both', 'a')]]) end, err_pattern)
+  pat = '`indent` should be one of "high", "keep", "low", "remove"'
+  expect.error(function() child.lua('_G.parts.trim("both", 1)') end, pat)
+  expect.error(function() child.lua('_G.parts.trim("both", "a")') end, pat)
 end
 
 --stylua: ignore
 T['as_parts()']['`trim()` method']['respects `direction` argument'] = function()
   local validate = function(direction, output)
-    child.lua([[parts = MiniAlign.as_parts({ { ' a ', ' b ', ' c', 'd ', 'e' }, { '  f ' } })]])
-    child.lua(([[parts.trim('%s')]]):format(direction))
-    eq(child.lua_get('parts'), output)
+    child.lua.direction = direction
+    child.lua('_G.parts = MiniAlign.as_parts({ { " a ", " b ", " c", "d ", "e" }, { "  f " } })')
+    child.lua('_G.parts.trim(_G.direction)')
+    eq(child.lua_get('_G.parts'), output)
   end
 
   validate('both',  { { ' a',  'b',   'c',  'd',  'e' }, { '  f' } })
@@ -687,9 +657,10 @@ end
 --stylua: ignore
 T['as_parts()']['`trim()` method']['respects `indent` argument'] = function()
   local validate = function(indent, output)
-    child.lua([[parts = MiniAlign.as_parts({ { ' a ', ' b ' }, { '  c ', ' d ' } })]])
-    child.lua(([[parts.trim('both', '%s')]]):format(indent))
-    eq(child.lua_get('parts'), output)
+    child.lua.indent = indent
+    child.lua('_G.parts = MiniAlign.as_parts({ { " a ", " b " }, { "  c ", " d " } })')
+    child.lua('_G.parts.trim("both", _G.indent)')
+    eq(child.lua_get('_G.parts'), output)
   end
 
   validate('keep',   { { ' a',  'b' }, { '  c', 'd' } })
@@ -701,22 +672,23 @@ end
 T['new_step()'] = new_set()
 
 T['new_step()']['works'] = function()
-  child.lua([[step = MiniAlign.new_step('aaa', function() end)]])
-  validate_step('step', 'aaa')
+  child.lua('_G.step = MiniAlign.new_step("aaa", function() end)')
+  validate_step('_G.step', 'aaa')
 
   -- Allows callable table as action
-  child.lua([[action = setmetatable({}, { __call = function() end })]])
-  child.lua([[step = MiniAlign.new_step('aaa', action)]])
-  validate_step('step', 'aaa')
+  child.lua('_G.action = setmetatable({}, { __call = function() end })')
+  child.lua('_G.step = MiniAlign.new_step("aaa", action)')
+  validate_step('_G.step', 'aaa')
 end
 
 T['new_step()']['validates arguments'] = function()
-  local validate = function(args_str, err_pattern)
-    expect.error(function() child.lua('MiniAlign.new_step(' .. args_str .. ')') end, err_pattern)
+  local validate = function(args, pat)
+    child.lua.args = args
+    expect.error(function() child.lua('MiniAlign.new_step(unpack(_G.args))') end, pat)
   end
 
-  validate([[1]], 'Step name should be string')
-  validate([['aaa', 1]], 'Step action should be callable')
+  validate({ 1 }, 'Step name should be string')
+  validate({ 'aaa', 1 }, 'Step action should be callable')
 end
 
 T['gen_step'] = new_set()
@@ -727,8 +699,8 @@ T['gen_step']['default_split()'] = new_set({
 
 T['gen_step']['default_split()']['works'] = function()
   -- Returns proper step
-  child.lua([[step = MiniAlign.gen_step.default_split()]])
-  validate_step('step', 'split')
+  child.lua('_G.step = MiniAlign.gen_step.default_split()')
+  validate_step('_G.step', 'split')
 
   -- Single string
   validate_align_strings({ 'a,b', 'aa,b' }, { split_pattern = ',' }, { 'a ,b', 'aa,b' })
@@ -765,11 +737,9 @@ T['gen_step']['default_split()']['works with different number of output parts'] 
 end
 
 T['gen_step']['default_split()']['works with empty input strings'] = function()
-  child.lua('step = MiniAlign.gen_step.default_split()')
-  eq(
-    child.lua_get([[step.action({ 'a=b', '', '=', '' }, { split_pattern = '=' })]]),
-    { { 'a', '=', 'b' }, { '' }, { '', '=' }, { '' } }
-  )
+  child.lua('_G.step = MiniAlign.gen_step.default_split()')
+  local out = child.lua_get('_G.step.action({ "a=b", "", "=", "" }, { split_pattern = "=" })')
+  eq(out, { { 'a', '=', 'b' }, { '' }, { '', '=' }, { '' } })
 end
 
 T['gen_step']['default_split()']['works with no split pattern found'] = function()
@@ -849,8 +819,8 @@ T['gen_step']['default_justify()'] = new_set({
 --stylua: ignore
 T['gen_step']['default_justify()']['works'] = function()
   -- Returns proper step
-  child.lua([[step = MiniAlign.gen_step.default_justify()]])
-  validate_step('step', 'justify')
+  child.lua('_G.step = MiniAlign.gen_step.default_justify()')
+  validate_step('_G.step', 'justify')
 
   -- Single string
   set_config_opts({ split_pattern = '=' })
@@ -931,8 +901,8 @@ T['gen_step']['default_merge()']['works'] = function()
   set_config_opts({ split_pattern = '=' })
 
   -- Returns proper step
-  child.lua([[step = MiniAlign.gen_step.default_merge()]])
-  validate_step('step', 'merge')
+  child.lua('_G.step = MiniAlign.gen_step.default_merge()')
+  validate_step('_G.step', 'merge')
 
   -- Single string
   validate_align_strings({ 'a=b' }, { merge_delimiter = '-' }, { 'a-=-b' })
@@ -1034,15 +1004,15 @@ end
 T['gen_step']['filter()']['allows usage of global objects'] = function()
   set_config_steps({ pre_justify = [[{ MiniAlign.gen_step.filter('row ~= first_row') }]] })
   set_config_opts({ split_pattern = '=' })
-  child.lua('_G.first_row = 1')
+  child.lua.first_row = 1
   validate_align_strings({ 'a=b=c', 'aa=bb=cc', 'aaa=bbb=ccc' }, {}, { 'a=b=c', 'aa =bb =cc', 'aaa=bbb=ccc' })
 end
 
 T['gen_step']['ignore_split()'] = new_set()
 
 T['gen_step']['ignore_split()']['works'] = function()
-  child.lua([[step = MiniAlign.gen_step.ignore_split()]])
-  validate_step('step', 'ignore')
+  child.lua('_G.step = MiniAlign.gen_step.ignore_split()')
+  validate_step('_G.step', 'ignore')
 
   -- With default arguments should ignore inside `"` and comments
   child.o.commentstring = '# %s'
@@ -1066,15 +1036,13 @@ T['gen_step']['ignore_split()']['respects `patterns` argument'] = function()
   validate_align_strings({ 'a"="b', 'a*=*=b', 'a=b' }, { split_pattern = '=' }, { 'a"  ="b', 'a*=*=b', 'a   =b' })
 
   -- Shouldn't add duplicates
-  child.lua([[test_step = MiniAlign.new_step(
-    'test',
-    function(strings, opts) _G.split_exclude_patterns = opts.split_exclude_patterns end
-  )]])
+  child.lua.f = function(_, opts) _G.split_exclude_patterns = opts.split_exclude_patterns end
+  child.lua('_G.test_step = MiniAlign.new_step("test", _G.f)')
   child.o.commentstring = '# %s'
-  set_config_steps({ pre_split = [[{ MiniAlign.gen_step.ignore_split({ '*.-*', '".-"' }), test_step }]] })
+  set_config_steps({ pre_split = [[{ MiniAlign.gen_step.ignore_split({ '*.-*', '".-"' }), _G.test_step }]] })
   set_config_opts({ split_exclude_patterns = { '".-"' } })
 
-  child.lua([[MiniAlign.align_strings({'a'})]])
+  child.lua('MiniAlign.align_strings({ "a" })')
   eq(child.lua_get('_G.split_exclude_patterns'), { '".-"', '*.-*', '# .*' })
 end
 
@@ -1371,7 +1339,7 @@ T['Align']['has guard against infinite loop'] = function()
 end
 
 T['Align']['does not stop on error during modifier execution'] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function() error('Bad modifier') end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function() error('Bad modifier') end
 
   set_lines({ 'a_b', 'aa_b' })
   set_cursor(1, 0)
@@ -1385,7 +1353,7 @@ T['Align']['does not stop on error during modifier execution'] = function()
 end
 
 T['Align']["makes buffer 'modified' only when needed"] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function() error('Bad modifier') end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function() error('Bad modifier') end
 
   local validate = function(init_keys, key, ref_lines, ref_modified)
     set_lines({ 'a_b', 'aa_b' })
@@ -1408,7 +1376,7 @@ T['Align']["makes buffer 'modified' only when needed"] = function()
 end
 
 T['Align']['validates steps after each modifier'] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function(steps) steps.pre_split = 1 end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function(steps) steps.pre_split = 1 end
   set_lines({ 'a_b', 'aa_b' })
   set_cursor(1, 0)
   type_keys('Vj', 'ga')
@@ -1538,7 +1506,7 @@ T['Align']['respects `vim.{g,b}.minialign_disable`'] = new_set({
 T['Align']['respects `config.silent`'] = function()
   child.set_size(12, 20)
   child.tweak_visual_guicursor()
-  child.lua('MiniAlign.config.silent = true')
+  child.lua['MiniAlign.config.silent'] = true
 
   -- Should not prompt message after idle second
   set_lines({ 'a_b', 'aa_b' })
@@ -1611,7 +1579,9 @@ T['Align with preview']['correctly shows all steps in status'] = function()
   child.set_size(12, 30)
   child.o.cmdheight = 5
 
-  child.lua('_G.dummy_step = function(name) return MiniAlign.new_step(name, function() end) end')
+  child.lua.dummy_step = function(name)
+    return MiniAlign.new_step(name, function() end)
+  end
   set_config_steps({ pre_split = [[{ _G.dummy_step('sss1'), _G.dummy_step('sss2') }]] })
   set_config_steps({ pre_justify = [[{ _G.dummy_step('jjj1'), _G.dummy_step('jjj2') }]] })
   set_config_steps({ pre_merge = [[{ _G.dummy_step('mmm1'), _G.dummy_step('mmm2') }]] })
@@ -1674,7 +1644,7 @@ T['Align with preview']['stops preview after `<Esc>` and `<C-c>`'] = function()
 end
 
 T['Align with preview']['results in modified buffer only when needed'] = function()
-  child.lua([[MiniAlign.config.modifiers.e = function() error('Bad modifier') end]])
+  child.lua['MiniAlign.config.modifiers.e'] = function() error('Bad modifier') end
 
   set_lines({ 'a_b', 'aa_b' })
   child.bo.modified = false
@@ -1753,7 +1723,7 @@ T['Align with preview']['respects `vim.{g,b}.minialign_disable`'] = new_set({
 T['Align with preview']['respects `config.silent`'] = function()
   child.tweak_visual_guicursor()
   child.set_size(12, 20)
-  child.lua('MiniAlign.config.silent = true')
+  child.lua['MiniAlign.config.silent'] = true
 
   set_lines({ 'a_b_c', 'aaa_bbb_ccc' })
   set_cursor(1, 0)
@@ -2038,7 +2008,9 @@ T['Modifiers']['<BS>']['does nothing if no pre-steps'] = function()
 end
 
 T['Modifiers']['<BS>']['prompts to choose if ambiguous'] = function()
-  child.lua('_G.dummy_step = function(name) return MiniAlign.new_step(name, function() end) end')
+  child.lua.dummy_step = function(name)
+    return MiniAlign.new_step(name, function() end)
+  end
   set_config_steps({ pre_split = [[{ _G.dummy_step('sss') }]] })
   set_config_steps({ pre_justify = [[{ _G.dummy_step('jjj') }]] })
   set_config_steps({ pre_merge = [[{ _G.dummy_step('mmm') }]] })
@@ -2097,16 +2069,18 @@ end
 
 T['Documented examples']['use "j" to cycle through justify values'] = function()
   unload_module()
-  child.lua([[require('mini.align').setup({
-    modifiers = {
-      j = function(_, opts)
-        local next_option = ({
-          left = 'center', center = 'right', right = 'none', none = 'left'
-        })[opts.justify_side]
-        opts.justify_side = next_option or 'left'
-      end
-    },
-  })]])
+  child.lua([[
+    require('mini.align').setup({
+      modifiers = {
+        j = function(_, opts)
+          local next_option = ({
+            left = 'center', center = 'right', right = 'none', none = 'left',
+          })[opts.justify_side]
+          opts.justify_side = next_option or 'left'
+        end,
+      },
+    })
+  ]])
 
   set_lines({ 'a_b', 'aaa_b' })
   set_cursor(1, 0)
@@ -2134,12 +2108,13 @@ T['Documented examples']['align by default only by first pair of columns'] = fun
 
   unload_module()
   child.lua([[
-  local align = require('mini.align')
-  align.setup({
-    steps = {
-      pre_justify = { align.gen_step.filter('n == 1') }
-    },
-  })]])
+    local align = require('mini.align')
+    align.setup({
+      steps = {
+        pre_justify = { align.gen_step.filter('n == 1') }
+      },
+    })
+  ]])
 
   validate_keys(lines, keys, { 'a _b_c', 'aa_bb_cc' })
 end

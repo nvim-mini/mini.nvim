@@ -919,13 +919,13 @@ local validate_lsp_protocol = function(mode, field, ref_arr)
   local init_map = setup_lsp_protocol()
   child.lua('MiniIcons.tweak_lsp_kind(...)', { mode })
 
-  child.lua('_G.tbl = vim.lsp.protocol.' .. field)
-  child.lua([=[
+  child.lua.field = field
+  child.lua([[
     _G.arr, _G.map = {}, {}
-    for k, v in pairs(_G.tbl) do
+    for k, v in pairs(vim.lsp.protocol[_G.field]) do
       if type(k) == 'number' then _G.arr[k] = v else _G.map[k] = v end
     end
-    ]=])
+  ]])
 
   -- Should modify only "array" part (i.e. only "number -> kind" map) in order
   -- to preserve original info

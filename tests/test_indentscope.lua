@@ -227,11 +227,11 @@ T['get_scope()']['respects `opts.n_lines`'] = function()
   eq(get_scope(2, 1).body, { top = 2, bottom = 10002, is_incomplete = true, indent = 2 })
   eq(get_scope(2, 1, { n_lines = math.huge }).body, { top = 2, bottom = 10003, indent = 2 })
 
-  child.lua('MiniIndentscope.config.options.n_lines = math.huge')
+  child.lua['MiniIndentscope.config.options.n_lines'] = math.huge
   eq(get_scope(2, 1).body, { top = 2, bottom = 10003, indent = 2 })
 
   -- Default value should be taken from `config.options.n_lines`
-  child.lua('MiniIndentscope.config.options.n_lines = 2')
+  child.lua['MiniIndentscope.config.options.n_lines'] = 2
   eq(get_scope(2, 1).body, { top = 2, bottom = 4, is_incomplete = true, indent = 2 })
 
   child.b.miniindentscope_config = { options = { n_lines = 3 } }
@@ -273,7 +273,7 @@ T['get_scope()']['uses correct config source'] = function()
   set_cursor(3, 4)
 
   -- Global > buffer-local > argument
-  child.lua([[MiniIndentscope.config.options.border = 'bottom']])
+  child.lua['MiniIndentscope.config.options.border'] = 'bottom'
   eq(get_cursor_scope().border, { top = nil, bottom = 7, indent = 2 })
 
   child.b.miniindentscope_config = { options = { border = 'top' } }
@@ -296,7 +296,7 @@ local expect_animation = function(family, target, opts, tolerance)
     eq(math.abs(f(i, #target) - target[i]) <= tolerance, true)
   end
 
-  child.lua('_G.f = nil')
+  child.lua.f = nil
 end
 
 --stylua: ignore
@@ -414,7 +414,7 @@ T['draw()'] = new_set({
   hooks = {
     pre_case = function()
       -- Virtually disable autodrawing
-      child.lua('MiniIndentscope.config.draw.delay = 100000')
+      child.lua['MiniIndentscope.config.draw.delay'] = 100000
       set_lines(example_lines_nested)
       child.set_size(15, 12)
     end,
@@ -502,14 +502,14 @@ T['draw()']['respects `config.draw.priority`'] = function()
 
   child.lua('MiniIndentscope.undraw()')
 
-  child.lua('MiniIndentscope.config.draw.priority = 6')
+  child.lua['MiniIndentscope.config.draw.priority'] = 6
   child.lua('MiniIndentscope.draw()')
   sleep(default_animation_step)
   child.expect_screenshot()
 end
 
 T['draw()']['respects `config.symbol`'] = function()
-  child.lua([[MiniIndentscope.config.symbol = '-']])
+  child.lua['MiniIndentscope.config.symbol'] = '-'
   set_cursor(5, 4)
   child.lua('MiniIndentscope.draw()')
   child.expect_screenshot()
@@ -527,7 +527,7 @@ T['draw()']["does not overshadow 'listchars'"] = function()
   child.o.listchars = 'space:.'
 
   set_cursor(5, 4)
-  child.lua('MiniIndentscope.config.draw.animation = function() return 0 end')
+  child.lua['MiniIndentscope.config.draw.animation'] = function() return 0 end
   child.lua('MiniIndentscope.draw()')
   child.expect_screenshot()
 end
@@ -536,8 +536,8 @@ T['draw()']['does not round time of every animation step'] = function()
   helpers.skip_if_slow()
 
   local fractional_step = 0.99 * default_animation_step
-  child.lua('_G.fractional_step = ' .. fractional_step)
-  child.lua('MiniIndentscope.config.draw.animation = function() return _G.fractional_step end')
+  child.lua.fractional_step = fractional_step
+  child.lua['MiniIndentscope.config.draw.animation'] = function() return _G.fractional_step end
 
   set_cursor(6, 0)
   child.lua('MiniIndentscope.draw()')
@@ -548,7 +548,7 @@ end
 
 T['draw()']['shows symbols on wrapped lines without overlapping'] = function()
   child.set_size(10, 15)
-  child.lua('MiniIndentscope.config.draw.animation = function() return 0 end')
+  child.lua['MiniIndentscope.config.draw.animation'] = function() return 0 end
   set_lines({ 'aa', '  aa', '  ' .. string.rep('a ', 15), '  aa', 'aa' })
   set_cursor(2, 1)
 
@@ -578,7 +578,7 @@ T['undraw()'] = new_set({
   hooks = {
     pre_case = function()
       -- Virtually disable autodrawing
-      child.lua('MiniIndentscope.config.draw.delay = 100000')
+      child.lua['MiniIndentscope.config.draw.delay'] = 100000
       set_lines(example_lines_nested)
       child.set_size(15, 12)
     end,
@@ -659,7 +659,7 @@ T['Auto drawing']['respects ModeChanged event'] = function()
 end
 
 T['Auto drawing']['respects `config.draw.delay`'] = function()
-  child.lua('MiniIndentscope.config.draw.delay = ' .. (0.5 * default_draw_delay))
+  child.lua['MiniIndentscope.config.draw.delay'] = 0.5 * default_draw_delay
   set_cursor(5, 4)
 
   sleep(0.5 * default_draw_delay)
@@ -688,9 +688,9 @@ end
 
 T['Auto drawing']['by default is not done for incomplete scope'] = function()
   set_lines({ 'aa', '  bb', '  bb', '  bb', '  bb', '  bb', 'aa' })
-  child.lua('MiniIndentscope.config.options.n_lines = 2')
-  child.lua('MiniIndentscope.config.draw.delay = ' .. small_time)
-  child.lua('MiniIndentscope.config.draw.animation = function() return 0 end')
+  child.lua['MiniIndentscope.config.options.n_lines'] = 2
+  child.lua['MiniIndentscope.config.draw.delay'] = small_time
+  child.lua['MiniIndentscope.config.draw.animation'] = function() return 0 end
 
   -- Should draw if scope computation is complete
   set_cursor(4, 0)
@@ -715,20 +715,20 @@ end
 
 T['Auto drawing']['respects `config.draw.predicate`'] = function()
   set_lines({ 'aa', '  bb', 'aa' })
-  child.lua('MiniIndentscope.config.draw.delay = ' .. small_time)
-  child.lua('MiniIndentscope.config.draw.animation = function() return 0 end')
+  child.lua['MiniIndentscope.config.draw.delay'] = small_time
+  child.lua['MiniIndentscope.config.draw.animation'] = function() return 0 end
 
-  child.lua([[MiniIndentscope.config.draw.predicate = function(scope)
+  child.lua['MiniIndentscope.config.draw.predicate'] = function(scope)
     return (scope.body.bottom - scope.body.top + 1) >= _G.min_scope_height
-  end]])
+  end
 
   -- Should not draw as actual height is too low
-  child.lua('_G.min_scope_height = 2')
+  child.lua.min_scope_height = 2
   set_cursor(2, 0)
   sleep(small_time + small_time)
   child.expect_screenshot()
 
-  child.lua('_G.min_scope_height = 1')
+  child.lua.min_scope_height = 1
   type_keys('jk')
   sleep(small_time + small_time)
   child.expect_screenshot()
@@ -744,7 +744,7 @@ T['Auto drawing']['respects `vim.{g,b}.miniindentscope_disable`'] = new_set({
   parametrize = { { 'g' }, { 'b' } },
 }, {
   test = function(var_type)
-    child.lua('MiniIndentscope.config.draw.delay = 0')
+    child.lua['MiniIndentscope.config.draw.delay'] = 0
     child[var_type].miniindentscope_disable = true
     set_cursor(5, 4)
     -- Nothing should be shown
@@ -934,17 +934,17 @@ end
 
 T['Motion']['respects `config.options.border`'] = function()
   -- Should move to respective body edge if border is not present
-  child.lua([[MiniIndentscope.config.options.border = 'bottom']])
+  child.lua['MiniIndentscope.config.options.border'] = 'bottom'
   set_cursor(5, 4)
   type_keys('[i')
   eq(get_cursor(), { 4, 3 })
 
-  child.lua([[MiniIndentscope.config.options.border = 'top']])
+  child.lua['MiniIndentscope.config.options.border'] = 'top'
   set_cursor(5, 4)
   type_keys(']i')
   eq(get_cursor(), { 6, 3 })
 
-  child.lua([[MiniIndentscope.config.options.border = 'none']])
+  child.lua['MiniIndentscope.config.options.border'] = 'none'
   set_cursor(5, 4)
   type_keys('[i')
   eq(get_cursor(), { 4, 3 })
@@ -1124,17 +1124,17 @@ end
 
 T['Textobject']['respects `config.options.border`'] = function()
   -- Should select up to respective body edge if border is not present
-  child.lua([[MiniIndentscope.config.options.border = 'bottom']])
+  child.lua['MiniIndentscope.config.options.border'] = 'bottom'
   set_cursor(5, 4)
   type_keys('v', 'ai', '<Esc>')
   child.expect_visual_marks(4, 7)
 
-  child.lua([[MiniIndentscope.config.options.border = 'top']])
+  child.lua['MiniIndentscope.config.options.border'] = 'top'
   set_cursor(5, 4)
   type_keys('v', 'ai', '<Esc>')
   child.expect_visual_marks(3, 6)
 
-  child.lua([[MiniIndentscope.config.options.border = 'none']])
+  child.lua['MiniIndentscope.config.options.border'] = 'none'
   set_cursor(5, 4)
   type_keys('v', 'ai', '<Esc>')
   child.expect_visual_marks(4, 6)

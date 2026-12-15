@@ -72,10 +72,6 @@ local mock_test_integration = function()
   ]])
 end
 
-local source_test_encode_symbols = function()
-  child.lua([[_G.test_encode_symbols = { '1', '2', '3', '4', resolution = { row = 1, col = 2 } }]])
-end
-
 -- Various utilities
 local tbl_repeat = function(x, n)
   local res = {}
@@ -200,7 +196,7 @@ T['setup()']['validates `config` argument'] = function()
       expect.error(function() child.lua([[MiniMap.setup(_G.bad_config)]]) end, err_pattern)
     end
 
-    child.lua('_G.bad_config = { symbols = { encode = { resolution = { col = 2, row = 2 } } } }')
+    child.lua.bad_config = { symbols = { encode = { resolution = { col = 2, row = 2 } } } }
     for i = 1, 4 do
       expect_bad_config('symbols%.encode%[' .. i .. '%].*string')
       child.lua(string.format('_G.bad_config.symbols.encode[%d] = "%d"', i, i))
@@ -286,11 +282,8 @@ T['encode_strings()']['respects `opts.n_cols`'] = function()
 end
 
 T['encode_strings()']['respects `opts.symbols`'] = function()
-  source_test_encode_symbols()
-  eq(
-    child.lua_get([[MiniMap.encode_strings({ '  aa', 'a  a' }, { symbols = _G.test_encode_symbols })]]),
-    { '14', '23' }
-  )
+  child.lua('_G.symbols = { "1", "2", "3", "4", resolution = { row = 1, col = 2 } }')
+  eq(child.lua_get('MiniMap.encode_strings({ "  aa", "a  a" }, { symbols = _G.symbols })'), { '14', '23' })
 end
 
 T['encode_strings()']['works with empty strings'] = function()
@@ -422,10 +415,8 @@ end
 
 T['open()']['respects `opts.symbols` argument'] = function()
   set_lines(example_lines)
-  source_test_encode_symbols()
-  child.lua([[MiniMap.open({
-    symbols = { encode = _G.test_encode_symbols, scroll_line = '>', scroll_view = '+' },
-  })]])
+  child.lua('_G.symbols = { "1", "2", "3", "4", resolution = { row = 1, col = 2 } }')
+  child.lua('MiniMap.open({ symbols = { encode = _G.symbols, scroll_line = ">", scroll_view = "+" } })')
 
   child.expect_screenshot()
 
@@ -437,7 +428,6 @@ end
 
 T['open()']['allows more than single character in scroll symbols'] = function()
   set_lines(example_lines)
-  source_test_encode_symbols()
   map_open({ symbols = { scroll_line = '>|<', scroll_view = '||' } })
   child.expect_screenshot()
 end
@@ -463,7 +453,7 @@ T['open()']['respects `opts.window` argument'] = function()
 end
 
 T['open()']['respects `MiniMap.config`'] = function()
-  child.lua('MiniMap.config.window.width = 20')
+  child.lua['MiniMap.config.window.width'] = 20
   map_open()
   eq(child.api.nvim_win_get_width(get_map_win_id()), 20)
   eq(child.lua_get('MiniMap.current.opts.window.width'), 20)
@@ -578,7 +568,7 @@ T['open()']['works after previous window was closed manually'] = function()
 end
 
 T['open()']['shows appropriate integration counts'] = function()
-  child.lua([[_G.integration_many_matches = function()
+  child.lua.integration_many_matches = function()
     local res = {}
     for i = 1, 11 do
       for j = 1, i do
@@ -586,7 +576,7 @@ T['open()']['shows appropriate integration counts'] = function()
       end
     end
     return res
-  end]])
+  end
 
   set_lines(example_lines)
   child.lua([[MiniMap.open({
@@ -664,13 +654,11 @@ end
 
 T['refresh()']['respects `opts.symbols` argument'] = function()
   set_lines(example_lines)
-  source_test_encode_symbols()
+  child.lua('_G.symbols = { "1", "2", "3", "4", resolution = { row = 1, col = 2 } }')
 
   map_open()
 
-  child.lua([[MiniMap.refresh({
-    symbols = { encode = _G.test_encode_symbols, scroll_line = '>', scroll_view = '+' },
-  })]])
+  child.lua('MiniMap.refresh({ symbols = { encode = _G.symbols, scroll_line = ">", scroll_view = "+" } })')
   child.expect_screenshot()
 
   -- Updates current data accordingly
@@ -723,18 +711,18 @@ T['refresh()']['respects `parts` argument'] = function()
 end
 
 T['refresh()']['is not affected by `MiniMap.config.window`'] = function()
-  child.lua('MiniMap.config.window.width = 10')
+  child.lua['MiniMap.config.window.width'] = 10
 
   map_open()
   eq(get_map_width(), 10)
 
-  child.lua('MiniMap.config.window.width = 20')
+  child.lua['MiniMap.config.window.width'] = 20
   map_refresh()
   eq(get_map_width(), 10)
 end
 
 T['refresh()']['updates `MiniMap.current`'] = function()
-  child.lua('MiniMap.config.window.width = 20')
+  child.lua['MiniMap.config.window.width'] = 20
   map_open()
   eq(child.api.nvim_win_get_width(get_map_win_id()), 20)
   eq(child.lua_get('MiniMap.current.opts.window.width'), 20)
@@ -959,8 +947,7 @@ T['gen_encode_symbols'] = new_set()
 T['gen_encode_symbols']['can be used as `MiniMap.config.symbols.encode`'] = function()
   child.set_size(30, 30)
   unload_module()
-  child.lua([[_G.map = require('mini.map')]])
-  child.lua([[_G.map.setup({ symbols = { encode = _G.map.gen_encode_symbols.block('1x2') } })]])
+  child.lua('require("mini.map").setup({ symbols = { encode = require("mini.map").gen_encode_symbols.block("1x2") } })')
 
   set_lines(example_lines)
   map_open()
@@ -971,7 +958,7 @@ T['gen_encode_symbols']['can be used as part of `opts.symbols.encode`'] = functi
   child.set_size(30, 30)
 
   set_lines(example_lines)
-  child.lua([[MiniMap.open({ symbols = { encode = MiniMap.gen_encode_symbols.block('1x2') } })]])
+  child.lua('MiniMap.open({ symbols = { encode = MiniMap.gen_encode_symbols.block("1x2") } })')
   child.expect_screenshot()
 end
 
@@ -1245,7 +1232,7 @@ T['gen_integration']['diff()']['updates when appropriate'] = function()
     end
   ]])
   child.lua('MiniMap.current.opts.integrations = { MiniMap.gen_integration.diff() }')
-  child.lua('_G.n = 0')
+  child.lua.n = 0
   child.cmd('doautocmd User MiniDiffUpdated')
   eq(child.lua_get('_G.n'), 1)
 end

@@ -222,7 +222,7 @@ T['generate()']['uses custom script'] = function()
   -- Add project root to runtimepath to be able to `require('mini.doc')`
   child.cmd('set rtp+=../..')
   cd('custom-script')
-  child.lua([[MiniDoc.config.script_path = 'gendoc/gendoc-script.lua']])
+  child.lua['MiniDoc.config.script_path'] = 'gendoc/gendoc-script.lua'
 
   -- This should execute 'gendoc/gendoc-script.lua' and return what it returns
   expect.no_error(function() child.lua('_G.validate_doc_structure(MiniDoc.generate())') end)

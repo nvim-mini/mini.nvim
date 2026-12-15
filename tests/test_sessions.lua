@@ -89,7 +89,7 @@ end
 
 local validate_no_session_loaded = function() eq(child.lua_get('type(_G.session_file)'), 'nil') end
 
-local reset_session_indicator = function() child.lua('_G.session_file = nil') end
+local reset_session_indicator = function() child.lua.session_file = nil end
 
 -- Helpers for testing hooks
 --stylua: ignore
@@ -518,7 +518,7 @@ T['read()']['writes current session prior to reading a new one'] = function()
   local validate = function(ref_autowrite)
     reload_module({ autowrite = false, directory = 'tests/dir-sessions/global' })
     child.v.this_session = cur_session
-    child.lua('MiniSessions.config.autowrite = ' .. tostring(ref_autowrite))
+    child.lua['MiniSessions.config.autowrite'] = ref_autowrite
 
     eq(child.fn.filereadable(cur_session), 0)
     child.lua('MiniSessions.read("session1")')
@@ -596,7 +596,8 @@ T['write()']['works'] = function()
   -- Setup buffers and autocommands
   child.cmd('e foo | e bar')
   local buf_names_expected = get_buf_names()
-  child.lua('_G.n_pre, _G.n_post = 0, 0')
+  child.lua.n_pre = 0
+  child.lua.n_post = 0
   child.cmd('au SessionWritePost * lua _G.n_post = _G.n_post + 1')
   if child.fn.has('nvim-0.13') == 1 then child.cmd('au SessionWritePre * lua _G.n_pre = _G.n_pre + 1') end
 

@@ -280,16 +280,10 @@ T['default_sort_func()']['works for blockwise'] = function()
 end
 
 T['default_sort_func()']['respects `opts.compare_fun`'] = function()
+  child.lua.content = { lines = { 'ab', 'ba' }, submode = 'V' }
   -- Compare by the second character
-  child.lua('_G.compare_fun = function(a, b) return a:sub(2, 2) < b:sub(2, 2) end')
-
-  eq(
-    child.lua_get([[MiniOperators.default_sort_func(
-        { lines = { 'ab', 'ba' }, submode = 'V' },
-        { compare_fun = _G.compare_fun }
-      )]]),
-    { 'ba', 'ab' }
-  )
+  child.lua.compare = function(a, b) return a:sub(2, 2) < b:sub(2, 2) end
+  eq(child.lua_get('MiniOperators.default_sort_func(content, { compare_fun = compare })'), { 'ba', 'ab' })
 end
 
 T['default_sort_func()']['respects `opts.split_patterns`'] = function()
@@ -344,7 +338,7 @@ T['default_evaluate_func()']['works for charwise and linewise'] = new_set({ para
     validate({ 'local x = 1', 'return x + 1' }, { '2' })
 
     -- Should be possible to use global variables
-    child.lua('_G.y = 1')
+    child.lua.y = 1
     validate({ '_G.y + 1' }, { '2' })
 
     -- Should `vim.inspect()` returned object(s)
@@ -372,7 +366,7 @@ T['default_evaluate_func()']['works for blockwise'] = function()
   validate({ '1 + 1', 'return 1 + 2' }, { '2', '3' })
 
   -- Should be possible to use global variables
-  child.lua('_G.y = 1')
+  child.lua.y = 1
   validate({ '_G.y + 1' }, { '2' })
 end
 
@@ -452,7 +446,7 @@ end
 
 T['Evaluate']['works with empty textobject/motion'] = function()
   child.api.nvim_set_keymap('o', 'w', '<Cmd><CR>', {})
-  child.lua('_G.x = 1')
+  child.lua.x = 1
   set_lines({ 'xxx' })
   set_cursor(1, 1)
   type_keys('g=', 'w')
@@ -526,7 +520,7 @@ T['Evaluate']['works with different `virtualedit`'] = function()
 end
 
 T['Evaluate']['respects `config.evaluate.func`'] = function()
-  child.lua([[MiniOperators.config.evaluate.func = function() return { 'a', 'b' } end]])
+  child.lua['MiniOperators.config.evaluate.func'] = function() return { 'a', 'b' } end
 
   validate_edit({ '1 + 1' }, { 1, 0 }, { 'g=ip' }, { 'a', 'b' }, { 1, 0 })
 end
@@ -721,7 +715,7 @@ T['Exchange']['works linewise in Normal mode'] = function()
   validate_edit({ 'aa', 'bb', '', 'cc' }, { 1, 0 }, { 'gxip', 'G', 'gxip' }, { 'cc', '', 'aa', 'bb' }, { 3, 0 })
 
   -- Blank line(s)
-  child.lua('MiniOperators.config.exchange.reindent_linewise = false')
+  child.lua['MiniOperators.config.exchange.reindent_linewise'] = false
   validate_edit({ 'aa', '  ' }, { 1, 0 }, { 'gx_', 'G', 'gx_' }, { '  ', 'aa' }, { 2, 0 })
   validate_edit({ ' ', '  ' }, { 1, 0 }, { 'gx_', 'G', 'gx_' }, { '  ', ' ' }, { 2, 0 })
 end
@@ -1066,7 +1060,7 @@ T['Exchange']['correctly reindents linewise'] = function()
 end
 
 T['Exchange']['respects `config.exchange.reindent_linewise`'] = function()
-  child.lua('MiniOperators.config.exchange.reindent_linewise = false')
+  child.lua['MiniOperators.config.exchange.reindent_linewise'] = false
   validate_edit({ '\taa', 'bb' }, { 1, 0 }, { 'gx_', 'j', 'gx_' }, { 'bb', '\taa' }, { 2, 0 })
 end
 
@@ -1634,10 +1628,10 @@ end
 
 T['Multiply']['respects `config.multiply.func`'] = function()
   -- Indent by two spaces only for linewise content
-  child.lua([[MiniOperators.config.multiply.func = function(content)
+  child.lua['MiniOperators.config.multiply.func'] = function(content)
     if content.submode ~= 'V' then return content.lines end
     return vim.tbl_map(function(l) return '  ' .. l end, content.lines)
-  end]])
+  end
 
   validate_edit1d('aa bb', 0, { 'gmiw' }, 'aaaa bb', 2)
   validate_edit({ 'aa', 'bb', '', 'cc' }, { 1, 0 }, { 'gmip' }, { 'aa', 'bb', '  aa', '  bb', '', 'cc' }, { 3, 2 })
@@ -1728,17 +1722,17 @@ T['Multiply']['respects `selection=exclusive`'] = function()
 
   -- Blockwise for all four ways to create block
   -- - Normal mode
-  child.lua([[_G.block_object = function(keys)
+  child.lua.block_object = function(keys)
     return function()
       vim.o.selection = 'inclusive'
       vim.cmd('normal! \22' .. keys)
       vim.schedule(function() vim.o.selection = 'exclusive' end)
     end
-  end]])
-  child.lua([[vim.keymap.set('o', 'ia', _G.block_object('jl'))]])
-  child.lua([[vim.keymap.set('o', 'ib', _G.block_object('jh'))]])
-  child.lua([[vim.keymap.set('o', 'ic', _G.block_object('kl'))]])
-  child.lua([[vim.keymap.set('o', 'id', _G.block_object('kh'))]])
+  end
+  child.lua('vim.keymap.set("o", "ia", _G.block_object("jl"))')
+  child.lua('vim.keymap.set("o", "ib", _G.block_object("jh"))')
+  child.lua('vim.keymap.set("o", "ic", _G.block_object("kl"))')
+  child.lua('vim.keymap.set("o", "id", _G.block_object("kh"))')
 
   local lines = { 'ab rs', 'cd uv' }
   local ref_lines, ref_cursor = { 'abab rs', 'cdcd uv' }, { 1, 2 }
@@ -1786,11 +1780,10 @@ T['Multiply']['respects `vim.{g,b}.minioperators_disable`'] = new_set({
 
 T['Multiply']['respects `vim.b.minioperators_config`'] = function()
   -- Indent by two spaces
-  child.lua([[_G.multiply_func = function(content)
+  child.lua.multiply_func = function(content)
     return vim.tbl_map(function(l) return '  ' .. l end, content.lines)
   end
-  vim.b.minioperators_config = { multiply = { func = _G.multiply_func } }
-  ]])
+  child.lua('vim.b.minioperators_config = { multiply = { func = _G.multiply_func } }')
 
   validate_edit({ 'aa', 'bb', '', 'cc' }, { 1, 0 }, { 'gmip' }, { 'aa', 'bb', '  aa', '  bb', '', 'cc' }, { 3, 2 })
 end
@@ -2174,7 +2167,7 @@ T['Replace']['works with `[count]` in Visual mode'] = function()
 end
 
 T['Replace']['respects `config.replace.reindent_linewise`'] = function()
-  child.lua('MiniOperators.config.replace.reindent_linewise = false')
+  child.lua['MiniOperators.config.replace.reindent_linewise'] = false
   validate_edit({ '\taa', 'bb' }, { 1, 0 }, { 'yy', 'j', 'gr_' }, { '\taa', '\taa' }, { 2, 0 })
 end
 
@@ -2556,11 +2549,10 @@ end
 
 T['Sort']['respects `config.sort.func`'] = function()
   -- Compare by the second character
-  child.lua([[MiniOperators.config.sort.func = function(content)
+  child.lua['MiniOperators.config.sort.func'] = function(content)
     local compare_second = function(a, b) return a:sub(2, 2) < b:sub(2, 2) end
     return MiniOperators.default_sort_func(content, { compare_fun = compare_second })
   end
-  ]])
 
   validate_edit({ 'ab', 'ba' }, { 1, 0 }, { 'gsip' }, { 'ba', 'ab' }, { 1, 0 })
 end

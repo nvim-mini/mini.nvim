@@ -46,37 +46,36 @@ local list_wins = function()
   return res
 end
 
-local create_openclose_test_winconfig = function()
-  child.lua([[_G.openclose_test_winconfig = function(win_id)
-    local pos = vim.fn.win_screenpos(win_id)
-    local width, height = vim.api.nvim_win_get_width(win_id), vim.api.nvim_win_get_height(win_id)
-    local res = {}
-    -- Full coverage
-    res[1] = {
-      relative  = 'editor',
-      anchor    = 'NW',
-      row       = pos[1] - 1,
-      col       = pos[2] - 1,
-      width     = width,
-      height    = height,
-      focusable = false,
-      zindex    = 1,
-      style     = 'minimal',
-    }
-    -- Quarter coverage
-    res[2] = {
-      relative  = 'editor',
-      anchor    = 'NW',
-      row       = pos[1] - 1,
-      col       = pos[2] - 1,
-      width     = math.ceil(0.5 * width),
-      height    = math.ceil(0.5 * height),
-      focusable = false,
-      zindex    = 1,
-      style     = 'minimal',
-    }
-    return res
-  end]])
+--stylua: ignore
+local openclose_test_winconfig = function(win_id)
+  local pos = vim.fn.win_screenpos(win_id)
+  local width, height = vim.api.nvim_win_get_width(win_id), vim.api.nvim_win_get_height(win_id)
+  local res = {}
+  -- Full coverage
+  res[1] = {
+    relative  = 'editor',
+    anchor    = 'NW',
+    row       = pos[1] - 1,
+    col       = pos[2] - 1,
+    width     = width,
+    height    = height,
+    focusable = false,
+    zindex    = 1,
+    style     = 'minimal',
+  }
+  -- Quarter coverage
+  res[2] = {
+    relative  = 'editor',
+    anchor    = 'NW',
+    row       = pos[1] - 1,
+    col       = pos[2] - 1,
+    width     = math.ceil(0.5 * width),
+    height    = math.ceil(0.5 * height),
+    focusable = false,
+    zindex    = 1,
+    style     = 'minimal',
+  }
+  return res
 end
 
 -- Data =======================================================================
@@ -106,7 +105,8 @@ local T = new_set({
       child.setup()
       load_module()
 
-      child.lua('_G.step_time, _G.small_time = ' .. step_time .. ', ' .. small_time)
+      child.lua.step_time = step_time
+      child.lua.small_time = small_time
     end,
     post_once = child.stop,
   },
@@ -278,18 +278,14 @@ end
 T['execute_after()'] = new_set()
 
 T['execute_after()']['works immediately'] = function()
-  child.lua([[MiniAnimate.execute_after('cursor', 'let g:been_here = v:true')]])
+  child.lua('MiniAnimate.execute_after("cursor", "let g:been_here = v:true")')
   eq(child.g.been_here, true)
 end
 
 T['execute_after()']['works after animation is done'] = function()
   child.set_size(5, 80)
-  child.api.nvim_set_keymap(
-    'n',
-    'n',
-    [[<Cmd>lua vim.cmd('normal! n'); MiniAnimate.execute_after('scroll', 'let g:been_here = v:true')<CR>]],
-    { noremap = true }
-  )
+  local rhs = [[<Cmd>lua vim.cmd('normal! n'); MiniAnimate.execute_after('scroll', 'let g:been_here = v:true')<CR>]]
+  child.api.nvim_set_keymap('n', 'n', rhs, { noremap = true })
 
   set_lines({ 'aa', 'bb', 'aa', 'aa', 'aa', 'aa', 'aa', 'aa', 'bb' })
   set_cursor(1, 0)
@@ -304,12 +300,12 @@ T['execute_after()']['works after animation is done'] = function()
 end
 
 T['execute_after()']['validates input'] = function()
-  expect.error(function() child.lua([[MiniAnimate.execute_after('a', function() end)]]) end, 'Wrong `animation_type`')
-  expect.error(function() child.lua([[MiniAnimate.execute_after('cursor', 1)]]) end, '`action`.*string or callable')
+  expect.error(function() child.lua('MiniAnimate.execute_after("a", function() end)') end, 'Wrong `animation_type`')
+  expect.error(function() child.lua('MiniAnimate.execute_after("cursor", 1)') end, '`action`.*string or callable')
 end
 
 T['execute_after()']['allows callable action'] = function()
-  child.lua([[MiniAnimate.execute_after('cursor', function() _G.been_here = true end)]])
+  child.lua('MiniAnimate.execute_after("cursor", function() _G.been_here = true end)')
   eq(child.lua_get('_G.been_here'), true)
 end
 
@@ -317,7 +313,7 @@ T['animate()'] = new_set()
 
 T['animate()']['works'] = function()
   child.lua('_G.step_action = _G.with_args_log(function(step) return step < 3 end, "steps")')
-  child.lua('_G.step_timing = function(step) return _G.step_time * step end')
+  child.lua.step_timing = function(step) return _G.step_time * step end
 
   child.lua('MiniAnimate.animate(_G.step_action, _G.step_timing)')
   -- It should execute the following order:
@@ -345,14 +341,20 @@ T['animate()']['works'] = function()
 end
 
 T['animate()']['respects `opts.max_steps`'] = function()
-  child.lua('_G.step_action = function(step) _G.latest_step = step; return step < 1000 end')
+  child.lua.step_action = function(step)
+    _G.latest_step = step
+    return step < 1000
+  end
   child.lua('MiniAnimate.animate(_G.step_action, function() return _G.step_time end, { max_steps = 2 })')
   sleep(step_time * 2 + small_time)
   eq(child.lua_get('_G.latest_step'), 2)
 end
 
 T['animate()']['handles step times less than 1 ms'] = function()
-  child.lua('_G.step_action = function(step) _G.latest_step = step; return step < 3 end')
+  child.lua.step_action = function(step)
+    _G.latest_step = step
+    return step < 3
+  end
   child.lua('MiniAnimate.animate(_G.step_action, function() return 0.1 end)')
 
   -- All steps should be executed almost immediately (respectnig `libuv` loops)
@@ -364,9 +366,12 @@ end
 
 T['animate()']['handles non-integer step times'] = function()
   local new_step_time = 0.91 * step_time
-  child.lua('_G.new_step_time = ' .. new_step_time)
+  child.lua.new_step_time = new_step_time
   -- It should accumulate fractional parts, not discard them
-  child.lua('_G.step_action = function(step) _G.latest_step = step; return step < 10 end')
+  child.lua.step_action = function(step)
+    _G.latest_step = step
+    return step < 10
+  end
   child.lua('MiniAnimate.animate(_G.step_action, function() return _G.new_step_time end)')
 
   sleep(10 * new_step_time - small_time)
@@ -381,16 +386,17 @@ T['gen_timing'] = new_set()
 local validate_timing = function(family, target, opts, tolerance)
   opts = opts or {}
   tolerance = tolerance or 0.1
-  local lua_cmd = string.format('_G.f = MiniAnimate.gen_timing.%s(...)', family)
-  child.lua(lua_cmd, { opts })
+  child.lua.family = family
+  child.lua.opts = opts
+  child.lua('_G.f = MiniAnimate.gen_timing[_G.family](_G.opts)')
 
-  local f = function(...) return child.lua_get('_G.f(...)', { ... }) end
+  local f = helpers.forward_lua(child, '_G.f')
   for i, _ in ipairs(target) do
     -- Expect approximate equality
     eq(math.abs(f(i, #target) - target[i]) <= tolerance, true)
   end
 
-  child.lua('_G.f = nil')
+  child.lua.f = nil
 end
 
 --stylua: ignore
@@ -456,7 +462,7 @@ T['gen_path'] = new_set()
 
 T['gen_path']['line()'] = new_set()
 
-local validate_path = function(destination, output) eq(child.lua_get('_G.test_path(...)', { destination }), output) end
+local validate_path = function(destination, output) eq(child.lua('return _G.test_path(...)', { destination }), output) end
 
 local validate_default_path_predicate = function()
   -- Default predicate should ignore nearby lines
@@ -565,7 +571,7 @@ end
 
 --stylua: ignore
 T['gen_path']['angle()']['respects `opts.first_direction`'] = function()
-  child.lua([[_G.test_path = MiniAnimate.gen_path.angle({ first_direction = 'vertical' })]])
+  child.lua('_G.test_path = MiniAnimate.gen_path.angle({ first_direction = "vertical" })')
 
   -- Should walk along column (vertical) first
   validate_path({ 2, 3 }, { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } })
@@ -729,7 +735,7 @@ end
 T['gen_subscroll'] = new_set()
 
 local validate_subscroll = function(total_scroll, output)
-  eq(child.lua_get('_G.test_subscroll(...)', { total_scroll }), output)
+  eq(child.lua('return _G.test_subscroll(...)', { total_scroll }), output)
 end
 
 T['gen_subscroll']['equal()'] = new_set()
@@ -806,14 +812,11 @@ end
 
 T['gen_subresize'] = new_set()
 
-local validate_subresize = function(sizes_from, sizes_to, output)
-  -- Overcome Neovim's "Cannot convert given lua table" for tables with
-  -- window sizes structure (keys like `[1000]`, etc.)
-  local lua_cmd =
-    string.format('vim.inspect(_G.test_subresize(%s, %s))', vim.inspect(sizes_from), vim.inspect(sizes_to))
-  local output_str = child.lua_get(lua_cmd)
-
-  eq(loadstring('return ' .. output_str)(), output)
+local validate_subresize = function(sizes_from, sizes_to, ref)
+  child.lua.sizes_from = sizes_from
+  child.lua.sizes_to = sizes_to
+  local out = child.lua['test_subresize(sizes_from, sizes_to)']
+  eq(out, ref)
 end
 
 T['gen_subresize']['equal()'] = new_set()
@@ -901,9 +904,8 @@ T['gen_subresize']['equal()']['works'] = function()
 end
 
 T['gen_subresize']['equal()']['respects `opts.predicate`'] = function()
-  child.lua([[_G.test_subresize = MiniAnimate.gen_subresize.equal({
-    predicate = function(sizes_from, sizes_to) return #vim.tbl_keys(sizes_from) > 2 end
-  })]])
+  child.lua.predicate = function(sizes_from, _) return #vim.tbl_keys(sizes_from) > 2 end
+  child.lua('_G.test_subresize = MiniAnimate.gen_subresize.equal({ predicate = _G.predicate })')
 
   -- Should allow all non-trivial `destination`
   validate_subresize({
@@ -918,29 +920,27 @@ end
 T['gen_winconfig'] = new_set()
 
 local validate_winconfig = function(win_id, ref_position_data)
-  local output = child.lua_get('_G.test_winconfig(...)', { win_id })
+  local output = child.lua('return _G.test_winconfig(...)', { win_id })
   eq(#output, #ref_position_data)
 
   for step = 1, #output do
-      --stylua: ignore
-      eq(output[step], {
-        relative  = 'editor',
-        anchor    = 'NW',
-        row       = ref_position_data[step].row,
-        col       = ref_position_data[step].col,
-        width     = ref_position_data[step].width,
-        height    = ref_position_data[step].height,
-        focusable = false,
-        zindex    = 1,
-        border    = 'none',
-        style     = 'minimal',
-      })
+    eq(output[step], {
+      relative = 'editor',
+      anchor = 'NW',
+      row = ref_position_data[step].row,
+      col = ref_position_data[step].col,
+      width = ref_position_data[step].width,
+      height = ref_position_data[step].height,
+      focusable = false,
+      zindex = 1,
+      border = 'none',
+      style = 'minimal',
+    })
   end
 end
 
 local validate_same_border = function(ref_border)
-  local output = child.lua_get('_G.test_winconfig(0)')
-  for _, step in ipairs(output) do
+  for _, step in ipairs(child.lua['test_winconfig(0)']) do
     eq(step.border, ref_border)
   end
 end
@@ -954,13 +954,12 @@ T['gen_winconfig']['static()']['works'] = function()
     local width, height = child.api.nvim_win_get_width(win_id), child.api.nvim_win_get_height(win_id)
     local ref_output = {}
     for i = 1, 25 do
-        --stylua: ignore
-        ref_output[i] = {
-          row       = pos[1] - 1,
-          col       = pos[2] - 1,
-          width     = width,
-          height    = height,
-        }
+      ref_output[i] = {
+        row = pos[1] - 1,
+        col = pos[2] - 1,
+        width = width,
+        height = height,
+      }
     end
     validate_winconfig(win_id, ref_output)
   end
@@ -975,12 +974,10 @@ T['gen_winconfig']['static()']['works'] = function()
 end
 
 T['gen_winconfig']['static()']['respects `opts.predicate`'] = function()
-  child.lua([[
-    _G.is_not_single_window = function(win_id)
-      local tabpage_id = vim.api.nvim_win_get_tabpage(win_id)
-      return #vim.api.nvim_tabpage_list_wins(tabpage_id) > 1
-    end
-  ]])
+  child.lua.is_not_single_window = function(win_id)
+    local tabpage_id = vim.api.nvim_win_get_tabpage(win_id)
+    return #vim.api.nvim_tabpage_list_wins(tabpage_id) > 1
+  end
   child.lua('_G.test_winconfig = MiniAnimate.gen_winconfig.static({ predicate = is_not_single_window })')
 
   validate_winconfig(child.api.nvim_get_current_win(), {})
@@ -989,14 +986,7 @@ end
 T['gen_winconfig']['static()']['respects `opts.n_steps`'] = function()
   child.lua('_G.test_winconfig = MiniAnimate.gen_winconfig.static({ n_steps = 1 })')
 
-  validate_winconfig(child.api.nvim_get_current_win(), {
-    {
-      row = 0,
-      col = 0,
-      width = 80,
-      height = 22,
-    },
-  })
+  validate_winconfig(child.api.nvim_get_current_win(), { { row = 0, col = 0, width = 80, height = 22 } })
 end
 
 T['gen_winconfig']['static()']["should not respect 'winborder' option"] = function()
@@ -1015,51 +1005,41 @@ T['gen_winconfig']['center()']['works'] = function()
   child.set_size(5, 12)
 
   child.cmd('wincmd v')
-  --stylua: ignore
-  validate_winconfig(
-    child.api.nvim_get_current_win(),
-    {
-      { col = 0, row = 0, width = 6, height = 3 },
-      { col = 1, row = 0, width = 5, height = 3 },
-      { col = 1, row = 1, width = 4, height = 2 },
-      { col = 2, row = 1, width = 3, height = 2 },
-      { col = 2, row = 1, width = 2, height = 1 },
-      { col = 3, row = 1, width = 1, height = 1 },
-    }
-  )
+  validate_winconfig(child.api.nvim_get_current_win(), {
+    { col = 0, row = 0, width = 6, height = 3 },
+    { col = 1, row = 0, width = 5, height = 3 },
+    { col = 1, row = 1, width = 4, height = 2 },
+    { col = 2, row = 1, width = 3, height = 2 },
+    { col = 2, row = 1, width = 2, height = 1 },
+    { col = 3, row = 1, width = 1, height = 1 },
+  })
 end
 
 T['gen_winconfig']['center()']['respects `opts.predicate`'] = function()
-  child.lua([[
-    _G.is_not_single_window = function(win_id)
-      local tabpage_id = vim.api.nvim_win_get_tabpage(win_id)
-      return #vim.api.nvim_tabpage_list_wins(tabpage_id) > 1
-    end
-  ]])
+  child.lua.is_not_single_window = function(win_id)
+    local tabpage_id = vim.api.nvim_win_get_tabpage(win_id)
+    return #vim.api.nvim_tabpage_list_wins(tabpage_id) > 1
+  end
   child.lua('_G.test_winconfig = MiniAnimate.gen_winconfig.center({ predicate = is_not_single_window })')
 
   validate_winconfig(child.api.nvim_get_current_win(), {})
 end
 
 T['gen_winconfig']['center()']['respects `opts.direction`'] = function()
-  child.lua([[_G.test_winconfig = MiniAnimate.gen_winconfig.center({ direction = 'from_center' })]])
+  child.lua('_G.test_winconfig = MiniAnimate.gen_winconfig.center({ direction = "from_center" })')
 
   child.o.winwidth, child.o.winheight = 1, 1
   child.set_size(5, 12)
 
   child.cmd('wincmd v')
-  --stylua: ignore
-  validate_winconfig(
-    child.api.nvim_get_current_win(),
-    {
-      { col = 3, row = 1, width = 1, height = 1 },
-      { col = 2, row = 1, width = 2, height = 1 },
-      { col = 2, row = 1, width = 3, height = 2 },
-      { col = 1, row = 1, width = 4, height = 2 },
-      { col = 1, row = 0, width = 5, height = 3 },
-      { col = 0, row = 0, width = 6, height = 3 },
-    }
-  )
+  validate_winconfig(child.api.nvim_get_current_win(), {
+    { col = 3, row = 1, width = 1, height = 1 },
+    { col = 2, row = 1, width = 2, height = 1 },
+    { col = 2, row = 1, width = 3, height = 2 },
+    { col = 1, row = 1, width = 4, height = 2 },
+    { col = 1, row = 0, width = 5, height = 3 },
+    { col = 0, row = 0, width = 6, height = 3 },
+  })
 end
 
 T['gen_winconfig']['center()']["should not respect 'winborder' option"] = function()
@@ -1072,7 +1052,7 @@ end
 T['gen_winconfig']['wipe()'] = new_set()
 
 T['gen_winconfig']['wipe()']['works'] = function()
-  child.lua([[_G.test_winconfig = MiniAnimate.gen_winconfig.wipe()]])
+  child.lua('_G.test_winconfig = MiniAnimate.gen_winconfig.wipe()')
   local validate = function(command, ref_position_data)
     child.cmd(command)
     validate_winconfig(child.api.nvim_get_current_win(), ref_position_data)
@@ -1120,19 +1100,17 @@ T['gen_winconfig']['wipe()']['works'] = function()
 end
 
 T['gen_winconfig']['wipe()']['respects `opts.predicate`'] = function()
-  child.lua([[
-    _G.is_not_single_window = function(win_id)
-      local tabpage_id = vim.api.nvim_win_get_tabpage(win_id)
-      return #vim.api.nvim_tabpage_list_wins(tabpage_id) > 1
-    end
-  ]])
+  child.lua.is_not_single_window = function(win_id)
+    local tabpage_id = vim.api.nvim_win_get_tabpage(win_id)
+    return #vim.api.nvim_tabpage_list_wins(tabpage_id) > 1
+  end
   child.lua('_G.test_winconfig = MiniAnimate.gen_winconfig.wipe({ predicate = is_not_single_window })')
 
   validate_winconfig(child.api.nvim_get_current_win(), {})
 end
 
 T['gen_winconfig']['wipe()']['respects `opts.direction`'] = function()
-  child.lua([[_G.test_winconfig = MiniAnimate.gen_winconfig.wipe({ direction = 'from_edge' })]])
+  child.lua('_G.test_winconfig = MiniAnimate.gen_winconfig.wipe({ direction = "from_edge" })')
   local validate = function(command, ref_position_data)
     child.cmd(command)
     validate_winconfig(child.api.nvim_get_current_win(), ref_position_data)
@@ -1205,16 +1183,15 @@ T['Cursor'] = new_set({
   hooks = {
     pre_case = function()
       -- Disable other animations for cleaner tests
-      child.lua('MiniAnimate.config.scroll.enable = false')
-      child.lua('MiniAnimate.config.resize.enable = false')
-      child.lua('MiniAnimate.config.open.enable = false')
-      child.lua('MiniAnimate.config.close.enable = false')
+      child.lua['MiniAnimate.config.scroll.enable'] = false
+      child.lua['MiniAnimate.config.resize.enable'] = false
+      child.lua['MiniAnimate.config.open.enable'] = false
+      child.lua['MiniAnimate.config.close.enable'] = false
 
       child.set_size(8, 12)
 
       -- Use quicker timing for convenience
-      local lua_cmd = string.format('MiniAnimate.config.cursor.timing = function() return %d end', step_time)
-      child.lua(lua_cmd)
+      child.lua['MiniAnimate.config.cursor.timing'] = function() return _G.step_time end
 
       set_lines({ 'aaaaaaaaaa', 'aaa', '', 'aaa', 'aaaaaaaaaa' })
       set_cursor(1, 0)
@@ -1293,10 +1270,10 @@ T['Cursor']['works with horizontally scrolled window view'] = function()
 end
 
 T['Cursor']['does not stop if mark should be placed outside of range'] = function()
-  child.lua([[MiniAnimate.config.cursor.path = function(destination)
+  child.lua['MiniAnimate.config.cursor.path'] = function(destination)
     local l, c = destination[1], destination[2]
     return { { l, c }, { l, c - 10 }, { l, c }, { l + 10, c }, { l, c } }
-  end]])
+  end
   set_cursor(5, 0)
   child.expect_screenshot()
   -- Introduce lag for test stability
@@ -1355,7 +1332,7 @@ T['Cursor']['works with multibyte characters'] = function()
 end
 
 T['Cursor']['respects `enable` config setting'] = function()
-  child.lua('MiniAnimate.config.cursor.enable = false')
+  child.lua['MiniAnimate.config.cursor.enable'] = false
   set_cursor(5, 0)
   sleep(step_time + small_time)
   -- Should show no marks
@@ -1370,9 +1347,8 @@ T['Cursor']['correctly calls `timing`'] = function()
 end
 
 T['Cursor']['correctly calls `path`'] = function()
-  child.lua([[MiniAnimate.config.cursor.path = _G.with_args_log(function(d)
-    return { { d[1] - 1, d[2] }, { d[1], d[2] } }
-  end, "test")]])
+  child.lua.f = function(d) return { { d[1] - 1, d[2] }, { d[1], d[2] } } end
+  child.lua('MiniAnimate.config.cursor.path = _G.with_args_log(_G.f, "test")')
 
   set_cursor(5, 9)
   set_cursor(1, 0)
@@ -1380,32 +1356,34 @@ T['Cursor']['correctly calls `path`'] = function()
 end
 
 T['Cursor']['is not animated if `path` output is empty or `nil`'] = function()
-  child.lua('MiniAnimate.config.cursor.path = function() return {} end')
+  child.lua['MiniAnimate.config.cursor.path'] = function() return {} end
   set_cursor(5, 0)
   -- Should show now marks
   child.expect_screenshot()
 
-  child.lua('MiniAnimate.config.cursor.path = function() return nil end')
+  child.lua['MiniAnimate.config.cursor.path'] = function() return nil end
   set_cursor(1, 0)
   -- Should show now marks
   child.expect_screenshot()
 end
 
 T['Cursor']['ignores folds when computing path'] = function()
-  child.lua('MiniAnimate.config.cursor.path = function(destination) _G.destination = destination; return {} end')
+  child.lua('MiniAnimate.config.cursor.path = _G.with_args_log(function() return {} end, "test")')
 
   -- Create text with folds
   set_lines({ 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a' })
   set_cursor(2, 0)
   type_keys('zf5j')
-  eq(
-    child.lua('_G.folds = {}; for i = 1, 9 do _G.folds[i] = vim.fn.foldclosed(i) end; return _G.folds'),
-    { -1, 2, 2, 2, 2, 2, 2, -1, -1 }
-  )
+
+  local folds = {}
+  for i = 1, 9 do
+    folds[i] = child.fn.foldclosed(i)
+  end
+  eq(folds, { -1, 2, 2, 2, 2, 2, 2, -1, -1 })
   set_cursor(1, 0)
   set_cursor(9, 0)
   -- If folds were not ignored, this number would have been lower
-  eq(child.lua_get('_G.destination'), { 8, 0 })
+  eq(child.get_log('test')[child.get_n_log('test')], { { 8, 0 } })
 end
 
 T['Cursor']['triggers done event'] = function()
@@ -1434,7 +1412,7 @@ T['Cursor']['respects `vim.{g,b}.minianimate_disable`'] = new_set({
 })
 
 T['Cursor']['respects buffer-local config'] = function()
-  child.lua('vim.b.minianimate_config = { cursor = { enable = false } }')
+  child.b.minianimate_config = { cursor = { enable = false } }
 
   set_cursor(5, 0)
   -- Should show now marks
@@ -1445,16 +1423,15 @@ T['Scroll'] = new_set({
   hooks = {
     pre_case = function()
       -- Disable other animations for cleaner tests
-      child.lua('MiniAnimate.config.cursor.enable = false')
-      child.lua('MiniAnimate.config.resize.enable = false')
-      child.lua('MiniAnimate.config.open.enable = false')
-      child.lua('MiniAnimate.config.close.enable = false')
+      child.lua['MiniAnimate.config.cursor.enable'] = false
+      child.lua['MiniAnimate.config.resize.enable'] = false
+      child.lua['MiniAnimate.config.open.enable'] = false
+      child.lua['MiniAnimate.config.close.enable'] = false
 
       child.set_size(8, 12)
 
       -- Use quicker timing for convenience
-      local lua_cmd = string.format('MiniAnimate.config.scroll.timing = function() return %d end', step_time)
-      child.lua(lua_cmd)
+      child.lua['MiniAnimate.config.scroll.timing'] = function() return _G.step_time end
 
       set_lines(example_scroll_lines)
       set_cursor(1, 0)
@@ -1710,7 +1687,7 @@ T['Scroll']['can place intermediate cursor outside of line'] = function()
 end
 
 T['Scroll']['places cursor on edge lines if intermediate target is not visible'] = function()
-  child.lua('MiniAnimate.config.scroll.subscroll = function(total_scroll) return { 1, total_scroll - 1 } end')
+  child.lua['MiniAnimate.config.scroll.subscroll'] = function(total_scroll) return { 1, total_scroll - 1 } end
 
   local many_lines = { 'aaaa' }
   for _ = 1, 20 do
@@ -1987,7 +1964,7 @@ T['Scroll']['works with different keys']['G'] = function()
 end
 
 T['Scroll']['respects `enable` config setting'] = function()
-  child.lua('MiniAnimate.config.scroll.enable = false')
+  child.lua['MiniAnimate.config.scroll.enable'] = false
   type_keys('3<C-e>')
   -- Should move immediately
   validate_topline(4)
@@ -2010,12 +1987,12 @@ T['Scroll']['correctly calls `subscroll`'] = function()
 end
 
 T['Scroll']['is not animated if `subscroll` output is empty or `nil`'] = function()
-  child.lua('MiniAnimate.config.scroll.subscroll = function() return {} end')
+  child.lua['MiniAnimate.config.scroll.subscroll'] = function() return {} end
   type_keys('10<C-e>')
   -- Should scroll immediately
   validate_topline(11)
 
-  child.lua('MiniAnimate.config.scroll.subscroll = function() return nil end')
+  child.lua['MiniAnimate.config.scroll.subscroll'] = function() return nil end
   type_keys('10<C-y>')
   -- Should scroll immediately
   validate_topline(1)
@@ -2049,7 +2026,7 @@ T['Scroll']['respects `vim.{g,b}.minianimate_disable`'] = new_set({
 })
 
 T['Scroll']['respects buffer-local config'] = function()
-  child.lua('vim.b.minianimate_config = { scroll = { enable = false } }')
+  child.b.minianimate_config = { scroll = { enable = false } }
 
   type_keys('3<C-e>')
   -- Should scroll immediately
@@ -2060,18 +2037,17 @@ T['Resize'] = new_set({
   hooks = {
     pre_case = function()
       -- Disable other animations for cleaner tests
-      child.lua('MiniAnimate.config.cursor.enable = false')
-      child.lua('MiniAnimate.config.scroll.enable = false')
-      child.lua('MiniAnimate.config.open.enable = false')
-      child.lua('MiniAnimate.config.close.enable = false')
+      child.lua['MiniAnimate.config.cursor.enable'] = false
+      child.lua['MiniAnimate.config.scroll.enable'] = false
+      child.lua['MiniAnimate.config.open.enable'] = false
+      child.lua['MiniAnimate.config.close.enable'] = false
 
-      child.lua('MiniAnimate.config.resize.enable = false')
+      child.lua['MiniAnimate.config.resize.enable'] = false
       child.set_size(8, 12)
-      child.lua('MiniAnimate.config.resize.enable = true')
+      child.lua['MiniAnimate.config.resize.enable'] = true
 
       -- Use quicker timing for convenience
-      local lua_cmd = string.format('MiniAnimate.config.resize.timing = function() return %d end', step_time)
-      child.lua(lua_cmd)
+      child.lua['MiniAnimate.config.resize.timing'] = function() return _G.step_time end
 
       -- Prepare layout
       child.o.winheight, child.o.winwidth = 1, 1
@@ -2244,7 +2220,7 @@ T['Resize']["works when height is changed by adjusting 'cmdheight'"] = function(
 end
 
 T['Resize']['respects `enable` config setting'] = function()
-  child.lua('MiniAnimate.config.resize.enable = false')
+  child.lua['MiniAnimate.config.resize.enable'] = false
   type_keys('<C-w>|')
   -- Should resize immediately
   child.expect_screenshot()
@@ -2263,9 +2239,7 @@ T['Resize']['correctly calls `subresize`'] = function()
 
   type_keys('<C-w>|')
   sleep(step_time)
-  local log_string = child.lua_get('vim.inspect(get_log("test"))')
-  local log = loadstring('return ' .. log_string)()
-  eq(log, {
+  validate_log('test', {
     {
       { [1000] = { height = 2, width = 5 }, [1001] = { height = 2, width = 6 }, [1002] = { height = 3, width = 12 } },
       { [1000] = { height = 2, width = 10 }, [1001] = { height = 2, width = 1 }, [1002] = { height = 3, width = 12 } },
@@ -2274,12 +2248,12 @@ T['Resize']['correctly calls `subresize`'] = function()
 end
 
 T['Resize']['is not animated if `subresize` output is empty or `nil`'] = function()
-  child.lua('MiniAnimate.config.resize.subresize = function() return {} end')
+  child.lua['MiniAnimate.config.resize.subresize'] = function() return {} end
   type_keys('<C-w>|')
   -- Should resize immediately
   child.expect_screenshot()
 
-  child.lua('MiniAnimate.config.resize.subresize = function() return nil end')
+  child.lua['MiniAnimate.config.resize.subresize'] = function() return nil end
   type_keys('<C-w>=')
   -- Should resize immediately
   child.expect_screenshot()
@@ -2313,7 +2287,7 @@ T['Resize']['respects `vim.{g,b}.minianimate_disable`'] = new_set({
 })
 
 T['Resize']['respects buffer-local config'] = function()
-  child.lua('vim.b.minianimate_config = { resize = { enable = false } }')
+  child.b.minianimate_config = { resize = { enable = false } }
 
   type_keys('<C-w>|')
   -- Should resize immediately
@@ -2324,20 +2298,18 @@ T['Open'] = new_set({
   hooks = {
     pre_case = function()
       -- Disable other animations for cleaner tests
-      child.lua('MiniAnimate.config.cursor.enable = false')
-      child.lua('MiniAnimate.config.scroll.enable = false')
-      child.lua('MiniAnimate.config.resize.enable = false')
-      child.lua('MiniAnimate.config.close.enable = false')
+      child.lua['MiniAnimate.config.cursor.enable'] = false
+      child.lua['MiniAnimate.config.scroll.enable'] = false
+      child.lua['MiniAnimate.config.resize.enable'] = false
+      child.lua['MiniAnimate.config.close.enable'] = false
 
       child.set_size(8, 12)
 
       -- Use quicker timing for convenience
-      local lua_cmd = string.format('MiniAnimate.config.open.timing = function() return %d end', step_time)
-      child.lua(lua_cmd)
+      child.lua['MiniAnimate.config.open.timing'] = function() return _G.step_time end
 
       -- Use more testable `winconfig`
-      create_openclose_test_winconfig()
-      child.lua('MiniAnimate.config.open.winconfig = _G.openclose_test_winconfig')
+      child.lua['MiniAnimate.config.open.winconfig'] = openclose_test_winconfig
 
       child.o.winheight, child.o.winwidth = 1, 1
       set_lines({ 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff' })
@@ -2419,7 +2391,7 @@ T['Open']['reopens floating window if it was closed manually'] = function()
 end
 
 T['Open']['respects `enable` config setting'] = function()
-  child.lua('MiniAnimate.config.open.enable = false')
+  child.lua['MiniAnimate.config.open.enable'] = false
   child.cmd('topleft vertical new')
   -- Should not animate
   eq(list_wins(), { 1000, 1001 })
@@ -2434,9 +2406,8 @@ T['Open']['correctly calls `timing`'] = function()
 end
 
 T['Open']['correctly calls `winconfig`'] = function()
-  child.lua([[MiniAnimate.config.open.winconfig = _G.with_args_log(function(win_id)
-    return _G.openclose_test_winconfig(win_id)
-  end, "test")]])
+  child.lua.f = openclose_test_winconfig
+  child.lua('MiniAnimate.config.open.winconfig = _G.with_args_log(_G.f, "test")')
 
   child.cmd('wincmd v')
   sleep(step_time * 2 + small_time)
@@ -2466,12 +2437,12 @@ T['Open']['correctly calls `winblend`'] = function()
 end
 
 T['Open']['is not animated if `winconfig` output is empty or `nil`'] = function()
-  child.lua('MiniAnimate.config.open.winconfig = function() return {} end')
+  child.lua['MiniAnimate.config.open.winconfig'] = function() return {} end
   child.cmd('wincmd v')
   -- Should not animate
   eq(list_wins(), { 1000, 1001 })
 
-  child.lua('MiniAnimate.config.open.winconfig = function() return nil end')
+  child.lua['MiniAnimate.config.open.winconfig'] = function() return nil end
   child.cmd('wincmd v')
   -- Should not animate
   eq(list_wins(), { 1000, 1001, 1002 })
@@ -2528,7 +2499,7 @@ T['Open']['respects `vim.{g,b}.minianimate_disable`'] = new_set({
 })
 
 T['Open']['respects buffer-local config'] = function()
-  child.lua('vim.b.minianimate_config = { open = { enable = false } }')
+  child.b.minianimate_config = { open = { enable = false } }
   child.cmd('wincmd v')
   -- Should open without animation
   eq(list_wins(), { 1000, 1001 })
@@ -2539,20 +2510,18 @@ T['Close'] = new_set({
   hooks = {
     pre_case = function()
       -- Disable other animations for cleaner tests
-      child.lua('MiniAnimate.config.cursor.enable = false')
-      child.lua('MiniAnimate.config.scroll.enable = false')
-      child.lua('MiniAnimate.config.resize.enable = false')
-      child.lua('MiniAnimate.config.open.enable = false')
+      child.lua['MiniAnimate.config.cursor.enable'] = false
+      child.lua['MiniAnimate.config.scroll.enable'] = false
+      child.lua['MiniAnimate.config.resize.enable'] = false
+      child.lua['MiniAnimate.config.open.enable'] = false
 
       child.set_size(8, 12)
 
       -- Use quicker timing for convenience
-      local lua_cmd = string.format('MiniAnimate.config.close.timing = function() return %d end', step_time)
-      child.lua(lua_cmd)
+      child.lua['MiniAnimate.config.close.timing'] = function() return _G.step_time end
 
       -- Use more testable `winconfig`
-      create_openclose_test_winconfig()
-      child.lua('MiniAnimate.config.close.winconfig = _G.openclose_test_winconfig')
+      child.lua['MiniAnimate.config.close.winconfig'] = openclose_test_winconfig
 
       child.o.winheight, child.o.winwidth = 1, 1
       set_lines({ 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff' })
@@ -2584,7 +2553,7 @@ T['Close']['works'] = function()
 end
 
 T['Close']['respects `enable` config setting'] = function()
-  child.lua('MiniAnimate.config.close.enable = false')
+  child.lua['MiniAnimate.config.close.enable'] = false
   child.cmd('topleft vertical new')
   child.cmd('close')
   -- Should not animate
@@ -2601,9 +2570,8 @@ T['Close']['correctly calls `timing`'] = function()
 end
 
 T['Close']['correctly calls `winconfig`'] = function()
-  child.lua([[MiniAnimate.config.close.winconfig = _G.with_args_log(function(win_id)
-    return _G.openclose_test_winconfig(win_id)
-  end, "test")]])
+  child.lua.f = openclose_test_winconfig
+  child.lua('MiniAnimate.config.close.winconfig = _G.with_args_log(_G.f, "test")')
 
   child.cmd('wincmd v')
   child.cmd('close')
@@ -2643,7 +2611,7 @@ T['Close']['triggers done event'] = function()
 end
 
 T['Close']['respects buffer-local config'] = function()
-  child.lua('vim.b.minianimate_config = { close = { enable = false } }')
+  child.b.minianimate_config = { close = { enable = false } }
   child.cmd('wincmd v')
   child.cmd('close')
   -- Should open without animation
