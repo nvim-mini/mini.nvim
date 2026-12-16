@@ -2160,7 +2160,7 @@ T['Signature help']['adjusts title'] = function()
 end
 
 T['Signature help']['stylizes markdown with concealed characters'] = function()
-  if child.fn.has('nvim-0.12') == 0 then MiniTest.skip('Lua highlighting is different on Neovim<0.12') end
+  if child.fn.has('nvim-0.14') == 0 then MiniTest.skip('Highlighting is different on Neovim<0.14') end
 
   child.set_size(10, 65)
   child.bo.filetype = 'lua'
