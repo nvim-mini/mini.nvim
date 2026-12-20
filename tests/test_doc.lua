@@ -11,7 +11,6 @@ local load_module = function(config) child.mini_load('doc', config) end
 local unload_module = function() child.mini_unload('doc') end
 local cd = function(path) child.cmd('cd ' .. path) end
 local source_helpers = function() child.cmd('luafile tests/dir-doc/helpers.lua') end
-local remove_dir = function(path) child.lua('_G.remove_dir(...)', { path }) end
 
 -- Make helpers
 local expect_equal_file_contents = function(file1, file2) eq(child.fn.readfile(file1), child.fn.readfile(file2)) end
@@ -163,7 +162,7 @@ local validate_test_scope = function(test_scope_name)
   expect_equal_file_contents(output_path, reference_path)
 
   -- Cleanup 'doc' subdirectory from current directory
-  remove_dir('doc')
+  child.fn.delete('doc', 'rf')
 end
 
 T['generate()']['uses correct default collation order'] = function() validate_test_scope('default-collation') end
@@ -215,7 +214,7 @@ T['generate()']['returns correct data structure'] = function()
 
   expect.no_error(function() child.lua('_G.validate_doc_structure(MiniDoc.generate())') end)
 
-  remove_dir('doc')
+  child.fn.delete('doc', 'rf')
 end
 
 T['generate()']['uses custom script'] = function()
@@ -235,7 +234,7 @@ T['generate()']['uses custom script'] = function()
 
   -- Cleanup
   child.uv.fs_unlink('output.txt')
-  remove_dir('doc')
+  child.fn.delete('doc', 'rf')
 end
 
 return T
