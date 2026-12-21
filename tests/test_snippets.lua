@@ -381,7 +381,7 @@ T['expand()']['prepares for `insert` to be executed at cursor in Insert mode'] =
     end]])
 
   local validate = function(keys, ref_line, ref_cursor)
-    type_keys(1, 'i', keys)
+    type_keys('i', keys)
     mock_select(1)
     expand()
     -- Should ensure Insert mode, remove matched region, ensure cursor
