@@ -1085,7 +1085,7 @@ T['setup_termbg_sync()']['handles no response from terminal emulator'] = functio
   validate_termbg_augroup(true)
 
   -- If there is no response from terminal emulator for 1s, delete autocmd
-  child.uv.sleep(no_term_response_delay + small_time)
+  sleep(no_term_response_delay + small_time)
   validate_termbg_augroup(false)
 
   -- Should show informative notification
@@ -1107,7 +1107,7 @@ T['setup_termbg_sync()']['handles bad response from terminal emulator'] = functi
   validate_log('notify', {})
 
   -- After timeout delay it should cleanup and show all bad responses
-  child.uv.sleep(no_term_response_delay + small_time)
+  sleep(no_term_response_delay + small_time)
   validate_termbg_augroup(false)
   local warn_msg = '(mini.misc) `setup_termbg_sync()` did not get proper response from terminal emulator,'
     .. ' only these: { "something-bad", "other-bad" }'

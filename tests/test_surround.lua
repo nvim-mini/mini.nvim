@@ -527,6 +527,7 @@ T['gen_spec']['input']['treesitter()']['validates builtin treesitter presence'] 
   )
 
   -- Parser
+  if helpers.is_slow() then sleep(small_time) end
   child.bo.filetype = 'aaa'
   expect.error(
     function() type_keys('sd', 'F', '<CR>') end,
@@ -534,6 +535,7 @@ T['gen_spec']['input']['treesitter()']['validates builtin treesitter presence'] 
   )
 
   -- - Should respect registered language for a filetype
+  if helpers.is_slow() then sleep(small_time) end
   child.lua('vim.treesitter.language.register("my_aaa", "aaa")')
   expect.error(
     function() type_keys('sd', 'F', '<CR>') end,
