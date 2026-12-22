@@ -958,6 +958,8 @@ T['restart()'] = new_set({
 })
 
 local restart = function(vimrc, restart_cmd)
+  local prev_pid = child.fn.getpid()
+
   -- Monkey-patch `vim.cmd` inside child process to intercept `:restart` args
   child.lua([[
     vim.fn.writefile({}, 'track-vim-cmd')
@@ -989,6 +991,13 @@ local restart = function(vimrc, restart_cmd)
 
   local args = { '-u', vimrc or 'scripts/minimal_init.lua', '-c', cmd_after_restart }
   child.restart(args)
+
+  -- Cleanup some "dangling" Neovim processes that were left after `:restart!`.
+  -- Otherwise testing the whole will leave several such processes.
+  for pid = prev_pid, child.fn.getpid() - 1 do
+    local proc_info = vim.api.nvim_get_proc(pid)
+    if type(proc_info) == 'table' and proc_info.name == 'nvim' then vim.uv.kill(pid, vim.uv.constants.SIGKILL) end
+  end
 end
 
 local setup_cur_session = function()
