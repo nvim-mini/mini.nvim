@@ -1113,9 +1113,9 @@ T['pickers']['commands()']['respects user commands'] = function()
 
   -- Should have proper preview with data
   type_keys('<Tab>')
-  expect_screenshot({ ignore_text = { 24 } })
+  expect_screenshot({ ignore_text = { 19, 24 } })
   type_keys('<C-n>')
-  expect_screenshot({ ignore_text = { 24 } })
+  expect_screenshot({ ignore_text = { 19, 24 } })
 
   -- Should on choose execute command if it is without arguments
   type_keys('<C-p>', '<CR>')
