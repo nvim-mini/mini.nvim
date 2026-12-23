@@ -378,29 +378,23 @@ MiniJump2d.start = function(opts)
   opts.hl_group_dim = opts.hl_group_dim or 'MiniJump2dDim'
 
   local spots = H.spots_compute(opts)
-  if #spots == 0 then
-    H.message('No spots to show.')
-    return
+  if #spots == 0 then return H.message('No spots to show.') end
+  if #spots == 1 then return H.perform_jump(spots[1], opts) end
+
+  local steps = H.compute_steps(spots, opts.labels)
+  for i = 1, #steps do
+    spots[i].steps = steps[i]
   end
-  if #spots == 1 then
-    H.perform_jump(spots[1], opts.hooks.after_jump)
-    return
-  end
 
-  local label_tbl = vim.split(opts.labels, '')
-  spots = H.spots_add_steps(spots, label_tbl, opts.view.n_steps_ahead)
-
-  H.spots_show(spots, opts)
-
-  H.cache.spots = spots
-
+  H.cache.spots, H.cache.query = spots, ''
   H.advance_jump(opts)
+  MiniJump2d.stop()
 end
 
 --- Stop jumping
 MiniJump2d.stop = function()
-  H.spots_unshow()
-  H.cache.spots = nil
+  H.spots_clear()
+  H.cache.spots, H.cache.query = nil, nil
   H.cache.msg_shown = false
   vim.cmd('redraw')
 
@@ -698,12 +692,9 @@ H.cache = {
   msg_shown = false,
 }
 
--- Table with special keys
-H.keys = {
-  esc = vim.api.nvim_replace_termcodes('<Esc>', true, true, true),
-  cr = vim.api.nvim_replace_termcodes('<CR>', true, true, true),
-  block_operator_pending = vim.api.nvim_replace_termcodes('no<C-V>', true, true, true),
-}
+-- A very big integer number to be used instead of `math.huge`, as it doesn't
+-- work when computing substrings
+H.huge = 1000000
 
 -- Helper functionality =======================================================
 -- Settings -------------------------------------------------------------------
@@ -818,7 +809,7 @@ H.spots_compute = function(opts)
         local columns = H.spot_find_in_line(i, spotter_args, opts, cursor_pos)
         -- Use all returned columns for particular line
         for _, col in ipairs(columns) do
-          table.insert(res, { line = i, column = col, buf_id = buf_id, win_id = win_id })
+          table.insert(res, { win_id = win_id, buf_id = buf_id, lnum = i, col = col })
         end
       end
     end)
@@ -826,50 +817,35 @@ H.spots_compute = function(opts)
   return res
 end
 
-H.spots_add_steps = function(spots, label_tbl, n_steps_ahead)
-  -- Compute all required steps
-  local steps = {}
-  for _ = 1, #spots do
-    table.insert(steps, {})
+H.compute_steps = function(spots, labels)
+  local label_tbl = vim.split(labels, '')
+  local res = {}
+  for i = 1, #spots do
+    res[i] = ''
   end
-
-  H.populate_spot_steps(steps, label_tbl, 1, n_steps_ahead + 1)
-
-  for i, spot in ipairs(spots) do
-    spot.steps = steps[i]
-  end
-
-  return spots
+  H.populate_spot_steps(res, 1, #res, label_tbl)
+  return res
 end
 
----@param spot_steps_arr table Array of step arrays. Single step array consists
----   from labels user needs to press in order to filter out the spot. Example:
----   { { 'a', 'a' }, { 'a', 'b' },  { 'b' } }
----
----@return nil Modifies `spot_steps_arr` in place.
----@private
-H.populate_spot_steps = function(spot_steps_arr, label_tbl, cur_step, max_step)
-  local n_spots, n_label_chars = #spot_steps_arr, #label_tbl
-  if n_spots <= 1 or max_step < cur_step then return end
+H.populate_spot_steps = function(steps_arr, from, to, label_tbl)
+  if (to - from) == 0 then return end
 
   -- Adding labels for specific step is done by distributing all available
   -- labels as equally as possible by repeating labels in their order.
   -- Example: with 3 label characters labels should evolve with progressing
   -- number of spots like this: 'a', 'ab', 'abc', 'aabc', 'aabbc', 'aabbcc',
   -- 'aaabbcc', 'aaabbbcc', 'aaabbbccc', etc.
-  local base, extra = math.floor(n_spots / n_label_chars), n_spots % n_label_chars
+  local n, n_labels = (to - from + 1), #label_tbl
+  local base, extra = math.floor(n / n_labels), n % n_labels
 
-  -- `cur_label_spot_steps` is an array of spot steps which are expanded with
-  -- the same label. It is used to initiate computing all steps needed.
-  local label_id, cur_label_spot_steps = 1, {}
+  local label_id, cur_label_from = 1, from
   local label_max_count = base + (label_id <= extra and 1 or 0)
-  for _, spot_steps in ipairs(spot_steps_arr) do
-    table.insert(spot_steps, label_tbl[label_id])
-    table.insert(cur_label_spot_steps, spot_steps)
+  for i = from, to do
+    steps_arr[i] = steps_arr[i] .. label_tbl[label_id]
 
-    if #cur_label_spot_steps >= label_max_count then
-      H.populate_spot_steps(cur_label_spot_steps, label_tbl, cur_step + 1, max_step)
-      label_id, cur_label_spot_steps = label_id + 1, {}
+    if (i - cur_label_from + 1) >= label_max_count then
+      H.populate_spot_steps(steps_arr, cur_label_from, i, label_tbl)
+      label_id, cur_label_from = label_id + 1, i + 1
       label_max_count = base + (label_id <= extra and 1 or 0)
     end
   end
@@ -878,11 +854,14 @@ end
 H.spots_show = function(spots, opts)
   spots = spots or H.cache.spots or {}
 
+  H.spots_clear(spots)
+
   local set_extmark = vim.api.nvim_buf_set_extmark
 
-  -- Add extmark with proper virtual text to jump spots
-  local dim_buf_lines = {}
-  for _, extmark in ipairs(H.spots_to_extmarks(spots, opts)) do
+  -- Add extmark with proper virtual text to visible jump spots
+  local dim_buf_rows = {}
+  local spots_visible = vim.tbl_filter(function(sp) return sp.visible end, spots)
+  for _, extmark in ipairs(H.spots_to_extmarks(spots_visible, opts)) do
     local extmark_opts = {
       hl_mode = 'combine',
       -- Use very high priority, at least a bit higher than default 4096
@@ -890,22 +869,22 @@ H.spots_show = function(spots, opts)
       virt_text = extmark.virt_text,
       virt_text_pos = 'overlay',
     }
-    local buf_id, line = extmark.buf_id, extmark.line
-    pcall(set_extmark, buf_id, H.ns_id.spots, line, extmark.col, extmark_opts)
+    local buf_id, row = extmark.buf_id, extmark.lnum - 1
+    pcall(set_extmark, buf_id, H.ns_id.spots, row, extmark.col - 1, extmark_opts)
 
     -- Register lines to dim
-    local lines = dim_buf_lines[buf_id] or {}
-    lines[line] = true
-    dim_buf_lines[buf_id] = lines
+    local rows = dim_buf_rows[buf_id] or {}
+    rows[row] = true
+    dim_buf_rows[buf_id] = rows
   end
 
   -- Possibly dim used lines
   if opts.view.dim then
     local extmark_opts = { end_col = 0, hl_eol = true, hl_group = opts.hl_group_dim, priority = 4097 }
-    for buf_id, lines in pairs(dim_buf_lines) do
-      for _, l_num in ipairs(vim.tbl_keys(lines)) do
-        extmark_opts.end_line = l_num + 1
-        pcall(set_extmark, buf_id, H.ns_id.dim, l_num, 0, extmark_opts)
+    for buf_id, lines in pairs(dim_buf_rows) do
+      for _, row in ipairs(vim.tbl_keys(lines)) do
+        extmark_opts.end_line = row + 1
+        pcall(set_extmark, buf_id, H.ns_id.dim, row, 0, extmark_opts)
       end
     end
   end
@@ -914,7 +893,7 @@ H.spots_show = function(spots, opts)
   vim.cmd('redraw')
 end
 
-H.spots_unshow = function(spots)
+H.spots_clear = function(spots)
   spots = spots or H.cache.spots or {}
 
   -- Remove spot extmarks from all buffers they are present
@@ -923,7 +902,7 @@ H.spots_unshow = function(spots)
     buf_ids[s.buf_id] = true
   end
 
-  for _, buf_id in ipairs(vim.tbl_keys(buf_ids)) do
+  for buf_id, _ in pairs(buf_ids) do
     pcall(vim.api.nvim_buf_clear_namespace, buf_id, H.ns_id.spots, 0, -1)
     pcall(vim.api.nvim_buf_clear_namespace, buf_id, H.ns_id.dim, 0, -1)
   end
@@ -936,55 +915,44 @@ end
 H.spots_to_extmarks = function(spots, opts)
   if #spots == 0 then return {} end
 
-  local hl_group, hl_group_ahead, hl_group_unique = opts.hl_group, opts.hl_group_ahead, opts.hl_group_unique
-
-  -- Compute counts for first step in order to distinguish which highlight
-  -- group to use: `hl_group` or `hl_group_unique`
-  local first_step_counts = {}
-  for _, s in ipairs(spots) do
-    local cur_first_step = s.steps[1]
-    local cur_count = first_step_counts[cur_first_step] or 0
-    first_step_counts[cur_first_step] = cur_count + 1
+  -- Compute data to show
+  local n_step = H.cache.query:len() + 1
+  local n_steps_ahead = math.min(opts.view.n_steps_ahead, H.huge)
+  local next_step_counts = {}
+  for _, sp in ipairs(spots) do
+    sp.step_next = sp.steps:sub(n_step, n_step)
+    sp.steps_ahead = sp.steps:sub(n_step + 1, n_step + n_steps_ahead)
+    next_step_counts[sp.step_next] = (next_step_counts[sp.step_next] or 0) + 1
   end
 
-  -- Define how steps for single spot are added to virtual text
-  local append_to_virt_text = function(virt_text_arr, steps, n_steps_to_show)
-    -- Use special group if current first step is unique
-    local first_hl_group = first_step_counts[steps[1]] == 1 and hl_group_unique or hl_group
-    table.insert(virt_text_arr, { steps[1], first_hl_group })
+  -- Convert all spots to array of extmarks by "growing" virtual text array
+  -- until steps are displayed side-to-side.
+  -- Make sure to not overlap with the next spot steps.
+  local res, virt_text = {}, {}
 
-    -- Add ahead steps only if they are present
-    local ahead_label = table.concat(steps):sub(2, n_steps_to_show)
-    if ahead_label ~= '' then table.insert(virt_text_arr, { ahead_label, hl_group_ahead }) end
-  end
-
-  -- Convert all spots to array of extmarks
-  local res = {}
-  local buf_id, line, col, virt_text = spots[1].buf_id, spots[1].line - 1, spots[1].column - 1, {}
-
-  for i = 1, #spots - 1 do
-    local cur_spot, next_spot = spots[i], spots[i + 1]
-    local n_steps = #cur_spot.steps
-
-    -- Find which spot steps can be shown
-    local is_in_same_line = cur_spot.buf_id == next_spot.buf_id and cur_spot.line == next_spot.line
-    local max_allowed_steps = is_in_same_line and (next_spot.column - cur_spot.column) or math.huge
-    local n_steps_to_show = math.min(n_steps, max_allowed_steps)
+  local hl_group, hl_group_unique, hl_group_ahead = opts.hl_group, opts.hl_group_unique, opts.hl_group_ahead
+  local buf_id, lnum, col = spots[1].buf_id, spots[1].lnum, spots[1].col
+  for i = 1, #spots do
+    local cur_spot, next_spot = spots[i], spots[i + 1] or {}
 
     -- Add text for shown steps
-    append_to_virt_text(virt_text, cur_spot.steps, n_steps_to_show)
+    local is_in_same_line = cur_spot.buf_id == next_spot.buf_id and cur_spot.lnum == next_spot.lnum
+    local n_to_next = is_in_same_line and (next_spot.col - cur_spot.col) or H.huge
 
-    -- Finish creating extmark if next spot is far enough
-    local next_is_close = is_in_same_line and n_steps == max_allowed_steps
-    if not next_is_close then
-      table.insert(res, { buf_id = buf_id, line = line, col = col, virt_text = virt_text })
-      buf_id, line, col, virt_text = next_spot.buf_id, next_spot.line - 1, next_spot.column - 1, {}
+    if cur_spot.step_next ~= '' then
+      local first_hl_group = next_step_counts[cur_spot.step_next] > 1 and hl_group or hl_group_unique
+      table.insert(virt_text, { cur_spot.step_next, first_hl_group })
+    end
+    local ahead = cur_spot.steps_ahead:sub(1, n_to_next - 1)
+    if ahead ~= '' then table.insert(virt_text, { ahead, hl_group_ahead }) end
+
+    -- Keep growing virtual text if the next spot starts where the current ends
+    local cur_n_text = cur_spot.step_next:len() + cur_spot.steps_ahead:len()
+    if not (is_in_same_line and cur_n_text == n_to_next) then
+      table.insert(res, { buf_id = buf_id, lnum = lnum, col = col, virt_text = virt_text })
+      buf_id, lnum, col, virt_text = next_spot.buf_id, next_spot.lnum, next_spot.col, {}
     end
   end
-
-  local last_steps = spots[#spots].steps
-  append_to_virt_text(virt_text, last_steps, #last_steps)
-  table.insert(res, { buf_id = buf_id, line = line, col = col, virt_text = virt_text })
 
   return res
 end
@@ -1015,48 +983,40 @@ end
 
 -- Jump state -----------------------------------------------------------------
 H.advance_jump = function(opts)
-  local label_tbl = vim.split(opts.labels, '')
+  local spots, query = H.cache.spots, H.cache.query
+  if type(spots) ~= 'table' then return end
 
-  local spots = H.cache.spots
-  local n_steps_ahead = opts.view.n_steps_ahead
-
-  if type(spots) ~= 'table' or #spots < 1 then
-    H.spots_unshow(spots)
-    H.cache.spots = nil
-    return
+  local n_visible, first_visible_spot = 0, nil
+  for _, sp in ipairs(spots) do
+    sp.visible = vim.startswith(sp.steps, query)
+    n_visible = n_visible + (sp.visible and 1 or 0)
+    first_visible_spot = (first_visible_spot == nil and sp.visible) and sp or first_visible_spot
   end
 
+  if n_visible == 0 then return end
+  if n_visible == 1 then return H.perform_jump(first_visible_spot, opts) end
+
+  H.spots_show(spots, opts)
   local key = H.getcharstr('Reminder to press encoding symbol to advance jumping')
 
-  if vim.tbl_contains(label_tbl, key) then
-    H.spots_unshow(spots)
-    spots = vim.tbl_filter(function(x) return x.steps[1] == key end, spots)
+  if key == nil then return end
+  if key == '\r' then return H.perform_jump(first_visible_spot, opts) end
+  H.cache.query = query .. key
 
-    if #spots > 1 then
-      spots = H.spots_add_steps(spots, label_tbl, n_steps_ahead)
-      H.spots_show(spots, opts)
-      H.cache.spots = spots
-
-      H.advance_jump(opts)
-    end
-  end
-
-  if #spots == 1 or key == H.keys.cr then H.perform_jump(spots[1], opts.hooks.after_jump) end
-
-  MiniJump2d.stop()
+  H.advance_jump(opts)
 end
 
-H.perform_jump = function(spot, after_hook)
+H.perform_jump = function(spot, opts)
   -- Add to jumplist
   vim.cmd('normal! m`')
 
   vim.api.nvim_set_current_win(spot.win_id)
-  vim.api.nvim_win_set_cursor(spot.win_id, { spot.line, spot.column - 1 })
+  vim.api.nvim_win_set_cursor(spot.win_id, { spot.lnum, spot.col - 1 })
 
   -- Possibly unfold to see cursor
   vim.cmd('normal! zv')
 
-  if after_hook ~= nil then after_hook() end
+  if vim.is_callable(opts.hooks.after_jump) then opts.hooks.after_jump() end
 end
 
 -- Utilities ------------------------------------------------------------------
@@ -1094,10 +1054,6 @@ H.echo = function(msg, is_important)
 end
 
 H.message = function(msg) H.echo(msg, true) end
-
-H.is_operator_pending = function()
-  return vim.tbl_contains({ 'no', 'noV', H.keys.block_operator_pending }, vim.fn.mode(1))
-end
 
 H.getcharstr = function(msg)
   local needs_reminder = true
