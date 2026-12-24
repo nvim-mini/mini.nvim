@@ -567,7 +567,7 @@ end
 H.get_session_type = function(session_path)
   if MiniSessions.config.directory == '' then return 'local' end
 
-  local session_dir = H.full_path(session_path)
+  local session_dir = H.full_path(vim.fs.dirname(session_path))
   local global_dir = H.full_path(MiniSessions.config.directory)
   return session_dir == global_dir and 'global' or 'local'
 end

@@ -626,12 +626,25 @@ T['write()']['updates `v:this_session`'] = function()
 end
 
 T['write()']['updates `MiniSessions.detected` with new session'] = function()
+  local tmp_dir = make_path(project_root, 'tests/dir-sessions/tmp')
+  child.fn.mkdir(tmp_dir, 'p')
+  child.fn.chdir(tmp_dir)
+  MiniTest.finally(function() vim.fn.delete(tmp_dir, 'rf') end)
+
   child.fn.mkdir(empty_dir_path)
   reload_module({ autowrite = false, directory = empty_dir_path })
 
   eq(child.lua_get('MiniSessions.detected'), {})
-  child.lua([[MiniSessions.write('new_session')]])
-  eq(child.lua_get('MiniSessions.detected.new_session').path, make_path(empty_dir_path, 'new_session'))
+
+  local validate = function(name, ref_detected)
+    child.lua('MiniSessions.write(' .. vim.inspect(name) .. ')')
+    local detected_new = child.lua_get('MiniSessions.detected[' .. vim.inspect(name) .. ']')
+    detected_new.modify_time = nil
+    eq(detected_new, ref_detected)
+  end
+
+  validate('glob', { name = 'glob', path = make_path(empty_dir_path, 'glob'), type = 'global' })
+  validate('Session.vim', { name = 'Session.vim', path = make_path(tmp_dir, 'Session.vim'), type = 'local' })
 end
 
 T['write()']['updates `MiniSessions.detected` for present session'] = function()
