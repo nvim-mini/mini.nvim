@@ -8,6 +8,12 @@ There are following change types:
 
 # Version 0.20.0-dev
 
+## mini.icons
+
+### Refine
+
+- Change default icons for `extension` and `file` categories to make default icons not repeat.
+
 
 # Version 0.19.0 (2026-12-17)
 
