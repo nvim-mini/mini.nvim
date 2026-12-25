@@ -21,7 +21,9 @@ If you want to help this project grow but don't know where to start, check out [
 ## Demo
 
 <!-- Demo source: https://github.com/nvim-mini/assets/blob/main/demo/demo-files.mp4 -->
-https://github.com/nvim-mini/mini.nvim/assets/24854248/530483a5-fe9a-4e18-9813-a6d609fc89ff
+https://github.com/user-attachments/assets/7e2dff76-553c-4433-ba81-8fb8a0822cc4
+
+**Note**: This demo uses a setup from [MiniMax](https://nvim-mini.org/MiniMax).
 
 ## Features
 
