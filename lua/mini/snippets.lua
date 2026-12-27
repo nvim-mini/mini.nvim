@@ -2743,7 +2743,7 @@ H.notify = function(msg, level_name, silent)
   if not silent then vim.notify('(mini.snippets) ' .. msg, vim.log.levels[level_name]) end
 end
 
-H.trigger_event = function(event_name, data) vim.api.nvim_exec_autocmds('User', { pattern = event_name, data = data }) end
+H.trigger_event = function(event_name, data) vim.api.nvim_exec_autocmds('User', { pattern = event_name, data = data, modeline = false }) end
 
 H.is_array_of = function(x, predicate)
   if not vim.islist(x) then return false end
