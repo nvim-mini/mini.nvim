@@ -850,11 +850,15 @@ T['gen_clues']['square_brackets()']['works'] = function()
   ]])
 
   type_keys('[')
-  local ignore_text = child.fn.has('nvim-0.12') == 0 and { 28 } or {}
+  local ignore_text = {}
+  -- Neovim<0.12 has typo in ":ptprevious"
+  if child.fn.has('nvim-0.12') == 0 then table.insert(ignore_text, 28) end
+  -- Neovim<0.14 has no descriptions for "[%" and "]%"
+  if child.fn.has('nvim-0.14') == 0 then table.insert(ignore_text, 32) end
   child.expect_screenshot({ ignore_text = ignore_text })
   type_keys('<Esc>')
   type_keys(']')
-  child.expect_screenshot()
+  child.expect_screenshot({ ignore_text = ignore_text })
 end
 
 T['gen_clues']['z()'] = new_set()

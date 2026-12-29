@@ -30,7 +30,7 @@
 29|│ <Space> │ Add empty line above cursor                          │
 30|│ <Tab>   │ Go to first match with cursor word                   │
 31|│ #       │ Go to previous unmatched #if/#else/#ifdef            │
-32|│ %       │                                                      │
+32|│ %       │ Go to the previous outer delimiter                   │
 33|│ '       │ Go to previous mark, first non-blank                 │
 34|│ (       │ Go to previous unmatched '('                         │
 35|│ *       │ Go to previous C comment start                       │
