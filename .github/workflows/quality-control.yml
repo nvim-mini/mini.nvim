@@ -48,6 +48,8 @@ jobs:
         - os: windows-latest
           neovim_version: nightly
     runs-on: ${{ matrix.os }}
+    env:
+      NVIM_SLOW: ${{ matrix.os == 'windows-latest' }}
 
     steps:
       - uses: actions/checkout@v5

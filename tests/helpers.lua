@@ -327,7 +327,7 @@ Helpers.skip_on_linux = function(msg)
 end
 
 -- Standardized way of dealing with time
-Helpers.is_slow = function() return Helpers.is_ci() and (Helpers.is_windows() or Helpers.is_macos()) end
+Helpers.is_slow = function() return os.getenv('NVIM_SLOW') ~= nil end
 Helpers.skip_if_slow = function(msg)
   if Helpers.is_slow() then MiniTest.skip(msg or 'Does not test properly in slow context') end
 end
