@@ -1268,6 +1268,15 @@ T['Align']['works with multicursor'] = function()
   child.validate_mc_edit(lines_before, { 1, 0 }, keys, lines_after, { 7, 0 }, { { 5, 0 } })
 
   -- Visual mode
+  -- NOTE: doesn't work yet with "semantic Visual dot-repeat". Can be seen by
+  -- "resetting dot-repeat" (like `type_keys('C', 'hello', '<Esc>')`) and
+  -- using `{ 'Qjj', 'Vj', 'ga', '_', 'q=', '3j', '.' }` should repeat as for
+  -- the operator. Right now it works only because `.` repeats the operator
+  -- application from the previous step. The difference is that cursors should
+  -- be on lines 6 and 8, like it does after aligning visual selection.
+  -- TODO: If anything "breaks" this test by putting cursors on lines 6 and 8,
+  -- like https://github.com/neovim/neovim/pull/42040, adjust the test and
+  -- remove this comment.
   keys = { 'Qjj', 'Vj', 'ga', '_', 'q=', '3j', '.' }
   child.validate_mc_edit(lines_before, { 1, 0 }, keys, lines_after, { 7, 0 }, { { 5, 0 } })
 end
