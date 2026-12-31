@@ -305,7 +305,7 @@ Helpers.forward_lua = function(child, fun_str)
 end
 
 -- Detect CI
-Helpers.is_ci = function() return os.getenv('CI') ~= nil end
+Helpers.is_ci = function() return vim.env.CI ~= nil end
 Helpers.skip_in_ci = function(msg)
   if Helpers.is_ci() then MiniTest.skip(msg or 'Does not test properly in CI') end
 end
@@ -327,19 +327,14 @@ Helpers.skip_on_linux = function(msg)
 end
 
 -- Standardized way of dealing with time
-Helpers.is_slow = function() return os.getenv('NVIM_SLOW') ~= nil end
+Helpers.is_slow = function() return vim.env.NVIM_SLOW ~= nil end
 Helpers.skip_if_slow = function(msg)
   if Helpers.is_slow() then MiniTest.skip(msg or 'Does not test properly in slow context') end
 end
 
 Helpers.get_time_const = function(delay)
-  local coef = 1
-  if Helpers.is_ci() then
-    if Helpers.is_linux() then coef = 2 end
-    if Helpers.is_windows() then coef = 5 end
-    if Helpers.is_macos() then coef = 15 end
-  end
-  return coef * delay
+  local coef = tonumber(vim.env.NVIM_COEF_TIME) or (Helpers.is_slow() and 2 or 1)
+  return math.floor(coef) * delay
 end
 
 Helpers.sleep = function(ms, child, skip_slow)
@@ -352,13 +347,8 @@ end
 
 -- Standardized way of setting number of retries
 Helpers.get_n_retry = function(n)
-  local coef = 1
-  if Helpers.is_ci() then
-    if Helpers.is_linux() then coef = 2 end
-    if Helpers.is_windows() then coef = 3 end
-    if Helpers.is_macos() then coef = 4 end
-  end
-  return coef * n
+  local coef = tonumber(vim.env.NVIM_COEF_RETRY) or (Helpers.is_slow() and 2 or 1)
+  return math.floor(coef) * n
 end
 
 return Helpers

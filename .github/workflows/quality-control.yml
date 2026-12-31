@@ -49,6 +49,8 @@ jobs:
           neovim_version: nightly
     runs-on: ${{ matrix.os }}
     env:
+      NVIM_COEF_RETRY: ${{ case(matrix.os == 'ubuntu-latest', '2', matrix.os == 'windows-latest', '3', '5') }}
+      NVIM_COEF_TIME: ${{ case(matrix.os == 'ubuntu-latest', '2', matrix.os == 'windows-latest', '5', '10') }}
       NVIM_SLOW: ${{ matrix.os == 'windows-latest' }}
 
     steps:
