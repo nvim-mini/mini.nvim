@@ -1,4 +1,4 @@
-<p align="center"> <img src="https://github.com/nvim-mini/assets/blob/main/logo-3/logo-mini-nvim_xmas.svg?raw=true" alt="mini.nvim" style="max-width:100%;border:solid 2px"/> </p>
+<p align="center"> <img src="logo.svg" alt="mini.nvim" style="max-width:100%;border:solid 2px"/> </p>
 
 ### All-in-one plugin
 
