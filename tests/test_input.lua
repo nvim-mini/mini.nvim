@@ -1149,7 +1149,8 @@ T['gen_highlight']['treesitter()']['works'] = function()
   end
 
   local hl_ranges = { { 1, 3, '@keyword.vim' }, { 5, 14, '@variable.builtin.vim' }, { 15, 15, '@operator.vim' } }
-  validate('vim', 'set shiftwidth=2', hl_ranges)
+  local hl_014 = child.fn.has('nvim-0.14') == 0 and {} or { { 16, 16, '@string.vim' }, { 16, 16, '@number.vim' } }
+  validate('vim', 'set shiftwidth=2', vim.list_extend(hl_ranges, hl_014))
 
   -- Should work with injections
   hl_ranges =
@@ -1173,12 +1174,15 @@ T['gen_highlight']['treesitter()']['appends to existing highlight'] = function()
   local old_state = get_state('mock_state')
   local new_state = get_state('new_state')
 
+  local has_014 = child.fn.has('nvim-0.14') == 1
   local ref_changes = {
     highlight = {
       -- Should be appended to already present first range
       [2] = { from = 1, to = 3, hl = '@keyword.vim' },
       [3] = { from = 5, to = 14, hl = '@variable.builtin.vim' },
       [4] = { from = 15, to = 15, hl = '@operator.vim' },
+      [5] = has_014 and { from = 16, to = 16, hl = '@string.vim' } or nil,
+      [6] = has_014 and { from = 16, to = 16, hl = '@number.vim' } or nil,
     },
   }
   eq(compute_changed_values(old_state, new_state), ref_changes)
