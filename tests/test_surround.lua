@@ -355,8 +355,11 @@ T['gen_spec']['input']['treesitter()']['works with empty region'] = function()
   set_lines(lines)
   set_cursor(10, 2)
   type_keys('sh', 'o')
-  -- It highlights `return` differently from other places
-  if child.fn.has('nvim-0.11') == 1 then child.expect_screenshot() end
+  -- - NOTE: test via extmarks as tree-sitter highlighting is historically not
+  --   stable across Neovim versions
+  local hl_extmarks = child.lua_get('vim.inspect_pos(0, 9, 2, { end_row = 10, end_col = 0 }).extmarks')
+  local ref_hl_extmark = { row = 9, col = 2, end_row = 9, end_col = 9, opts = { hl_group = 'MiniSurround' } }
+  expect.equality_partial_tbl(hl_extmarks, { ref_hl_extmark })
 
   -- Edge case for empty region on end of last line
   set_lines(lines)
